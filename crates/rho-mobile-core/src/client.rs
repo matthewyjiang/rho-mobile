@@ -30,8 +30,10 @@ use crate::{
 };
 
 /// A machine to connect to: its daemon's WebSocket bridge, and the token
-/// the app keeps for it. `Debug` leaves the token out.
+/// the app keeps for it. `Debug` leaves the token out, and Swift describes
+/// one by it (`"\(machine)"`); only reflection, as `dump`, shows the token.
 #[derive(Clone, PartialEq, Eq, uniffi::Record)]
+#[uniffi::export(Debug)]
 pub struct Machine {
     /// The app's own name for it, unique within the client: events and
     /// rows name the machine by it.
@@ -75,8 +77,10 @@ impl Default for PromptKey {
     }
 }
 
-/// An answer to an [`InputPrompt`]. `Debug` leaves a secret out.
+/// An answer to an [`InputPrompt`]. `Debug` leaves a secret out, and Swift
+/// describes one by it; only reflection, as `dump`, shows the secret.
 #[derive(Clone, PartialEq, Eq, uniffi::Enum)]
+#[uniffi::export(Debug)]
 pub enum InputReply {
     /// One of an [`crate::InputForm::Choices`]' options, by its ID, with
     /// the text typed in its box, which a denial gives as its reason and a
@@ -234,7 +238,7 @@ impl Client {
     /// Dials every machine again at once, as the app does when it comes to
     /// the foreground: each connection that gets through attaches the open
     /// sessions again from their cursors, then reads the session list
-    /// afresh. A machine that refused is tried again too.
+    /// afresh. A machine whose connecting failed is tried again too.
     pub fn resume_now(&self) {
         for machine in self.inner.machines() {
             let _ = machine.commands.send(Command::ResumeNow);

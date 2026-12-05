@@ -83,6 +83,16 @@ final class ClientTests: XCTestCase {
             try client.connect(machine: Machine(id: "x", address: known.address, token: "rho-ui"))
         )
     }
+
+    /// Describing a machine or a reply, as a log line or a failed assertion
+    /// does, leaves out its token or secret.
+    func testDescriptionsLeaveSecretsOut() {
+        let machine = FakeMachine.start().machine(id: "devbox")
+        XCTAssertFalse("\(machine)".contains(machine.token), "\(machine)")
+        XCTAssertTrue("\(machine)".contains("devbox"), "\(machine)")
+        let reply = InputReply.secret(value: "hunter2")
+        XCTAssertFalse("\(reply)".contains("hunter2"), "\(reply)")
+    }
 }
 
 /// Reads the client's events until `pick` returns one. A test that waits
