@@ -27,7 +27,7 @@ The app, on a Mac with Xcode 27:
 scripts/build-xcframework.sh                 # the core for an iPhone and the Simulator, release
 scripts/build-xcframework.sh --test-support  # the same, with the fake machine the XCTest starts
 xcodebuild test -project apple/Rho.xcodeproj -scheme Rho \
-  -destination 'platform=iOS Simulator,name=iPhone 17'
+  -destination 'platform=iOS Simulator,name=iPhone 17' -test-timeouts-enabled YES
 xcodegen generate --spec apple/project.yml   # after editing project.yml
 ```
 

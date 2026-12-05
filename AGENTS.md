@@ -27,7 +27,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build -p rho-mobile-core --target aarch64-apple-ios   # on a Mac
 scripts/build-xcframework.sh --test-support && xcodebuild test -project apple/Rho.xcodeproj \
-  -scheme Rho -destination 'platform=iOS Simulator,name=iPhone 17'   # after a change the app sees
+  -scheme Rho -destination 'platform=iOS Simulator,name=iPhone 17' -test-timeouts-enabled YES   # after a change the app sees
 ```
 
 Send build and test output to a temp file and read only the parts you need.

@@ -109,83 +109,103 @@ pub enum ConnectionState {
 // `uniffi::remote` item below restates a rho-ui-core type for UniFFI,
 // which derives its FFI form from that and emits nothing else. The
 // generated code names every variant and field, so the build fails when
-// rho-ui-core's type and its restatement here differ.
+// rho-ui-core's type and its restatement here differ. The docs are
+// rho-ui-core's, word for word, as Swift shows them: copy them again
+// when they change there. Some variants never reach the app, which knows
+// no `Circumstances` (`link.rs`), hands in its token, and trusts no local
+// network: `OlderRho`, `NotBack`, `Stopped`, `NoToken`, `Keychain`, and
+// an `Untrusted` network.
 
-/// Why a machine's daemon isn't connected, as the app tells the user:
-/// rho-ui-core decides it ([`ConnectionFailure::of`]).
+/// Why a machine's daemon isn't connected, as the app tells the user, from
+/// the error connecting returned ([`ConnectionFailure::of`]).
 #[uniffi::remote(Enum)]
 pub enum ConnectionFailure {
-    /// The daemon speaks an older protocol; restarting it into the rho
-    /// installed there may help.
+    /// The daemon refused the app for speaking an older protocol;
+    /// restarting it into the rho installed there lets the app connect, if
+    /// that rho is new enough.
     OlderDaemon {
         /// What the restart would cut short, when the daemon said.
         cost: Option<RestartCost>,
     },
-    /// The rho installed there is older than the app, and must be updated.
+    /// The daemon still refused the app after the app restarted it: the
+    /// rho installed there is older than the app too, and must be updated.
     OlderRho,
-    /// The daemon speaks a newer protocol: the app must be updated.
+    /// The daemon refused the app for speaking a newer protocol: the app
+    /// must be updated, or restarted if it was updated while it ran.
     NewerDaemon,
-    /// The machine's bridge refused the app: what the user fixes in the
-    /// machine's settings.
+    /// The machine's bridge refused the app, or the app didn't send it the
+    /// token: what the user fixes in the machine's settings.
     Refused(BridgeRefusal),
-    /// The daemon didn't come back from a restart in time; why the last
-    /// try failed, in rho's words.
+    /// The daemon restarted, as the app expected, but didn't answer again
+    /// in time; why the last try failed, in rho's or ssh's words.
     NotBack(String),
-    /// Couldn't connect, or the connection closed; why, in rho's words.
+    /// Couldn't connect, or the connection closed; why, in rho's or ssh's
+    /// words.
     Failed(String),
-    /// The daemon stopped.
+    /// The daemon stopped (`Circumstances::stopped`). The app starts it
+    /// again only when the user asks.
     Stopped,
 }
 
-/// What restarting a daemon would cut short.
+/// What restarting the daemon would cost, as of the moment the daemon
+/// counted.
 #[uniffi::remote(Record)]
 pub struct RestartCost {
-    /// Turns under way or waiting for a person, logins, and sessions with
-    /// background work.
+    /// How many things the restart would interrupt: jobs in progress
+    /// (queued, running, or waiting for input), logins under way, and
+    /// sessions with work of their own, such as a background process.
     pub in_progress: u64,
-    /// Other clients connected.
+    /// How many other clients are connected, which the restart disconnects.
+    /// They speak the daemon's protocol, so each needs updating or
+    /// restarting before it can use a newer daemon.
     pub clients: u64,
 }
 
-/// Why a machine's bridge refused the app.
+/// Why rho-ui didn't connect to a bridge, or the bridge refused it: each is
+/// something the user fixes in a field of their own.
 #[uniffi::remote(Enum)]
 pub enum BridgeRefusal {
-    /// The bridge doesn't know the token, or it was revoked.
+    /// The bridge answered 401: it doesn't know the token, or it was
+    /// revoked.
     Token,
-    /// The bridge doesn't allow the address's host name.
+    /// The bridge answered 403 for the address's host name, which it
+    /// wasn't told to allow (`--allow-host`).
     Host {
         /// The name the address uses.
         name: String,
     },
     /// `ws://` would carry the token over a private network that isn't
-    /// loopback or Tailscale: the address needs `wss://`.
+    /// loopback or Tailscale, which the user hasn't said they trust.
     Untrusted {
         /// The address's host.
         host: String,
-        /// A network the user may trust instead. Always none in the app,
-        /// which trusts no local network (rho-ui-core's `lan-trust` is off).
+        /// The network it is reached on now, which the user may trust.
+        /// None without the `lan-trust` feature, where no private network
+        /// can be trusted, so the address needs `wss://`.
         network: Option<LocalNetwork>,
     },
-    /// `ws://` would carry the token over the internet: it needs `wss://`.
+    /// `ws://` would carry the token over the internet.
     Cleartext {
         /// The address's host.
         host: String,
     },
-    /// No token for the machine. Never for a token the app hands in.
+    /// The keychain keeps no token for the machine. Never for a token
+    /// the app hands in (`BridgeTarget::with_token`).
     NoToken,
-    /// The keychain couldn't be read. Never for a token the app hands in.
+    /// The keychain couldn't be read.
     Keychain(KeychainError),
 }
 
-/// Why the keychain couldn't be used. Never in the app, which hands
-/// rho-ui-core its token.
+/// Why the keychain couldn't be used.
 #[uniffi::remote(Enum)]
 pub enum KeychainError {
-    /// There is none to use.
+    /// There is none to use, as on a Linux desktop without a Secret
+    /// Service.
     Missing,
-    /// It is locked.
+    /// It is locked, or the user dismissed its prompt to unlock it.
     Locked,
-    /// It failed otherwise, in its own words.
+    /// It refused or failed otherwise. Holds why,
+    /// in the keychain's words.
     Failed(String),
 }
 
