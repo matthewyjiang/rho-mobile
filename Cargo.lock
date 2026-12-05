@@ -1793,7 +1793,7 @@ dependencies = [
 [[package]]
 name = "rho-ui-core"
 version = "0.8.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#c2b2253538d92999ec503949312a9f3bf9187ed6"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#2c10c1433d2bc2e4ccafb70a26e4d0f59e5aaee0"
 dependencies = [
  "base64 0.22.1",
  "cfg_aliases 0.2.2",
