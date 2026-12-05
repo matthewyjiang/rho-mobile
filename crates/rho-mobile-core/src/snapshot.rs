@@ -169,7 +169,10 @@ pub struct InputPrompt {
     /// The daemon's own id for it (rho-ui-core's `InputId::as_u64`), which
     /// names it in [`crate::Client::answer`], and to every client alike.
     /// Unique within its session only while the daemon has the session
-    /// loaded: nothing should keep it longer.
+    /// loaded: after the daemon loads it again, as after a restart, a new
+    /// request may take the same id. So nothing should keep one longer, and
+    /// an answer from a prompt shown before a [`crate::ClientEvent::TranscriptReplaced`]
+    /// may reach another request.
     pub id: u64,
     /// The question, such as "Run `cargo test`?".
     pub title: String,

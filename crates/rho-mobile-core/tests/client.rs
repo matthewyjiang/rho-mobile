@@ -276,8 +276,8 @@ fn prompts_and_answers_an_approval() {
 
 /// A request's id is the daemon's own, so two clients following one
 /// session name it alike, and the second can answer what the first was
-/// shown, as an answer from a notification will. Only while the daemon has
-/// the session loaded: nothing here keeps an id longer.
+/// shown. Only while the daemon has the session loaded: nothing here keeps
+/// an id longer.
 #[test]
 fn a_requests_id_is_the_daemons_in_every_client() {
     let machine = Machine1::start(Script::default());
