@@ -166,7 +166,10 @@ impl TurnState {
 /// What a session's turn asks a person.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct InputPrompt {
-    /// Names it in [`crate::Client::answer`], within its session.
+    /// The daemon's own id for it (rho-ui-core's `InputId::as_u64`), which
+    /// names it in [`crate::Client::answer`], and to every client alike.
+    /// Unique within its session only while the daemon has the session
+    /// loaded: nothing should keep it longer.
     pub id: u64,
     /// The question, such as "Run `cargo test`?".
     pub title: String,
@@ -180,9 +183,9 @@ pub struct InputPrompt {
 }
 
 impl InputPrompt {
-    pub(crate) fn of(id: u64, request: &InputRequest) -> Self {
+    pub(crate) fn of(request: &InputRequest) -> Self {
         Self {
-            id,
+            id: request.id().as_u64(),
             title: request.title().to_owned(),
             description: request.description().map(str::to_owned),
             form: InputForm::of(request.form()),

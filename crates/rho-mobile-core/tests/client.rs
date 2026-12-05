@@ -6,8 +6,8 @@
 use std::{collections::HashMap, time::Duration};
 
 use rho_mobile_core::{
-    Activity, Client, ClientEvent, ConnectionState, InputForm, InputReply, Machine, OptionKind,
-    PromptKey, Refusal, Resume, TranscriptEntry, TurnState,
+    Activity, BridgeRefusal, Client, ClientError, ClientEvent, ConnectionFailure, ConnectionState,
+    InputForm, InputReply, Machine, OptionKind, PromptKey, Resume, TranscriptEntry, TurnState,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -274,6 +274,50 @@ fn prompts_and_answers_an_approval() {
     });
 }
 
+/// A request's id is the daemon's own, so two clients following one
+/// session name it alike, and the second can answer what the first was
+/// shown, as an answer from a notification will. Only while the daemon has
+/// the session loaded: nothing here keeps an id longer.
+#[test]
+fn a_requests_id_is_the_daemons_in_every_client() {
+    let machine = Machine1::start(Script::default());
+    let (first, second) = (Client::new(), Client::new());
+    for client in [&first, &second] {
+        client
+            .connect(&machine.machine(TOKEN))
+            .expect("a valid machine");
+    }
+    block_on(async {
+        for client in [&first, &second] {
+            connected(client).await;
+            client.attach("devbox", "s1").await.expect("s1 attaches");
+        }
+        first
+            .prompt("devbox", "s1", "list files", &PromptKey::new())
+            .await
+            .expect("the prompt starts a turn");
+        let (seen, also) = (asked(&first).await, asked(&second).await);
+        assert_eq!(seen.id, also.id, "one request, one id");
+        second
+            .answer(
+                "devbox",
+                "s1",
+                seen.id,
+                InputReply::Choice {
+                    id: "allow-once".to_owned(),
+                    text: String::new(),
+                },
+            )
+            .await
+            .expect("the other client answers by the first one's id");
+        assert_eq!(idle_reply(&first, "s1").await, "you chose allow_once");
+        let unknown = second
+            .answer("devbox", "s1", seen.id, InputReply::Decline)
+            .await;
+        assert_eq!(unknown, Err(ClientError::UnknownInput { input: seen.id }));
+    });
+}
+
 /// A questionnaire is answered as a form, by question ID; an answer that
 /// names a choice the request doesn't offer is refused before it is sent.
 #[test]
@@ -479,15 +523,15 @@ fn a_refused_token_says_so() {
         .connect(&machine.machine(&revoked))
         .expect("a well-formed machine");
     block_on(async {
-        let reason = until(&client, "a refusal", |event| match event {
+        let failure = until(&client, "a refusal", |event| match event {
             ClientEvent::Connection {
-                state: ConnectionState::Refused { reason, .. },
+                state: ConnectionState::Failed { failure },
                 ..
-            } => Some(reason),
+            } => Some(failure),
             _ => None,
         })
         .await;
-        assert_eq!(reason, Refusal::Token);
+        assert_eq!(failure, ConnectionFailure::Refused(BridgeRefusal::Token));
     });
     assert_eq!(machine.bridge.asked("rho/hello"), 0);
 
@@ -520,15 +564,18 @@ fn a_first_connect_gives_up_at_its_deadline() {
         })
         .expect("a valid machine");
     block_on(async {
-        let reason = until(&client, "giving up", |event| match event {
+        let failure = until(&client, "giving up", |event| match event {
             ClientEvent::Connection {
-                state: ConnectionState::Refused { reason, .. },
+                state: ConnectionState::Failed { failure },
                 ..
-            } => Some(reason),
+            } => Some(failure),
             _ => None,
         })
         .await;
-        assert_eq!(reason, Refusal::Unreachable);
+        assert!(
+            matches!(&failure, ConnectionFailure::Failed(message) if message.contains("127.0.0.1")),
+            "the last try's reason, in rho's words: {failure:?}"
+        );
     });
     let took = started.elapsed();
     assert!(

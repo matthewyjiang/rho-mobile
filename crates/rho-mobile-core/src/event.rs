@@ -1,7 +1,9 @@
 //! What the [`crate::Client`] tells the app, one event at a time
 //! ([`crate::Client::next_event`]), and its errors.
 
-use rho_ui_core::{BridgeRefusal, DaemonError};
+use rho_ui_core::{
+    BridgeRefusal, ConnectionFailure, DaemonError, KeychainError, LocalNetwork, RestartCost,
+};
 
 use crate::{
     session_list::SessionRow,
@@ -80,8 +82,8 @@ pub enum ClientEvent {
 /// Where a machine's connection is.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ConnectionState {
-    /// Dialing it for the first time, or again after it refused or the
-    /// app resumed it.
+    /// Dialing it for the first time, or again after it failed or the app
+    /// resumed it.
     Connecting,
     /// Connected: its sessions and their events follow.
     Connected,
@@ -93,47 +95,108 @@ pub enum ConnectionState {
     /// The app went to the background ([`crate::Client::suspend`]): the
     /// connection is closed until [`crate::Client::resume_now`].
     Suspended,
-    /// It refused, or didn't answer in time: nothing dials it again until
+    /// Connecting failed, or the network failed every try until the first
+    /// connect's deadline: nothing dials it again until
     /// [`crate::Client::resume_now`].
-    Refused {
-        /// What the user fixes.
-        reason: Refusal,
-        /// Why, for people.
-        message: String,
+    Failed {
+        /// What the user is told and offered, as rho-ui-core reads it
+        /// ([`ConnectionFailure::of`]).
+        failure: ConnectionFailure,
     },
 }
 
-/// Why a machine refused, or wasn't reached.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum Refusal {
+// rho-ui-core's connection failure crosses the FFI as itself: each
+// `uniffi::remote` item below restates a rho-ui-core type for UniFFI,
+// which derives its FFI form from that and emits nothing else. The
+// generated code names every variant and field, so the build fails when
+// rho-ui-core's type and its restatement here differ.
+
+/// Why a machine's daemon isn't connected, as the app tells the user:
+/// rho-ui-core decides it ([`ConnectionFailure::of`]).
+#[uniffi::remote(Enum)]
+pub enum ConnectionFailure {
+    /// The daemon speaks an older protocol; restarting it into the rho
+    /// installed there may help.
+    OlderDaemon {
+        /// What the restart would cut short, when the daemon said.
+        cost: Option<RestartCost>,
+    },
+    /// The rho installed there is older than the app, and must be updated.
+    OlderRho,
+    /// The daemon speaks a newer protocol: the app must be updated.
+    NewerDaemon,
+    /// The machine's bridge refused the app: what the user fixes in the
+    /// machine's settings.
+    Refused(BridgeRefusal),
+    /// The daemon didn't come back from a restart in time; why the last
+    /// try failed, in rho's words.
+    NotBack(String),
+    /// Couldn't connect, or the connection closed; why, in rho's words.
+    Failed(String),
+    /// The daemon stopped.
+    Stopped,
+}
+
+/// What restarting a daemon would cut short.
+#[uniffi::remote(Record)]
+pub struct RestartCost {
+    /// Turns under way or waiting for a person, logins, and sessions with
+    /// background work.
+    pub in_progress: u64,
+    /// Other clients connected.
+    pub clients: u64,
+}
+
+/// Why a machine's bridge refused the app.
+#[uniffi::remote(Enum)]
+pub enum BridgeRefusal {
     /// The bridge doesn't know the token, or it was revoked.
     Token,
     /// The bridge doesn't allow the address's host name.
-    Host,
-    /// `ws://` would carry the token where it may be read: it needs `wss://`.
-    NeedsTls,
-    /// The daemon speaks another protocol version.
-    Incompatible,
-    /// It didn't answer: the network failed every try.
-    Unreachable,
-    /// Anything else.
-    Other,
+    Host {
+        /// The name the address uses.
+        name: String,
+    },
+    /// `ws://` would carry the token over a private network that isn't
+    /// loopback or Tailscale: the address needs `wss://`.
+    Untrusted {
+        /// The address's host.
+        host: String,
+        /// A network the user may trust instead. Always none in the app,
+        /// which trusts no local network (rho-ui-core's `lan-trust` is off).
+        network: Option<LocalNetwork>,
+    },
+    /// `ws://` would carry the token over the internet: it needs `wss://`.
+    Cleartext {
+        /// The address's host.
+        host: String,
+    },
+    /// No token for the machine. Never for a token the app hands in.
+    NoToken,
+    /// The keychain couldn't be read. Never for a token the app hands in.
+    Keychain(KeychainError),
 }
 
-impl Refusal {
-    pub(crate) fn of(error: &DaemonError) -> Self {
-        match error {
-            DaemonError::Bridge(BridgeRefusal::Token) => Self::Token,
-            DaemonError::Bridge(BridgeRefusal::Host { .. }) => Self::Host,
-            DaemonError::Bridge(
-                BridgeRefusal::Cleartext { .. } | BridgeRefusal::Untrusted { .. },
-            ) => Self::NeedsTls,
-            DaemonError::Incompatible(_) => Self::Incompatible,
-            DaemonError::Offline(_) | DaemonError::Unreachable(_) => Self::Unreachable,
-            _ => Self::Other,
-        }
-    }
+/// Why the keychain couldn't be used. Never in the app, which hands
+/// rho-ui-core its token.
+#[uniffi::remote(Enum)]
+pub enum KeychainError {
+    /// There is none to use.
+    Missing,
+    /// It is locked.
+    Locked,
+    /// It failed otherwise, in its own words.
+    Failed(String),
 }
+
+// A local network, as rho-ui-core writes it: `192.168.1.0/24 via
+// 3c:84:6a:01:02:03`.
+uniffi::custom_type!(LocalNetwork, String, {
+    remote,
+    lower: |network| network.to_string(),
+    try_lift: |text| LocalNetwork::parse(&text)
+        .ok_or_else(|| uniffi::deps::anyhow::anyhow!("not a local network: {text}")),
+});
 
 /// What the daemon sent again when a session was attached again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]

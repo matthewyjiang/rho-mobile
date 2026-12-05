@@ -10,15 +10,12 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
     future::Future,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, Mutex, MutexGuard, PoisonError,
-    },
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use rho_ui_core::{
     Answer, BridgeAddress, BridgeTarget, Continuity, Cursor, Daemon, DaemonEvent, DaemonTarget,
-    Detached, Form, InputId, Prompt, Session, SessionId, SessionSummary,
+    Detached, Form, Prompt, Session, SessionId, SessionSummary,
 };
 use tokio::{
     sync::{mpsc, Mutex as AsyncMutex},
@@ -172,7 +169,6 @@ impl Client {
             handle: runtime.handle().clone(),
             events: sender,
             machines: Mutex::default(),
-            next_input: AtomicU64::new(1),
             timing: Mutex::new(link::Timing::default()),
         });
         Self {
@@ -300,7 +296,7 @@ impl Client {
         let link = self.inner.machine(machine)?;
         let mut state = link.state();
         let open = state.open(session)?;
-        Ok(open.transcript(&self.inner))
+        Ok(open.transcript())
     }
 
     /// Sends `text` as a prompt to `session`, named `key`. Returns once its
@@ -378,10 +374,10 @@ impl Client {
         let (id, answer) = {
             let mut state = link.state();
             let open = state.open(session)?;
-            let (id, request) = open
+            let request = open
                 .request(input)
                 .ok_or(ClientError::UnknownInput { input })?;
-            (id, answer_for(request.form(), reply)?)
+            (request.id(), answer_for(request.form(), reply)?)
         };
         daemon
             .answer(&SessionId::from(session), id, &answer)
@@ -486,8 +482,6 @@ pub(crate) struct Inner {
     handle: tokio::runtime::Handle,
     events: mpsc::UnboundedSender<ClientEvent>,
     machines: Mutex<BTreeMap<String, Arc<MachineLink>>>,
-    /// Numbers each open request the app is shown, across sessions.
-    next_input: AtomicU64,
     pub(crate) timing: Mutex<link::Timing>,
 }
 
@@ -794,7 +788,7 @@ impl MachineLink {
             }
             let whole = open.resume.take();
             if whole.is_some() || std::mem::take(&mut open.replaced) {
-                let transcript = open.transcript(inner);
+                let transcript = open.transcript();
                 open.shown_state = Some(transcript.state.clone());
                 open.shown_inputs = transcript.inputs.iter().map(|input| input.id).collect();
                 events.push(ClientEvent::TranscriptReplaced {
@@ -813,7 +807,7 @@ impl MachineLink {
                         state: turn,
                     });
                 }
-                let inputs = open.inputs(inner);
+                let inputs = open.inputs();
                 let now: BTreeSet<u64> = inputs.iter().map(|input| input.id).collect();
                 for input in inputs {
                     if !open.shown_inputs.contains(&input.id) {
@@ -850,8 +844,6 @@ struct Open {
     resume: Option<Resume>,
     /// The daemon rewrote entries already shown: show it whole.
     replaced: bool,
-    /// Each open request's number for the app, as first shown.
-    numbers: Vec<(InputId, u64)>,
     /// What the app was last told.
     shown_state: Option<TurnState>,
     shown_inputs: BTreeSet<u64>,
@@ -864,44 +856,26 @@ impl Open {
             cursor: None,
             resume: None,
             replaced: false,
-            numbers: Vec::new(),
             shown_state: None,
             shown_inputs: BTreeSet::new(),
         }
     }
 
-    /// Request `id`'s number, numbering it now if it has none.
-    fn number(&mut self, inner: &Inner, id: InputId) -> u64 {
-        if let Some((_, number)) = self.numbers.iter().find(|(known, _)| *known == id) {
-            return *number;
-        }
-        let number = inner.next_input.fetch_add(1, Ordering::Relaxed);
-        self.numbers.push((id, number));
-        number
+    fn inputs(&self) -> Vec<InputPrompt> {
+        self.session.inputs().iter().map(InputPrompt::of).collect()
     }
 
-    fn inputs(&mut self, inner: &Inner) -> Vec<InputPrompt> {
-        let requests: Vec<_> = self.session.inputs().to_vec();
-        let open: Vec<InputId> = requests.iter().map(rho_ui_core::InputRequest::id).collect();
-        self.numbers.retain(|(id, _)| open.contains(id));
-        requests
-            .iter()
-            .map(|request| InputPrompt::of(self.number(inner, request.id()), request))
-            .collect()
-    }
-
-    /// The open request the app numbered `number`.
-    fn request(&self, number: u64) -> Option<(InputId, &rho_ui_core::InputRequest)> {
-        let (id, _) = self.numbers.iter().find(|(_, known)| *known == number)?;
-        let request = self
-            .session
+    /// The open request the daemon numbered `id`. Found by reading each
+    /// open request's id, not by making a `rho_ui_core::InputId` of `id`: the app
+    /// may only answer what the session has open.
+    fn request(&self, id: u64) -> Option<&rho_ui_core::InputRequest> {
+        self.session
             .inputs()
             .iter()
-            .find(|request| request.id() == *id)?;
-        Some((*id, request))
+            .find(|request| request.id().as_u64() == id)
     }
 
-    fn transcript(&mut self, inner: &Inner) -> Transcript {
+    fn transcript(&self) -> Transcript {
         Transcript {
             entries: self
                 .session
@@ -909,7 +883,7 @@ impl Open {
                 .iter()
                 .map(TranscriptEntry::of)
                 .collect(),
-            inputs: self.inputs(inner),
+            inputs: self.inputs(),
             state: TurnState::of(self.session.state()),
         }
     }

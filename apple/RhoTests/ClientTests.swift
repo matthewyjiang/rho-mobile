@@ -74,11 +74,11 @@ final class ClientTests: XCTestCase {
         let known = fake.machine(id: "devbox")
         let revoked = known.token.replacingOccurrences(of: "0a", with: "0b")
         try client.connect(machine: Machine(id: "devbox", address: known.address, token: revoked))
-        let reason = await until(client, "a refusal") { event -> Refusal? in
-            guard case let .connection(_, .refused(reason, _)) = event else { return nil }
-            return reason
+        let failure = await until(client, "a refusal") { event -> ConnectionFailure? in
+            guard case let .connection(_, .failed(failure)) = event else { return nil }
+            return failure
         }
-        XCTAssertEqual(reason, .token)
+        XCTAssertEqual(failure, .refused(.token))
         XCTAssertThrowsError(
             try client.connect(machine: Machine(id: "x", address: known.address, token: "rho-ui"))
         )
