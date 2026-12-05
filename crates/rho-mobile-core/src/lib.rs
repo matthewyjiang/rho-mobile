@@ -1,2 +1,21 @@
 //! The rho app's Rust core: one [`Client`] over rho-ui-core, built with the
-//! bridge transport alone.
+//! bridge transport alone, for the iOS app now and the Android app later.
+//!
+//! The app connects to each machine's WebSocket bridge with a token it
+//! keeps, reads one stream of events ([`Client::next_event`]), and acts
+//! with plain async methods. Every type here is owned and `Send + Sync`,
+//! ready to bind across an FFI.
+
+mod client;
+mod event;
+mod link;
+pub mod session_list;
+mod snapshot;
+
+pub use client::{Client, InputReply, Machine, PromptKey};
+pub use event::{ClientError, ClientEvent, ConnectionState, Refusal, Resume};
+pub use session_list::{Activity, SessionRow};
+pub use snapshot::{
+    InputForm, InputOption, InputPrompt, OptionKind, QuestionOption, QuestionPrompt, ToolState,
+    Transcript, TranscriptEntry, TurnState,
+};

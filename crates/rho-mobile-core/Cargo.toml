@@ -9,8 +9,8 @@ rust-version.workspace = true
 # The app's Rust core: one `Client` over rho-ui-core, for the iOS app now
 # and the Android app later.
 [features]
-# Hooks for this crate's tests: a target with a quick heartbeat, and a cut
-# socket, as iOS reclaims one from a suspended app.
+# Hooks for this crate's tests: a bridge target with a quick heartbeat,
+# and shorter redial timings.
 test-support = ["rho-ui-core/test-support"]
 
 [dependencies]
@@ -27,7 +27,6 @@ rho-mobile-core = { path = ".", features = ["test-support"] }
 smol = "2"
 # rho-ui-core's fake daemon and bridge.
 rho-ui-core = { workspace = true, features = ["test-support"] }
-tokio = { version = "1.36", features = ["test-util"] }
 
 [lints]
 workspace = true
