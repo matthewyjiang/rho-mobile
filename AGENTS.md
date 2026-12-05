@@ -8,7 +8,9 @@ rho-mobile is the iPhone app for rho: SwiftUI on a shared Rust core, `crates/rho
 - `rho-ui-core` comes from git at a pinned rev. A change it needs lands in rho-ui first, with its tests; this repository then moves the rev in its own PR. Don't copy or fork its code here: say what is missing, so it can be added there. `rho-protocol` is patched to the rev rho-ui pins (`[patch.crates-io]` in `Cargo.toml`): move both together.
 - Rust is the version `mise.toml` pins, and `rust-toolchain.toml` says the same for a build outside mise: change both together, and keep them on rho-ui's version.
 - Lints are set once in the root `Cargo.toml` (`[workspace.lints]`, rho-ui's set) and `clippy.toml`. Fix a lint rather than silencing it; where one is wrong for an item, use `#[expect(clippy::name, reason = "...")]` on it.
-- The core's public API is what the app binds to: owned types, `Send + Sync`, plain enums and structs that map to records, and objects behind `Arc`.
+- The core's public API is what the app binds to: owned types, `Send + Sync`, plain enums and structs that map to records, and objects behind `Arc`. UniFFI binds it with proc macros (no UDL), on the types themselves: change the core's API when something doesn't map, rather than wrap it twice.
+- The Xcode project is generated: edit `apple/project.yml`, run `xcodegen generate --spec apple/project.yml`, and commit both. The XCFramework and the generated Swift aren't checked in.
+- `test-support` is for tests alone (Rust's, and the app's XCTest through `scripts/build-xcframework.sh --test-support`); no build the app ships turns it on.
 - Logs and errors never carry a bridge token or a secret an input asks for.
 - UI: show no help copy (no explanatory sentences, tips or empty-state prose), and build no screen before the user has approved its mockup.
 - Don't commit probes: measurement tests, timing scripts, one-off checks. Put the numbers they give in the comment or commit message that needs them.
@@ -24,6 +26,8 @@ cargo fmt --all
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build -p rho-mobile-core --target aarch64-apple-ios   # on a Mac
+scripts/build-xcframework.sh --test-support && xcodebuild test -project apple/Rho.xcodeproj \
+  -scheme Rho -destination 'platform=iOS Simulator,name=iPhone 17'   # after a change the app sees
 ```
 
 Send build and test output to a temp file and read only the parts you need.

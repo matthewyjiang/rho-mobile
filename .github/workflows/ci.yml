@@ -65,3 +65,33 @@ jobs:
       - run: cargo clippy --locked -p rho-mobile-core --target aarch64-apple-ios -- -D warnings
       - run: cargo build --locked -p rho-mobile-core --target aarch64-apple-ios
       - run: cargo build --locked -p rho-mobile-core --target aarch64-apple-ios-sim
+
+  # The Swift bindings end to end: the XCFramework with the test hooks, and
+  # the app's XCTest in the Simulator, where the real Client reaches
+  # rho-ui-core's fake daemon and bridge in the test's process. Xcode 27.0,
+  # as on the Mac this was built on; the image's simulators are iOS 27.x,
+  # where the app's iOS 26 deployment target runs.
+  apple:
+    name: Swift bindings (XCTest)
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: rust
+      - name: Track rho-ui's latest
+        run: ./scripts/track-rho-ui.sh
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the XCFramework, with the test hooks
+        run: ./scripts/build-xcframework.sh --test-support
+      - name: XCTest in the Simulator
+        run: |
+          xcodebuild test -project apple/Rho.xcodeproj -scheme Rho \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=27.0' \
+            -test-timeouts-enabled YES CODE_SIGNING_ALLOWED=NO | xcbeautify
+          exit "${PIPESTATUS[0]}"
