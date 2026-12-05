@@ -87,8 +87,9 @@ final class ClientTests: XCTestCase {
     /// Describing a machine or a reply, as a log line or a failed assertion
     /// does, leaves out its token or secret.
     func testDescriptionsLeaveSecretsOut() {
-        let machine = FakeMachine.start().machine(id: "devbox")
-        XCTAssertFalse("\(machine)".contains(machine.token), "\(machine)")
+        let token = "rho_daemon_" + String(repeating: "0a", count: 32)
+        let machine = Machine(id: "devbox", address: "wss://devbox/ws", token: token)
+        XCTAssertFalse("\(machine)".contains(token), "\(machine)")
         XCTAssertTrue("\(machine)".contains("devbox"), "\(machine)")
         let reply = InputReply.secret(value: "hunter2")
         XCTAssertFalse("\(reply)".contains("hunter2"), "\(reply)")
