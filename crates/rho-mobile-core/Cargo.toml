@@ -21,7 +21,9 @@ futures = "0.3"
 rho-ui-core.workspace = true
 thiserror = "2"
 # The Client's own runtime, for its background work: each machine's event
-# pump, job list and redial. `macros` races a job feed against its timer.
+# pump, job list and redial. `macros` races a dial, and a connection's
+# events, against the app's commands (`link.rs`); `time` paces redials and
+# ends a first connect at its deadline.
 tokio = { version = "1.36", features = ["macros", "rt-multi-thread", "sync", "time"] }
 # The fake daemon's rho home goes under /tmp in the Simulator
 # (`testing.rs`): the version rho-ui-core's fake daemon makes it with.
