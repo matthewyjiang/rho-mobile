@@ -1,0 +1,6 @@
+# The same toolchain as mise.toml, for a build that doesn't run under mise,
+# such as an Xcode build phase. Change both together.
+[toolchain]
+channel = "1.98.0"
+components = ["clippy", "rustfmt"]
+targets = ["aarch64-apple-ios", "aarch64-apple-ios-sim"]
