@@ -1,0 +1,60 @@
+# The Xcode project, apple/Rho.xcodeproj, is generated from this spec by
+# XcodeGen (`xcodegen generate --spec apple/project.yml`), so its settings
+# are reviewable here and the .pbxproj never conflicts in a merge. The
+# generated project is checked in, for opening without XcodeGen.
+name: Rho
+options:
+  bundleIdPrefix: com.matthewyjiang
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "27.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    # Signing is automatic; the team comes later. The Simulator needs none.
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: ""
+packages:
+  RhoMobileCore:
+    path: RhoMobileCore
+targets:
+  Rho:
+    type: application
+    platform: iOS
+    sources: [Rho/Sources]
+    dependencies:
+      - package: RhoMobileCore
+    settings:
+      base:
+        PRODUCT_NAME: rho
+        PRODUCT_BUNDLE_IDENTIFIER: com.matthewyjiang.rho
+        INFOPLIST_KEY_CFBundleDisplayName: rho
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.1.0"
+  RhoTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [RhoTests]
+    dependencies:
+      - target: Rho
+      - package: RhoMobileCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.matthewyjiang.rho.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/rho.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/rho"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  Rho:
+    build:
+      targets:
+        Rho: all
+        RhoTests: [test]
+    test:
+      targets: [RhoTests]
