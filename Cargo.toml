@@ -19,10 +19,7 @@ rust-version = "1.98"
 # It tracks a branch, not a rev: Cargo.lock records the commit built, and
 # `scripts/track-rho-ui.sh` moves it to the branch's latest, as CI does on
 # every run.
-#
-# TODO: switch to `branch = "main"` once matthewyjiang/rho-ui#319 (U3,
-# `BridgeTarget::with_token`) merges.
-rho-ui-core = { git = "https://github.com/matthewyjiang/rho-ui", branch = "feat/given-token-lan-trust", default-features = false }
+rho-ui-core = { git = "https://github.com/matthewyjiang/rho-ui", branch = "main", default-features = false }
 
 # Lints from BeautifulRust's lints.toml, as rho-ui sets them. CI-strict form:
 #     cargo clippy --all-targets -- -D warnings

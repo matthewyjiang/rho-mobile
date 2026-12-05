@@ -1579,7 +1579,7 @@ dependencies = [
 [[package]]
 name = "rho-ui-core"
 version = "0.8.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=feat%2Fgiven-token-lan-trust#57d81fcf9b63c5afb4ba46c0938c085b091c5bf5"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#55be5f5ece46c0bcf6f63db121c850f13f1f41db"
 dependencies = [
  "base64 0.22.1",
  "cfg_aliases 0.2.2",
