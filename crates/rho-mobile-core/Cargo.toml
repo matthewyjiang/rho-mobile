@@ -1,0 +1,34 @@
+[package]
+name = "rho-mobile-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+# The app's Rust core: one `Client` over rho-ui-core, for the iOS app now
+# and the Android app later.
+[features]
+# Hooks for this crate's tests: a bridge target with a quick heartbeat,
+# and shorter redial timings.
+test-support = ["rho-ui-core/test-support"]
+
+[dependencies]
+# Joins a reconnect's attaches with its job list, so the attaches go first.
+futures = "0.3"
+rho-ui-core.workspace = true
+thiserror = "2"
+# The Client's own runtime, for its background work: each machine's event
+# pump, job list and redial. `macros` races a job feed against its timer.
+tokio = { version = "1.36", features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+rho-mobile-core = { path = ".", features = ["test-support"] }
+smol = "2"
+# rho-ui-core's fake daemon and bridge.
+rho-ui-core = { workspace = true, features = ["test-support"] }
+# Paused time for the first connect's deadline (`link.rs`).
+tokio = { version = "1.36", features = ["test-util"] }
+
+[lints]
+workspace = true

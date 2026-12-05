@@ -16,4 +16,7 @@ cargo build -p rho-mobile-core --target aarch64-apple-ios     # an iPhone, on a 
 cargo build -p rho-mobile-core --target aarch64-apple-ios-sim # the Simulator
 ```
 
+`rho-ui-core` tracks a rho-ui branch, not a rev: `Cargo.lock` records the commit built, and `scripts/track-rho-ui.sh` moves it to the branch's latest. CI runs that script first, on every push and once a day, so an upstream break shows at once; a local build uses the committed lock until you run it.
+The `[patch.crates-io]` for rho-protocol follows rho-ui's at that commit, and disappears when rho-ui has none.
+
 [AGENTS.md](AGENTS.md) has the rules for changes.

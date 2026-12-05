@@ -1,0 +1,67 @@
+name: CI
+
+# Every run builds against the latest commit of the rho-ui branch
+# Cargo.toml tracks (scripts/track-rho-ui.sh), not the committed lock, so
+# an upstream change that breaks rho-mobile shows up at once; the daily
+# run catches one while rho-mobile itself is quiet.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+# A new push to a PR replaces its running check; main keeps every run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # fmt, clippy and the tests, against rho-ui-core's fake daemon and fake
+  # bridge, which run on Linux.
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # Rust at the version mise.toml pins, with its components and the iOS
+      # targets.
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: rust
+      - name: Track rho-ui's latest
+        run: ./scripts/track-rho-ui.sh
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  # The core for an iPhone and the Simulator, as the app links it. Only a
+  # Mac has the iOS SDK.
+  ios:
+    name: iOS build
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: rust
+      - name: Track rho-ui's latest
+        run: ./scripts/track-rho-ui.sh
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --locked -p rho-mobile-core --target aarch64-apple-ios -- -D warnings
+      - run: cargo build --locked -p rho-mobile-core --target aarch64-apple-ios
+      - run: cargo build --locked -p rho-mobile-core --target aarch64-apple-ios-sim
