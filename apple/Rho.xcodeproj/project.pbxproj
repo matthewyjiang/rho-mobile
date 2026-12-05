@@ -132,6 +132,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = FC5B4260337375D93C297FCF /* Build configuration list for PBXNativeTarget "Rho" */;
 			buildPhases = (
+				C115435A024074FA72C338B8 /* Refuse a test-support core in Release */,
 				666962A36F0F6F6F9493CBE7 /* Sources */,
 				4B7E6667A7F3E3DD15CD29E7 /* Frameworks */,
 			);
@@ -188,6 +189,29 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		C115435A024074FA72C338B8 /* Refuse a test-support core in Release */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/RhoMobileCore/Sources/RhoMobileCore/RhoMobileCore.swift",
+			);
+			name = "Refuse a test-support core in Release";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "if [ \"$CONFIGURATION\" = Release ] && grep -q 'class FakeMachine' \"$SCRIPT_INPUT_FILE_0\"; then\n  echo \"error: the RhoMobileCore package was built with --test-support; run scripts/build-xcframework.sh\"\n  exit 1\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		11E7330E78367A62C3AA3BEE /* Sources */ = {

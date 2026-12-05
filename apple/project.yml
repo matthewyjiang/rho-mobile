@@ -26,6 +26,18 @@ targets:
     sources: [Rho/Sources]
     dependencies:
       - package: RhoMobileCore
+    preBuildScripts:
+      # A core built with --test-support carries FakeMachine, which no build
+      # the app ships may (AGENTS.md); both builds write the same package.
+      - name: Refuse a test-support core in Release
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(SRCROOT)/RhoMobileCore/Sources/RhoMobileCore/RhoMobileCore.swift
+        script: |
+          if [ "$CONFIGURATION" = Release ] && grep -q 'class FakeMachine' "$SCRIPT_INPUT_FILE_0"; then
+            echo "error: the RhoMobileCore package was built with --test-support; run scripts/build-xcframework.sh"
+            exit 1
+          fi
     settings:
       base:
         PRODUCT_NAME: rho
