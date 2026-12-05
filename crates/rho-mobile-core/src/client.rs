@@ -17,8 +17,8 @@ use std::{
 };
 
 use rho_ui_core::{
-    Answer, BridgeAddress, BridgeTarget, Continuity, Daemon, DaemonEvent, DaemonTarget, Detached,
-    Form, InputId, Prompt, Session, SessionId, SessionSummary,
+    Answer, BridgeAddress, BridgeTarget, Continuity, Cursor, Daemon, DaemonEvent, DaemonTarget,
+    Detached, Form, InputId, Prompt, Session, SessionId, SessionSummary,
 };
 use tokio::{
     sync::{mpsc, Mutex as AsyncMutex},
@@ -575,8 +575,18 @@ impl MachineLink {
         });
     }
 
-    pub(crate) fn connected(&self, daemon: Daemon) {
-        self.state().daemon = Some(daemon);
+    /// Takes `daemon` as the connection, and returns the sessions open now,
+    /// each with its cursor, for [`Self::resync`]. One lock does both, so
+    /// a session the app attaches meanwhile is either here or attached by
+    /// the app on this connection, never both.
+    pub(crate) fn connected(&self, daemon: Daemon) -> Vec<(String, Option<Cursor>)> {
+        let mut state = self.state();
+        state.daemon = Some(daemon);
+        state
+            .sessions
+            .iter()
+            .map(|(id, open)| (id.clone(), open.cursor.clone()))
+            .collect()
     }
 
     /// The connection ended: each open session holds its events until it
@@ -593,13 +603,12 @@ impl MachineLink {
     /// from its cursor, then the session list is read afresh and followed.
     /// The attaches are sent first, so their replays come before the
     /// list's answer.
-    pub(crate) async fn resync(inner: Arc<Inner>, machine: Arc<Self>, daemon: Daemon) {
-        let open: Vec<(String, Option<rho_ui_core::Cursor>)> = machine
-            .state()
-            .sessions
-            .iter()
-            .map(|(id, open)| (id.clone(), open.cursor.clone()))
-            .collect();
+    pub(crate) async fn resync(
+        inner: Arc<Inner>,
+        machine: Arc<Self>,
+        daemon: Daemon,
+        open: Vec<(String, Option<Cursor>)>,
+    ) {
         let attaches = open.into_iter().map(|(id, cursor)| {
             let (inner, machine, daemon) = (&inner, &machine, &daemon);
             async move {
@@ -619,7 +628,7 @@ impl MachineLink {
         inner: &Inner,
         daemon: &Daemon,
         session: &str,
-        cursor: Option<rho_ui_core::Cursor>,
+        cursor: Option<Cursor>,
     ) -> Result<(), ClientError> {
         let attached = daemon
             .attach(&SessionId::from(session), cursor.as_ref())
@@ -824,7 +833,7 @@ impl MachineLink {
 struct Open {
     session: Session,
     /// Where its events left off when the connection ended.
-    cursor: Option<rho_ui_core::Cursor>,
+    cursor: Option<Cursor>,
     /// Set by an attach's answer until the replay caught up, which shows
     /// the whole transcript, with what the daemon sent again.
     resume: Option<Resume>,

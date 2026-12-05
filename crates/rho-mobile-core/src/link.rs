@@ -205,12 +205,13 @@ async fn run(
     mut events: DaemonEvents,
     commands: &mut mpsc::UnboundedReceiver<Command>,
 ) -> Ended {
-    machine.connected(daemon.clone());
+    let open = machine.connected(daemon.clone());
     machine.set_state(inner, ConnectionState::Connected);
     let sync = inner.spawn(MachineLink::resync(
         Arc::clone(inner),
         Arc::clone(machine),
         daemon.clone(),
+        open,
     ));
     let ended = loop {
         tokio::select! {
@@ -236,4 +237,35 @@ async fn run(
     sync.abort();
     machine.disconnected();
     ended
+}
+
+#[cfg(test)]
+mod tests {
+    use rho_ui_core::{BridgeAddress, BridgeTarget};
+
+    use super::*;
+
+    /// A first connect to a machine that never answers gives up at
+    /// [`FIRST_CONNECT_DEADLINE`], on the client's clock, which a paused
+    /// runtime moves at once: the tries themselves run on rho-ui-core's
+    /// I/O runtime, in real time.
+    #[tokio::test(start_paused = true)]
+    async fn a_first_connect_gives_up_after_its_deadline() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = closed.local_addr().expect("an address").port();
+        drop(closed);
+        let token = format!("rho_daemon_{}", "0a".repeat(32));
+        let target = DaemonTarget::Bridge(BridgeTarget::with_token(
+            BridgeAddress::parse(&format!("ws://127.0.0.1:{port}/ws")).expect("an address"),
+            token.parse().expect("a token"),
+        ));
+        let started = Instant::now();
+        let dialed = dial(&target, REDIAL_WAIT, Some(started + FIRST_CONNECT_DEADLINE)).await;
+        assert!(
+            matches!(dialed, Err(DaemonError::Offline(_))),
+            "{:?}",
+            dialed.map(|(daemon, _)| daemon)
+        );
+        assert_eq!(started.elapsed(), FIRST_CONNECT_DEADLINE);
+    }
 }

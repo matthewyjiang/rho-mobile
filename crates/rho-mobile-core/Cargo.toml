@@ -27,6 +27,8 @@ rho-mobile-core = { path = ".", features = ["test-support"] }
 smol = "2"
 # rho-ui-core's fake daemon and bridge.
 rho-ui-core = { workspace = true, features = ["test-support"] }
+# Paused time for the first connect's deadline (`link.rs`).
+tokio = { version = "1.36", features = ["test-util"] }
 
 [lints]
 workspace = true
