@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Something that changed, for the app to show.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ClientEvent {
     /// A machine's connection moved to `state`.
     Connection {
@@ -78,7 +78,7 @@ pub enum ClientEvent {
 }
 
 /// Where a machine's connection is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ConnectionState {
     /// Dialing it for the first time, or again after it refused or the
     /// app resumed it.
@@ -104,7 +104,7 @@ pub enum ConnectionState {
 }
 
 /// Why a machine refused, or wasn't reached.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum Refusal {
     /// The bridge doesn't know the token, or it was revoked.
     Token,
@@ -136,7 +136,7 @@ impl Refusal {
 }
 
 /// What the daemon sent again when a session was attached again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum Resume {
     /// Only what came after the session's cursor: the transcript stands,
     /// and grows.
@@ -147,7 +147,7 @@ pub enum Resume {
 }
 
 /// Why a [`crate::Client`] call failed.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum ClientError {
     /// The machine's address isn't a bridge's.
     #[error("{message}")]

@@ -34,7 +34,7 @@ use crate::{
 
 /// A machine to connect to: its daemon's WebSocket bridge, and the token
 /// the app keeps for it. `Debug` leaves the token out.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Machine {
     /// The app's own name for it, unique within the client: events and
     /// rows name the machine by it.
@@ -57,12 +57,16 @@ impl fmt::Debug for Machine {
 /// One prompt's name, which makes sending it again safe: the daemon starts
 /// no second turn for a prompt whose key is that of the session's latest
 /// turn. Make one per prompt, and send it with every try of that prompt,
-/// as after a connection that closed before the daemon answered.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// as after a connection that closed before the daemon answered. An object
+/// rather than a record: rho-ui-core's key is opaque, and the app only
+/// holds it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Object)]
 pub struct PromptKey(rho_ui_core::PromptKey);
 
+#[uniffi::export]
 impl PromptKey {
     /// A key no other prompt has.
+    #[uniffi::constructor]
     pub fn new() -> Self {
         Self(rho_ui_core::PromptKey::generate())
     }
@@ -75,7 +79,7 @@ impl Default for PromptKey {
 }
 
 /// An answer to an [`InputPrompt`]. `Debug` leaves a secret out.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum InputReply {
     /// One of an [`crate::InputForm::Choices`]' options, by its ID, with
     /// the text typed in its box, which a denial gives as its reason and a
@@ -119,6 +123,7 @@ impl fmt::Debug for InputReply {
 }
 
 /// Every machine the app connects to, and what their sessions do.
+#[derive(uniffi::Object)]
 pub struct Client {
     inner: Arc<Inner>,
     events: AsyncMutex<mpsc::UnboundedReceiver<ClientEvent>>,
@@ -147,12 +152,14 @@ const _: () = {
     assert_send_sync::<InputReply>();
 };
 
+#[uniffi::export]
 impl Client {
     /// A client connected to nothing yet.
     ///
     /// # Panics
     ///
     /// If the OS refuses this process a thread.
+    #[uniffi::constructor]
     pub fn new() -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -196,42 +203,6 @@ impl Client {
             .map_err(|_| ClientError::InvalidToken)?;
         self.connect_target(&machine.id, BridgeTarget::with_token(address, token));
         Ok(())
-    }
-
-    /// As [`Self::connect`], to a bridge target a test built, such as one
-    /// with a quick heartbeat.
-    #[cfg(feature = "test-support")]
-    pub fn connect_bridge(&self, id: &str, target: BridgeTarget) {
-        self.connect_target(id, target);
-    }
-
-    /// Changes how long a redial waits between tries, and how long a first
-    /// connect keeps trying: for tests.
-    #[cfg(feature = "test-support")]
-    pub fn set_timing(&self, redial_wait: std::time::Duration, first_connect: std::time::Duration) {
-        *lock(&self.inner.timing) = link::Timing {
-            redial_wait,
-            first_connect,
-        };
-    }
-
-    fn connect_target(&self, id: &str, target: BridgeTarget) {
-        self.remove(id);
-        let (commands, received) = mpsc::unbounded_channel();
-        let machine = Arc::new(MachineLink {
-            id: id.to_owned(),
-            target: DaemonTarget::Bridge(target),
-            commands,
-            task: Mutex::new(None),
-            state: Mutex::new(LinkState::default()),
-        });
-        lock(&self.inner.machines).insert(id.to_owned(), Arc::clone(&machine));
-        let task = self.inner.spawn(link::drive(
-            Arc::clone(&self.inner),
-            Arc::clone(&machine),
-            received,
-        ));
-        *lock(&machine.task) = Some(task);
     }
 
     /// Disconnects machine `id` and forgets it, with its sessions.
@@ -424,6 +395,46 @@ impl Client {
             link.note_changes(&self.inner, session);
         }
         Ok(())
+    }
+}
+
+/// What UniFFI doesn't export: a test's hooks, and the dialing they share
+/// with [`Client::connect`].
+impl Client {
+    /// As [`Self::connect`], to a bridge target a test built, such as one
+    /// with a quick heartbeat.
+    #[cfg(feature = "test-support")]
+    pub fn connect_bridge(&self, id: &str, target: BridgeTarget) {
+        self.connect_target(id, target);
+    }
+
+    /// Changes how long a redial waits between tries, and how long a first
+    /// connect keeps trying: for tests.
+    #[cfg(feature = "test-support")]
+    pub fn set_timing(&self, redial_wait: std::time::Duration, first_connect: std::time::Duration) {
+        *lock(&self.inner.timing) = link::Timing {
+            redial_wait,
+            first_connect,
+        };
+    }
+
+    fn connect_target(&self, id: &str, target: BridgeTarget) {
+        self.remove(id);
+        let (commands, received) = mpsc::unbounded_channel();
+        let machine = Arc::new(MachineLink {
+            id: id.to_owned(),
+            target: DaemonTarget::Bridge(target),
+            commands,
+            task: Mutex::new(None),
+            state: Mutex::new(LinkState::default()),
+        });
+        lock(&self.inner.machines).insert(id.to_owned(), Arc::clone(&machine));
+        let task = self.inner.spawn(link::drive(
+            Arc::clone(&self.inner),
+            Arc::clone(&machine),
+            received,
+        ));
+        *lock(&machine.task) = Some(task);
     }
 }
 

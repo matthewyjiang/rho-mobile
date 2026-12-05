@@ -12,4 +12,4 @@ allow-print-in-tests = true
 
 # Names clippy's doc_markdown would otherwise want in backticks, as code.
 # `..` keeps clippy's own list.
-doc-valid-idents = ["WebSocket", "WebSockets", "UniFFI", "SwiftUI", "iOS", ".."]
+doc-valid-idents = ["WebSocket", "WebSockets", "UniFFI", "SwiftUI", "XCTest", "XCFramework", "iOS", ".."]

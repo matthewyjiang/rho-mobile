@@ -7,11 +7,13 @@ publish.workspace = true
 rust-version.workspace = true
 
 # The app's Rust core: one `Client` over rho-ui-core, for the iOS app now
-# and the Android app later.
+# and the Android app later, bound to Swift through UniFFI.
 [features]
-# Hooks for this crate's tests: a bridge target with a quick heartbeat,
-# and shorter redial timings.
-test-support = ["rho-ui-core/test-support"]
+# Hooks for tests, never in a build the app ships: a bridge target with a
+# quick heartbeat, shorter redial timings, and `FakeMachine`, rho-ui-core's
+# fake daemon behind its fake bridge, for the app's XCTest
+# (`scripts/build-xcframework.sh --test-support`).
+test-support = ["rho-ui-core/test-support", "dep:tempfile"]
 
 [dependencies]
 # Joins a reconnect's attaches with its job list, so the attaches go first.
@@ -21,6 +23,10 @@ thiserror = "2"
 # The Client's own runtime, for its background work: each machine's event
 # pump, job list and redial. `macros` races a job feed against its timer.
 tokio = { version = "1.36", features = ["macros", "rt-multi-thread", "sync", "time"] }
+# The fake daemon's rho home goes under /tmp in the Simulator
+# (`testing.rs`): the version rho-ui-core's fake daemon makes it with.
+tempfile = { version = "3", optional = true }
+uniffi.workspace = true
 
 [dev-dependencies]
 rho-mobile-core = { path = ".", features = ["test-support"] }

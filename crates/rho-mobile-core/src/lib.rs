@@ -4,13 +4,16 @@
 //! The app connects to each machine's WebSocket bridge with a token it
 //! keeps, reads one stream of events ([`Client::next_event`]), and acts
 //! with plain async methods. Every type here is owned and `Send + Sync`,
-//! ready to bind across an FFI.
+//! and binds to Swift through UniFFI's proc macros: the [`Client`] and
+//! [`PromptKey`] as objects, the rest as records and enums.
 
 mod client;
 mod event;
 mod link;
 pub mod session_list;
 mod snapshot;
+#[cfg(feature = "test-support")]
+mod testing;
 
 pub use client::{Client, InputReply, Machine, PromptKey};
 pub use event::{ClientError, ClientEvent, ConnectionState, Refusal, Resume};
@@ -19,3 +22,7 @@ pub use snapshot::{
     InputForm, InputOption, InputPrompt, OptionKind, QuestionOption, QuestionPrompt, ToolState,
     Transcript, TranscriptEntry, TurnState,
 };
+#[cfg(feature = "test-support")]
+pub use testing::FakeMachine;
+
+uniffi::setup_scaffolding!();

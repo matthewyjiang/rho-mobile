@@ -10,7 +10,7 @@ use std::{cmp::Reverse, collections::BTreeMap};
 use rho_ui_core::{JobActivity, Jobs, SessionSummary};
 
 /// One session in the list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct SessionRow {
     /// The machine it runs on, as the app named it in
     /// [`crate::Machine::id`].
@@ -28,7 +28,7 @@ pub struct SessionRow {
 }
 
 /// What a session is doing, as the list ranks it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, uniffi::Enum)]
 pub enum Activity {
     /// It waits for a person: an approval or a question.
     NeedsYou,

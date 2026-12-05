@@ -1,0 +1,16 @@
+[package]
+name = "uniffi-bindgen-swift"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+# UniFFI's Swift generator, at the UniFFI version rho-mobile-core builds
+# with: `scripts/build-xcframework.sh` runs it on the built library to
+# write the Swift bindings, the C header and the modulemap.
+[dependencies]
+uniffi = { workspace = true, features = ["cli"] }
+
+[lints]
+workspace = true
