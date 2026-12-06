@@ -26,9 +26,8 @@ struct SessionListView: View {
             .overlay { empty }
             .sheet(isPresented: $pairing) { PairView() }
             .onAppear {
-                query = seed.query
                 filter = seed.machineFilter
-                pairing = seed.pairingOpen
+                pairing = seed.sheet == .pairMachine
             }
     }
 

@@ -45,7 +45,7 @@ struct DevicesView: View {
         }
         .onAppear {
             revoking = seed.revoking.flatMap { name in store.devices[machine]?.first { $0.name == name } }
-            pairing = seed.pairingOpen
+            pairing = seed.sheet == .pairDevice
         }
     }
 }

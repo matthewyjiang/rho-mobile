@@ -71,12 +71,9 @@ private struct Scanner: View {
         } else {
             ZStack {
                 Rectangle().fill(.black)
-                RoundedRectangle(cornerRadius: 28)
-                    .strokeBorder(.white.opacity(0.85), style: StrokeStyle(lineWidth: 4, dash: [44, 1000], dashPhase: 22))
-                    .padding(64)
-                Image(systemName: "qrcode.viewfinder")
-                    .font(.system(size: 56, weight: .light))
-                    .foregroundStyle(.white.opacity(0.5))
+                Image(systemName: "viewfinder")
+                    .font(.system(size: 160, weight: .ultraLight))
+                    .foregroundStyle(.white.opacity(0.8))
             }
             .accessibilityLabel("Camera")
         }

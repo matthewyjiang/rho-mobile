@@ -26,16 +26,18 @@ struct Layout: Hashable {
 /// Initial UI state a screen takes from its environment: what previews and
 /// the mockup shots open a screen in. The app itself leaves it empty.
 struct Seed {
+    /// A sheet that opens over the screen.
+    enum Sheet { case pairMachine, pairDevice, questions }
+
+    var sheet: Sheet?
     var draft = ""
     var focusComposer = false
-    var questionsOpen = false
     var revoking: String?
     var machineFilter: String?
-    var query = ""
-    var askNotifications = false
     var pairRefusal: PairRefusal?
-    var pairingOpen = false
     var denyReason = ""
+    /// Turns a machine's notifications on, as a tap on its toggle does.
+    var turnOnNotifications = false
 }
 
 extension EnvironmentValues {

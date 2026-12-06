@@ -28,7 +28,7 @@ struct InputCard: View {
         .padding(14)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
         .onAppear {
-            questionsOpen = seed.questionsOpen
+            questionsOpen = seed.sheet == .questions
             text = seed.denyReason
         }
     }

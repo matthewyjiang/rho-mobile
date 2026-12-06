@@ -36,8 +36,13 @@ xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --ba
 xcodebuild build -project apple/Rho.xcodeproj -scheme Rho -configuration Debug \
   -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" >"$log" 2>&1 ||
   { grep -E 'error:' "$log" | head -20; exit 1; }
-xcrun simctl install "$udid" "$derived/Build/Products/Debug-iphonesimulator/rho.app"
-xcrun simctl privacy "$udid" grant camera "$bundle" 2>/dev/null || true
+app=$derived/Build/Products/Debug-iphonesimulator/rho.app
+# A fresh install, so notifications are undecided and iOS asks for them.
+reinstall() {
+  xcrun simctl uninstall "$udid" "$bundle"
+  xcrun simctl install "$udid" "$app"
+}
+reinstall
 
 names=$(grep -oE 'Mockup\(id: "[^"]+"' apple/Rho/Sources/Mockups/Mockup.swift | cut -d'"' -f2)
 
@@ -46,12 +51,14 @@ shoot() {
   xcrun simctl ui "$udid" appearance "$appearance"
   xcrun simctl ui "$udid" content_size "$size"
   xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
-  # The permission prompt only shows while notifications are undecided.
-  [[ $name == 08-permission ]] && xcrun simctl privacy "$udid" reset all "$bundle" 2>/dev/null
+  # The permission prompt shows only while notifications are undecided,
+  # and stays up until answered: install afresh before and after.
+  if [[ $name == 08-permission ]]; then reinstall; fi
   xcrun simctl launch "$udid" "$bundle" -mockup "$name" >/dev/null
   # Pushes, sheets, the keyboard and their animations settle.
   sleep "${SETTLE:-3}"
   xcrun simctl io "$udid" screenshot --type=png "$out/$name-$appearance$suffix.png" >/dev/null 2>&1
+  if [[ $name == 08-permission ]]; then reinstall; fi
 }
 
 for name in $names; do

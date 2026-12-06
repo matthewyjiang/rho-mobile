@@ -11,6 +11,8 @@ struct Mockup: Identifiable {
     var path: [Route] = []
     var tab: AppRoot.Tab = .sessions
     var seed = Seed()
+    /// A screen iOS draws, composed, in place of the app.
+    var system: SystemScreen?
     /// What the fixtures' store changes for this state.
     var change: @MainActor (Store) -> Void = { _ in }
 
@@ -30,10 +32,10 @@ struct Mockup: Identifiable {
     // MARK: 1. Pair
 
     static let pair = [
-        Mockup(id: "01-pair-empty", path: [], seed: Seed(pairingOpen: true)) { $0.machines = []; $0.rows = [] },
-        Mockup(id: "01-pair-pasted", seed: Seed(draft: Fixtures.pairing(now: now).pairing, pairingOpen: true)) { $0.machines = []; $0.rows = [] },
-        Mockup(id: "01-pair-used", seed: Seed(draft: Fixtures.pairing(now: now).pairing, pairRefusal: .used, pairingOpen: true)) { $0.machines = []; $0.rows = [] },
-        Mockup(id: "01-pair-expired", seed: Seed(draft: Fixtures.pairing(now: now).pairing, pairRefusal: .expired, pairingOpen: true)) { $0.machines = []; $0.rows = [] },
+        Mockup(id: "01-pair-empty", path: [], seed: Seed(sheet: .pairMachine)) { $0.machines = []; $0.rows = [] },
+        Mockup(id: "01-pair-pasted", seed: Seed(sheet: .pairMachine, draft: Fixtures.pairing(now: now).pairing)) { $0.machines = []; $0.rows = [] },
+        Mockup(id: "01-pair-used", seed: Seed(sheet: .pairMachine, draft: Fixtures.pairing(now: now).pairing, pairRefusal: .used)) { $0.machines = []; $0.rows = [] },
+        Mockup(id: "01-pair-expired", seed: Seed(sheet: .pairMachine, draft: Fixtures.pairing(now: now).pairing, pairRefusal: .expired)) { $0.machines = []; $0.rows = [] },
     ]
 
     // MARK: 2. Machines
@@ -105,8 +107,8 @@ struct Mockup: Identifiable {
 
     static let questions = [
         Mockup(id: "06-questions-card", path: [tool]),
-        Mockup(id: "06-questions-single", path: [blog], seed: Seed(questionsOpen: true)),
-        Mockup(id: "06-questions-multi", path: [tool], seed: Seed(questionsOpen: true)),
+        Mockup(id: "06-questions-single", path: [blog], seed: Seed(sheet: .questions)),
+        Mockup(id: "06-questions-multi", path: [tool], seed: Seed(sheet: .questions)),
     ]
 
     // MARK: 7. Devices
@@ -116,13 +118,17 @@ struct Mockup: Identifiable {
     static let devices = [
         Mockup(id: "07-devices", path: devicesRoute),
         Mockup(id: "07-devices-revoke", path: devicesRoute, seed: Seed(revoking: "old-ipad")),
-        Mockup(id: "07-pair-device", path: devicesRoute, seed: Seed(pairingOpen: true)),
+        Mockup(id: "07-pair-device", path: devicesRoute, seed: Seed(sheet: .pairDevice)),
     ]
 
     // MARK: 8. Notifications (the system draws these; see the script)
 
     static let notification = [
-        Mockup(id: "08-permission", path: [.machines, .machine(Fixtures.devbox)], seed: Seed(askNotifications: true)),
+        Mockup(id: "08-lock-screen", system: .lockScreen),
+        Mockup(id: "08-lock-screen-actions", system: .lockScreenActions),
+        Mockup(id: "08-lock-screen-sealed", system: .lockScreenSealed),
+        Mockup(id: "08-banner", system: .banner),
+        Mockup(id: "08-permission", path: [.machines, .machine(Fixtures.devbox)], seed: Seed(turnOnNotifications: true)),
         Mockup(id: "08-opened", path: [flaky]),
     ]
 
@@ -138,6 +144,11 @@ struct Mockup: Identifiable {
     ]
 }
 
+/// The screens iOS draws, which the notification mockups compose.
+enum SystemScreen {
+    case lockScreen, lockScreenActions, lockScreenSealed, banner
+}
+
 /// A mockup, as the app opens it.
 struct MockupHost: View {
     let mockup: Mockup
@@ -149,9 +160,16 @@ struct MockupHost: View {
     }
 
     var body: some View {
-        AppRoot(layout: mockup.layout, path: mockup.path, tab: mockup.tab)
-            .environment(store)
-            .environment(\.seed, mockup.seed)
+        switch mockup.system {
+        case .lockScreen: LockScreenMockup()
+        case .lockScreenActions: LockScreenMockup(expanded: true)
+        case .lockScreenSealed: LockScreenMockup(content: NotificationContent(opened: false))
+        case .banner: BannerMockup()
+        case nil:
+            AppRoot(layout: mockup.layout, path: mockup.path, tab: mockup.tab)
+                .environment(store)
+                .environment(\.seed, mockup.seed)
+        }
     }
 }
 
