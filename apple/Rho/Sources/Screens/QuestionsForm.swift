@@ -98,7 +98,7 @@ struct QuestionsForm: View {
     private func binding(own question: QuestionPrompt) -> Binding<String> {
         Binding { own[question.id, default: ""] } set: { text in
             own[question.id] = text
-            if !question.multiple, !text.isEmpty { picked[question.id] = [] }
+            if !question.multiple, !text.trimmingCharacters(in: .whitespaces).isEmpty { picked[question.id] = [] }
         }
     }
 

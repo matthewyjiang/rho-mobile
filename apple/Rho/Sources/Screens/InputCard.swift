@@ -70,7 +70,8 @@ struct InputCard: View {
                 Button("Decline", role: .destructive) { answer(.decline) }
                     .buttonStyle(.glass)
                 Spacer()
-                Button("Send") { answer(.secret(value: text.trimmingCharacters(in: .whitespacesAndNewlines))) }
+                // Spaces may be part of a secret; a pasted newline isn't.
+                Button("Send") { answer(.secret(value: text.trimmingCharacters(in: .newlines))) }
                     .buttonStyle(.glassProminent)
                     .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

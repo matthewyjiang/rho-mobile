@@ -33,13 +33,17 @@ struct SessionListView: View {
         return only == .needsYou ? "Needs you" : "Sessions"
     }
 
-    /// The rows this list shows. Where Needs you has its own tab, the
-    /// Sessions tab leaves those rows to it.
+    /// What the rows this list shows are doing. Where Needs you has its
+    /// own tab, the Sessions tab leaves those rows to it.
+    private var activities: Set<Activity> {
+        if let only { return [only] }
+        return layout.needsYou == .tab ? [.working, .idle] : [.needsYou, .working, .idle]
+    }
+
     private var shown: [SessionRow] {
         store.rows.filter { row in
             (machine ?? filter).map { row.machine == $0 } ?? true
-                && only.map { row.activity == $0 } ?? true
-                && (only != nil || layout.needsYou == .section || row.activity != .needsYou)
+                && activities.contains(row.activity)
                 && (query.isEmpty || (row.title ?? "").localizedCaseInsensitiveContains(query)
                     || row.project.localizedCaseInsensitiveContains(query))
         }

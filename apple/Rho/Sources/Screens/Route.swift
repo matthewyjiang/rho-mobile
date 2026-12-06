@@ -1,5 +1,5 @@
-/// A place in the app's one navigation stack: session list <-> session,
-/// with the machines a level off the list.
+/// A place in a navigation stack: session list <-> session, with the
+/// machines a level off the list.
 enum Route: Hashable {
     case session(SessionKey)
     case machines

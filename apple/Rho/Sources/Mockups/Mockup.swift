@@ -31,14 +31,14 @@ struct Mockup: Identifiable {
 
     // MARK: 1. Pair
 
-    static let code = Fixtures.pairing(now: now).pairing
+    static let pairingCode = Fixtures.pairing(now: now).pairing
     static let nothingPaired: @MainActor (Store) -> Void = { $0.machines = []; $0.rows = [] }
 
     static let pair = [
-        Mockup(id: "01-pair-empty", seed: Seed(sheet: .pairMachine), change: nothingPaired),
-        Mockup(id: "01-pair-pasted", seed: Seed(sheet: .pairMachine, pair: PairView.Start(code: code)), change: nothingPaired),
-        Mockup(id: "01-pair-used", seed: Seed(sheet: .pairMachine, pair: PairView.Start(code: code, refusal: .used)), change: nothingPaired),
-        Mockup(id: "01-pair-expired", seed: Seed(sheet: .pairMachine, pair: PairView.Start(code: code, refusal: .expired)), change: nothingPaired),
+        Mockup(id: "01-pair-empty", seed: Seed(sheet: .pairMachine(PairView.Start())), change: nothingPaired),
+        Mockup(id: "01-pair-pasted", seed: Seed(sheet: .pairMachine(PairView.Start(code: pairingCode))), change: nothingPaired),
+        Mockup(id: "01-pair-used", seed: Seed(sheet: .pairMachine(PairView.Start(code: pairingCode, refusal: .used))), change: nothingPaired),
+        Mockup(id: "01-pair-expired", seed: Seed(sheet: .pairMachine(PairView.Start(code: pairingCode, refusal: .expired))), change: nothingPaired),
     ]
 
     // MARK: 2. Machines
@@ -100,7 +100,7 @@ struct Mockup: Identifiable {
 
     static let approval = [
         Mockup(id: "05-approval", path: [flaky]),
-        Mockup(id: "05-approval-deny-reason", path: [flaky], seed: Seed(denyReason: "Run it 50 times, not once")),
+        Mockup(id: "05-approval-deny-reason", path: [flaky], seed: Seed(card: CardSeed(input: Fixtures.approval.id, text: "Run it 50 times, not once"))),
     ]
 
     // MARK: 6. Questions
@@ -110,8 +110,8 @@ struct Mockup: Identifiable {
 
     static let questions = [
         Mockup(id: "06-questions-card", path: [tool]),
-        Mockup(id: "06-questions-single", path: [blog], seed: Seed(sheet: .questions)),
-        Mockup(id: "06-questions-multi", path: [tool], seed: Seed(sheet: .questions)),
+        Mockup(id: "06-questions-single", path: [blog], seed: Seed(card: CardSeed(input: Fixtures.blogQuestions.id, questionsOpen: true))),
+        Mockup(id: "06-questions-multi", path: [tool], seed: Seed(card: CardSeed(input: Fixtures.toolQuestionsInput.id, questionsOpen: true))),
     ]
 
     // MARK: 7. Devices
@@ -131,7 +131,11 @@ struct Mockup: Identifiable {
         Mockup(id: "08-lock-screen-actions", system: .lockScreenActions),
         Mockup(id: "08-lock-screen-sealed", system: .lockScreenSealed),
         Mockup(id: "08-banner", system: .banner),
-        Mockup(id: "08-permission", path: [.machines, .machine(Fixtures.devbox)], seed: Seed(turnOnNotifications: true)),
+        Mockup(id: "08-permission", path: [.machines, .machine(Fixtures.devbox)]) {
+            // As a tap on the toggle does: iOS asks over the screen.
+            $0.setPush(true, machine: Fixtures.devbox)
+            Task { await askForNotifications() }
+        },
         Mockup(id: "08-opened", path: [flaky]),
     ]
 
@@ -169,7 +173,7 @@ struct MockupHost: View {
         case .lockScreenSealed: LockScreenMockup(content: NotificationContent(opened: false))
         case .banner: BannerMockup()
         case nil:
-            AppRoot(layout: mockup.layout, seed: mockup.seed, paths: [mockup.tab: mockup.path], tab: mockup.tab)
+            AppRoot(layout: mockup.layout, tab: mockup.tab, path: mockup.path, seed: mockup.seed)
                 .environment(store)
         }
     }

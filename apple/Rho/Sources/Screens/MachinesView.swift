@@ -1,5 +1,6 @@
 import RhoMobileCore
 import SwiftUI
+import UserNotifications
 
 /// The paired machines, each with its connection state, and Pair. With
 /// `above`, it is the app's top: a machine opens its sessions.
@@ -111,10 +112,9 @@ struct StateDot: View {
 /// One machine: its state, notifications, devices, and Remove.
 struct MachineView: View {
     let id: String
-    /// Turns notifications on as the screen opens, as a tap on the toggle
-    /// would: the permission prompt's mockup.
-    var turnOnPush = false
     @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var removing = false
 
     var body: some View {
         if let machine = store.machine(id) {
@@ -130,7 +130,11 @@ struct MachineView: View {
                 }
                 if machine.canPush {
                     Section {
-                        Toggle("Notifications", isOn: Binding { machine.pushOn } set: { store.setPush($0, machine: id) })
+                        Toggle("Notifications", isOn: Binding { machine.pushOn } set: { on in
+                            store.setPush(on, machine: id)
+                            // iOS asks once, the first time any is turned on.
+                            if on { Task { await askForNotifications() } }
+                        })
                             .frame(minHeight: touchTarget)
                     }
                 }
@@ -139,15 +143,24 @@ struct MachineView: View {
                         .frame(minHeight: touchTarget)
                 }
                 Section {
-                    Button("Remove", role: .destructive) { store.remove(machine: id) }
+                    Button("Remove", role: .destructive) { removing = true }
                         .frame(minHeight: touchTarget)
+                        .confirmationDialog("Remove \(machine.label)?", isPresented: $removing, titleVisibility: .visible) {
+                            Button("Remove", role: .destructive) {
+                                dismiss()
+                                store.remove(machine: id)
+                            }
+                        }
                 }
             }
             .navigationTitle(machine.label)
             .navigationBarTitleDisplayMode(.inline)
-            .task {
-                if turnOnPush { store.setPush(true, machine: id) }
-            }
         }
     }
+}
+
+/// Asks iOS to let the app notify. iOS shows its prompt the first time
+/// only; later calls answer at once.
+func askForNotifications() async {
+    _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
 }

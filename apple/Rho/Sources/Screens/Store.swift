@@ -1,7 +1,6 @@
 import Foundation
 import Observation
 import RhoMobileCore
-import UserNotifications
 
 /// A session, by the machine it runs on and its ID there.
 struct SessionKey: Hashable {
@@ -71,16 +70,14 @@ final class Store {
     // The actions. M4 and M5 send them to the Client; here they change the
     // fixtures as the Client's events would.
 
-    /// Turns notifications from `machine` on or off. Turning the first one
-    /// on is when iOS asks for permission, and only then.
+    /// Turns notifications from `machine` on or off.
     func setPush(_ on: Bool, machine: String) {
         guard let index = machines.firstIndex(where: { $0.id == machine }) else { return }
         machines[index].pushOn = on
-        if on {
-            Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) }
-        }
     }
 
+    /// Redeems a pairing string. M4 sends it to the machine's bridge; the
+    /// sheet then closes, or shows the refusal.
     func pair(_ pairing: String) {}
 
     func remove(machine: String) {

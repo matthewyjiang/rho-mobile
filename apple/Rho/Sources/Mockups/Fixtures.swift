@@ -101,13 +101,15 @@ enum Fixtures {
         multiple: false, takesText: true, required: true, suggested: ["date"]
     )
 
+    static let blogQuestions = InputPrompt(id: 3, title: "Questions for you", description: nil, form: .questions(reason: nil, questions: [readingTime]), forPerson: true)
+
     static let blogAsking = Transcript(
         entries: [
             .user(text: "Add estimated reading time to post titles."),
             .tool(line: "ls templates", status: .done, output: "base.html\nindex.html\npost.html"),
             .agent(text: "Reading time is words / 220, rounded up. Before I change the templates, one question."),
         ],
-        inputs: [InputPrompt(id: 3, title: "Questions for you", description: nil, form: .questions(reason: nil, questions: [readingTime]), forPerson: true)],
+        inputs: [blogQuestions],
         state: .needsYou
     )
 
@@ -132,12 +134,14 @@ enum Fixtures {
         ),
     ]
 
+    static let toolQuestionsInput = InputPrompt(id: 1, title: "Questions for you", description: nil, form: .questions(reason: nil, questions: toolQuestions), forPerson: true)
+
     static let toolAsking = Transcript(
         entries: [
             .user(text: "Set up the new tool: a CLI that reads our logs and prints the slowest requests."),
             .agent(text: "Two things to settle before I scaffold it."),
         ],
-        inputs: [InputPrompt(id: 1, title: "Questions for you", description: nil, form: .questions(reason: nil, questions: toolQuestions), forPerson: true)],
+        inputs: [toolQuestionsInput],
         state: .needsYou
     )
 

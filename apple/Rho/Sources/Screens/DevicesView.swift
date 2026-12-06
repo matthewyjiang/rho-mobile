@@ -116,9 +116,10 @@ struct PairDeviceSheet: View {
                             .frame(maxWidth: 280)
                             .padding(16)
                             .background(.white, in: .rect(cornerRadius: 22))
+                        // No text selection: the system's Copy would skip
+                        // the local-only, expiring copy below.
                         Text(code.pairing)
                             .font(.footnote.monospaced())
-                            .textSelection(.enabled)
                             .lineLimit(3)
                             .truncationMode(.middle)
                             .multilineTextAlignment(.center)

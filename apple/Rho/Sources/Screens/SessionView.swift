@@ -5,17 +5,20 @@ import SwiftUI
 /// composer, which sends a prompt, steers a running turn, or stops it.
 struct SessionView: View {
     let key: SessionKey
-    /// What the screen opens with: a draft, the keyboard, a sheet.
-    let seed: Seed
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var draft: String
     @FocusState private var composing: Bool
+    /// What the screen opens with, once: the keyboard up, and the first
+    /// card's text and sheet.
+    private let focusComposer: Bool
+    private let card: CardSeed?
 
-    init(key: SessionKey, seed: Seed = Seed()) {
+    init(key: SessionKey, draft: String = "", focusComposer: Bool = false, card: CardSeed? = nil) {
         self.key = key
-        self.seed = seed
-        _draft = State(initialValue: seed.draft)
+        _draft = State(initialValue: draft)
+        self.focusComposer = focusComposer
+        self.card = card
     }
 
     private var row: SessionRow? { store.row(key) }
@@ -49,7 +52,8 @@ struct SessionView: View {
         .safeAreaBar(edge: .bottom) {
             VStack(spacing: 8) {
                 if let input = transcript.inputs.first(where: \.forPerson), !composing {
-                    InputCard(input: input, text: seed.denyReason, questionsOpen: seed.sheet == .questions) { reply in
+                    let seed = card?.input == input.id ? card : nil
+                    InputCard(input: input, text: seed?.text ?? "", questionsOpen: seed?.questionsOpen ?? false) { reply in
                         store.answer(key, input: input.id, reply)
                     }
                     // Each request is its own card: nothing typed for one
@@ -82,7 +86,11 @@ struct SessionView: View {
                 }
             }
         }
-        .defaultFocus($composing, seed.focusComposer)
+        .onAppear {
+            // Focus can't start set; this is the mockups' keyboard.
+            if focusComposer { composing = true }
+        }
+
     }
 
     private var subtitle: String {
