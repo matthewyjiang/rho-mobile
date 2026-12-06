@@ -52,6 +52,9 @@ struct SessionView: View {
                     InputCard(input: input, text: seed.denyReason, questionsOpen: seed.sheet == .questions) { reply in
                         store.answer(key, input: input.id, reply)
                     }
+                    // Each request is its own card: nothing typed for one
+                    // carries to the next.
+                    .id(input.id)
                 }
                 composer
             }
@@ -112,7 +115,7 @@ struct SessionView: View {
             }
             if !draft.isEmpty || !running {
                 Button(running ? "Steer" : "Send", systemImage: "arrow.up") {
-                    store.send(draft, to: key)
+                    store.send(draft.trimmingCharacters(in: .whitespacesAndNewlines), to: key)
                     draft = ""
                 }
                 .labelStyle(.iconOnly)

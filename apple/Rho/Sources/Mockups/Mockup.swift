@@ -44,14 +44,14 @@ struct Mockup: Identifiable {
     // MARK: 2. Machines
 
     static let failures: [MachineSummary] = [
-        MachineSummary(id: "workstation", label: "workstation", address: "wss://workstation.tail1234.ts.net/ws", state: .connected),
-        MachineSummary(id: "devbox", label: "devbox", address: "ws://100.75.54.239:8767/ws", state: .reconnecting),
-        MachineSummary(id: "laptop", label: "laptop", address: "wss://laptop.tail1234.ts.net/ws", state: .connecting),
-        MachineSummary(id: "nas", label: "nas", address: "wss://nas.tail1234.ts.net/ws", state: .failed(failure: .refused(.token))),
-        MachineSummary(id: "build", label: "build", address: "wss://build.tail1234.ts.net/ws", state: .failed(failure: .newerDaemon)),
-        MachineSummary(id: "old", label: "old-mini", address: "wss://old-mini.tail1234.ts.net/ws", state: .failed(failure: .olderDaemon(cost: nil))),
-        MachineSummary(id: "home", label: "home", address: "ws://192.168.1.20:8767/ws", state: .failed(failure: .refused(.untrusted(host: "192.168.1.20", network: nil)))),
-        MachineSummary(id: "pi", label: "pi", address: "ws://100.80.1.9:8767/ws", state: .failed(failure: .failed("Connection refused (os error 61)"))),
+        MachineSummary(id: "workstation", label: "workstation", address: "wss://workstation.tail1234.ts.net/ws", state: .connected, canPush: true),
+        MachineSummary(id: "devbox", label: "devbox", address: "ws://100.75.54.239:8767/ws", state: .reconnecting, canPush: true),
+        MachineSummary(id: "laptop", label: "laptop", address: "wss://laptop.tail1234.ts.net/ws", state: .connecting, canPush: true),
+        MachineSummary(id: "nas", label: "nas", address: "wss://nas.tail1234.ts.net/ws", state: .failed(failure: .refused(.token)), canPush: true),
+        MachineSummary(id: "build", label: "build", address: "wss://build.tail1234.ts.net/ws", state: .failed(failure: .newerDaemon), canPush: true),
+        MachineSummary(id: "old", label: "old-mini", address: "wss://old-mini.tail1234.ts.net/ws", state: .failed(failure: .olderDaemon(cost: nil)), canPush: true),
+        MachineSummary(id: "home", label: "home", address: "ws://192.168.1.20:8767/ws", state: .failed(failure: .refused(.untrusted(host: "192.168.1.20", network: nil))), canPush: true),
+        MachineSummary(id: "pi", label: "pi", address: "ws://100.80.1.9:8767/ws", state: .failed(failure: .failed("Connection refused (os error 61)")), canPush: true),
     ]
 
     static let machines = [

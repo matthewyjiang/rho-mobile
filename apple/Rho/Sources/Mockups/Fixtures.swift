@@ -9,8 +9,8 @@ enum Fixtures {
     static let devbox = "devbox"
 
     static let machines = [
-        MachineSummary(id: workstation, label: "workstation", address: "wss://workstation.tail1234.ts.net/ws", state: .connected, pushOn: true),
-        MachineSummary(id: devbox, label: "devbox", address: "ws://100.75.54.239:8767/ws", state: .connected),
+        MachineSummary(id: workstation, label: "workstation", address: "wss://workstation.tail1234.ts.net/ws", state: .connected, canPush: true, pushOn: true),
+        MachineSummary(id: devbox, label: "devbox", address: "ws://100.75.54.239:8767/ws", state: .connected, canPush: true),
     ]
 
     static let flaky = SessionKey(machine: workstation, id: "s-flaky")

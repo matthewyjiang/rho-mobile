@@ -98,11 +98,17 @@ private struct CameraScanner: UIViewControllerRepresentable {
             isHighlightingEnabled: true
         )
         scanner.delegate = context.coordinator
-        try? scanner.startScanning()
         return scanner
     }
 
-    func updateUIViewController(_: DataScannerViewController, context _: Context) {}
+    func updateUIViewController(_ scanner: DataScannerViewController, context _: Context) {
+        // It starts once on screen; it can't before.
+        if !scanner.isScanning { try? scanner.startScanning() }
+    }
+
+    static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator _: Coordinator) {
+        scanner.stopScanning()
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(found: found) }
 

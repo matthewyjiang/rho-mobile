@@ -33,7 +33,7 @@ struct QuestionsForm: View {
                             row(question, choice)
                         }
                         if question.takesText {
-                            TextField("Or your own answer", text: binding(own: question.id), axis: .vertical)
+                            TextField("Or your own answer", text: binding(own: question), axis: .vertical)
                                 .frame(minHeight: touchTarget)
                         }
                     } header: {
@@ -72,6 +72,8 @@ struct QuestionsForm: View {
             var set = question.multiple ? picked[question.id, default: []] : []
             if on { set.remove(choice.value) } else { set.insert(choice.value) }
             picked[question.id] = set
+            // One answer to a single-choice question: a pick or the user's own.
+            if !question.multiple { own[question.id] = nil }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Image(systemName: question.multiple
@@ -93,14 +95,20 @@ struct QuestionsForm: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func binding(own id: String) -> Binding<String> {
-        Binding { own[id, default: ""] } set: { own[id] = $0 }
+    private func binding(own question: QuestionPrompt) -> Binding<String> {
+        Binding { own[question.id, default: ""] } set: { text in
+            own[question.id] = text
+            if !question.multiple, !text.isEmpty { picked[question.id] = [] }
+        }
     }
 
+    /// Each question's answer: what's picked, then the user's own, once.
     private var answers: [String: [String]] {
         Dictionary(uniqueKeysWithValues: questions.map { question in
+            let picks = question.choices.map(\.value).filter { picked[question.id, default: []].contains($0) }
             let text = own[question.id, default: ""].trimmingCharacters(in: .whitespacesAndNewlines)
-            return (question.id, Array(picked[question.id, default: []]) + (text.isEmpty ? [] : [text]))
+            let typed = text.isEmpty || picks.contains(text) ? [] : [text]
+            return (question.id, picks + typed)
         })
     }
 

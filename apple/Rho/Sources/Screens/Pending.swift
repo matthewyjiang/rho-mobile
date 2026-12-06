@@ -1,12 +1,14 @@
 import Foundation
 import RhoMobileCore
 
-// What the screens show that rho-mobile-core's API doesn't carry yet. Each
-// mirrors the rho-protocol type the core will expose, so M4 replaces these
-// with the generated ones rather than reshaping a screen.
+// What the screens show that rho-mobile-core's API doesn't carry yet.
+// `PairedDevice`, `PairingCode` and `PairRefusal` mirror the rho-protocol
+// types the core will expose, so M4 replaces them with the generated ones
+// rather than reshaping a screen.
 
-/// A paired machine as the app lists it. The core's `Machine` holds the
-/// token and no label; this is what the list shows of one.
+/// A paired machine as the app lists it: the app's own model, joining what
+/// it keeps of a machine with its connection's events. The core's
+/// `Machine` holds the token and no label.
 struct MachineSummary: Identifiable, Hashable {
     /// The core's `Machine.id`, which `SessionRow.machine` names.
     let id: String
@@ -17,7 +19,7 @@ struct MachineSummary: Identifiable, Hashable {
     /// From `ClientEvent.connection`.
     var state: ConnectionState
     /// Whether its hello names the `push` feature, so it can notify.
-    var canPush: Bool = true
+    var canPush: Bool
     /// Whether this device registered for its notifications.
     var pushOn: Bool = false
 }
