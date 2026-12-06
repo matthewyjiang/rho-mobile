@@ -1,0 +1,110 @@
+import RhoMobileCore
+import SwiftUI
+
+/// A questionnaire (`InputForm.questions`), as a sheet: one section per
+/// question, its choices as rows that check, and its own answer where it
+/// takes one. Send answers them together.
+struct QuestionsForm: View {
+    let reason: String?
+    let questions: [QuestionPrompt]
+    let send: ([String: [String]]) -> Void
+
+    @State private var picked: [String: Set<String>] = [:]
+    @State private var own: [String: String] = [:]
+    @Environment(\.dismiss) private var dismiss
+
+    init(reason: String?, questions: [QuestionPrompt], send: @escaping ([String: [String]]) -> Void) {
+        self.reason = reason
+        self.questions = questions
+        self.send = send
+        // What the agent suggests starts picked.
+        _picked = State(initialValue: Dictionary(uniqueKeysWithValues: questions.map { ($0.id, Set($0.suggested)) }))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let reason {
+                    Section { Markdown(text: reason).foregroundStyle(.secondary) }
+                }
+                ForEach(questions, id: \.id) { question in
+                    Section {
+                        ForEach(question.choices, id: \.value) { choice in
+                            row(question, choice)
+                        }
+                        if question.takesText {
+                            TextField("Or your own answer", text: binding(own: question.id), axis: .vertical)
+                                .frame(minHeight: touchTarget)
+                        }
+                    } header: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let header = question.header {
+                                Text(header)
+                            }
+                            Text(question.prompt)
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                                .textCase(nil)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(questions.count == 1 ? "Question" : "\(questions.count) questions")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", systemImage: "xmark") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Send", systemImage: "checkmark") {
+                        send(answers)
+                        dismiss()
+                    }
+                    .disabled(!complete)
+                }
+            }
+        }
+    }
+
+    private func row(_ question: QuestionPrompt, _ choice: QuestionOption) -> some View {
+        let on = picked[question.id, default: []].contains(choice.value)
+        return Button {
+            var set = question.multiple ? picked[question.id, default: []] : []
+            if on { set.remove(choice.value) } else { set.insert(choice.value) }
+            picked[question.id] = set
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Image(systemName: question.multiple
+                    ? (on ? "checkmark.square.fill" : "square")
+                    : (on ? "largecircle.fill.circle" : "circle"))
+                    .foregroundStyle(on ? Color.accentColor : Color.secondary)
+                    .imageScale(.large)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(choice.label).foregroundStyle(.primary)
+                    if let description = choice.description {
+                        Text(description)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .frame(minHeight: touchTarget)
+        }
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func binding(own id: String) -> Binding<String> {
+        Binding { own[id, default: ""] } set: { own[id] = $0 }
+    }
+
+    private var answers: [String: [String]] {
+        Dictionary(uniqueKeysWithValues: questions.map { question in
+            let text = own[question.id, default: ""].trimmingCharacters(in: .whitespacesAndNewlines)
+            return (question.id, Array(picked[question.id, default: []]) + (text.isEmpty ? [] : [text]))
+        })
+    }
+
+    private var complete: Bool {
+        questions.allSatisfy { !$0.required || !(answers[$0.id] ?? []).isEmpty }
+    }
+}

@@ -1,0 +1,160 @@
+import RhoMobileCore
+import SwiftUI
+
+// rho-ui's palette (crates/rho-ui/themes/rho-ui.json), for the few places
+// the phone colors something itself: everything else is the platform's own.
+extension Color {
+    /// The desktop's selection and active-row blue, the app's tint.
+    static let rhoAccent = Color(light: 0x4A6FD0, dark: 0x6B8FE0)
+    /// What the desktop marks "Needs you" with.
+    static let rhoNeedsYou = Color(light: 0xA8700F, dark: 0xDDA552)
+    static let rhoSuccess = Color(light: 0x2B8659, dark: 0x5CB88A)
+    static let rhoDanger = Color(light: 0xCC4436, dark: 0xEC6B5E)
+
+    init(light: UInt32, dark: UInt32) {
+        self.init(uiColor: UIColor { traits in
+            UIColor(rgb: traits.userInterfaceStyle == .dark ? dark : light)
+        })
+    }
+}
+
+extension UIColor {
+    convenience init(rgb: UInt32) {
+        self.init(
+            red: CGFloat((rgb >> 16) & 0xFF) / 255,
+            green: CGFloat((rgb >> 8) & 0xFF) / 255,
+            blue: CGFloat(rgb & 0xFF) / 255,
+            alpha: 1
+        )
+    }
+}
+
+/// A project's badge, as the desktop draws it (rho-ui `badge.rs`): its
+/// initials on a tile tinted by one of twelve OkLCH hues, picked from them.
+struct ProjectBadge: View {
+    let project: String
+    @ScaledMetric(relativeTo: .subheadline) private var side = 22.0
+
+    var body: some View {
+        let initials = Self.initials(project)
+        let hue = Double(Self.hash(initials) % 12) * 30
+        RoundedRectangle(cornerRadius: side / 4)
+            .fill(Color(oklch: (0.97, 0.032, hue), dark: (0.30, 0.05, hue)))
+            .strokeBorder(Color(oklch: (0.89, 0.05, hue), dark: (0.36, 0.06, hue)), lineWidth: 0.5)
+            .overlay {
+                Text(initials)
+                    .font(.system(size: side / 2, weight: .semibold))
+                    .foregroundStyle(Color(oklch: (0.50, 0.145, hue), dark: (0.82, 0.11, hue)))
+            }
+            .frame(width: side, height: side)
+            .accessibilityHidden(true)
+    }
+
+    /// The desktop's rule (rho-ui `repo.rs`): the first letters of the first
+    /// two words ("rho-ui" is "RU"), or the first and last letter of one.
+    static func initials(_ name: String) -> String {
+        let words = name.split { !$0.isLetter && !$0.isNumber }
+        guard let first = words.first else { return "?" }
+        let second = words.dropFirst().first
+        let letters = second.map { "\(first.first!)\($0.first!)" } ?? "\(first.first!)\(first.last!)"
+        return letters.uppercased()
+    }
+
+    private static func hash(_ text: String) -> UInt64 {
+        text.utf8.reduce(14_695_981_039_346_656_037) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 }
+    }
+}
+
+private extension Color {
+    /// An OkLCH color, one for each appearance.
+    init(oklch light: (Double, Double, Double), dark: (Double, Double, Double)) {
+        self.init(uiColor: UIColor { traits in
+            let (l, c, h) = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(oklch: l, c, h)
+        })
+    }
+}
+
+private extension UIColor {
+    convenience init(oklch l: Double, _ c: Double, _ h: Double) {
+        let a = c * cos(h * .pi / 180), b = c * sin(h * .pi / 180)
+        let l_ = l + 0.3963377774 * a + 0.2158037573 * b
+        let m_ = l - 0.1055613458 * a - 0.0638541728 * b
+        let s_ = l - 0.0894841775 * a - 1.2914855480 * b
+        let (lc, mc, sc) = (l_ * l_ * l_, m_ * m_ * m_, s_ * s_ * s_)
+        let linear = [
+            4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc,
+            -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc,
+            -0.0041960863 * lc - 0.7034186147 * mc + 1.7076147010 * sc,
+        ].map { v -> CGFloat in
+            let v = min(max(v, 0), 1)
+            return CGFloat(v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1 / 2.4) - 0.055)
+        }
+        self.init(red: linear[0], green: linear[1], blue: linear[2], alpha: 1)
+    }
+}
+
+extension SessionRow {
+    /// The folder's last part, which names the project as the desktop does.
+    var project: String { cwd.split(separator: "/").last.map(String.init) ?? cwd }
+}
+
+/// How long ago, as the desktop's list says it: "now", "33m", "4h", "2d".
+func shortAge(_ unixSeconds: Int64, now: Date) -> String {
+    let seconds = max(0, Int64(now.timeIntervalSince1970) - unixSeconds)
+    switch seconds {
+    case ..<60: return "now"
+    case ..<3600: return "\(seconds / 60)m"
+    case ..<86_400: return "\(seconds / 3600)h"
+    case ..<(86_400 * 7): return "\(seconds / 86_400)d"
+    default: return "\(seconds / (86_400 * 7))w"
+    }
+}
+
+extension ConnectionState {
+    /// The one line a machine's row says, or nil once connected.
+    var line: String? {
+        switch self {
+        case .connected: nil
+        case .connecting: "Connecting…"
+        case .stalled, .reconnecting: "Reconnecting…"
+        case .suspended: "Paused"
+        case let .failed(failure): failure.line
+        }
+    }
+
+    var isConnected: Bool { if case .connected = self { true } else { false } }
+
+    var isFailed: Bool { if case .failed = self { true } else { false } }
+}
+
+extension ConnectionFailure {
+    /// What the phone tells the user, in rho-ui's words where it has them
+    /// (`machines.rs`, `settings_view/machines/bridge.rs`). The phone never
+    /// restarts or stops a daemon, so it offers no restart.
+    var line: String {
+        switch self {
+        case .olderDaemon, .olderRho: "Rho there is older than this app. Update it to connect."
+        case .newerDaemon: "Rho there is newer than this app. Update the app to connect."
+        case let .refused(refusal): refusal.line
+        case let .notBack(why), let .failed(why): "Can't reach: \(why)"
+        case .stopped: "Rho there is stopped."
+        }
+    }
+}
+
+extension BridgeRefusal {
+    var line: String {
+        switch self {
+        case .token: "The bridge refused this device's token. Pair again."
+        case let .host(name): "The bridge refused the name \(name)."
+        case .untrusted: "ws:// is unencrypted here. Use wss://."
+        case .cleartext: "A public address needs wss://."
+        case .noToken: "No token for this machine. Pair again."
+        case .keychain: "Couldn't read the Keychain."
+        }
+    }
+}
+
+/// A row's or control's minimum, as the user asked: 44 pt.
+let touchTarget: CGFloat = 44
