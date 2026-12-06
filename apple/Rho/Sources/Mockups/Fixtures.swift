@@ -165,13 +165,13 @@ enum Fixtures {
     }
 
     /// The store with everything in it.
-    @MainActor static func store(now: Date = .now) -> Store {
+    @MainActor static func store(now: Date) -> Store {
         Store(
             machines: machines,
             rows: rows(now: now),
             transcripts: transcripts,
             devices: devices(now: now),
-            pairing: pairing(now: now),
+            pairings: [workstation: pairing(now: now)],
             now: now
         )
     }

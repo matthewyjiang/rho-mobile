@@ -24,9 +24,13 @@ os=${OS:-26.5}
 bundle=com.matthewyjiang.rho
 derived=${DERIVED:-$(mktemp -d)}
 log=$(mktemp)
+trap '[[ -n ${DERIVED:-} ]] || rm -rf "$derived"; rm -f "$log"' EXIT
 
 udid=$(xcrun simctl list devices "iOS $os" -j |
-  python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for r in d.values() for x in r if x['name']=='$device'))")
+  DEVICE=$device python3 -c "import json, os, sys
+d = json.load(sys.stdin)['devices']
+print(next((x['udid'] for r in d.values() for x in r if x['name'] == os.environ['DEVICE']), ''))")
+[[ -n $udid ]] || { echo "no $device simulator on iOS $os" >&2; exit 1; }
 boot() {
   xcrun simctl boot "$udid" 2>/dev/null || true
   xcrun simctl bootstatus "$udid" -b >/dev/null
@@ -41,7 +45,7 @@ boot
 
 xcodebuild build -project apple/Rho.xcodeproj -scheme Rho -configuration Debug \
   -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" >"$log" 2>&1 ||
-  { grep -E 'error:' "$log" | head -20; exit 1; }
+  { grep -E 'error:' "$log" | head -20; echo "build log: $log" >&2; trap - EXIT; exit 1; }
 app=$derived/Build/Products/Debug-iphonesimulator/rho.app
 # A fresh install, so notifications are undecided and iOS asks for them.
 reinstall() {
@@ -62,6 +66,8 @@ shoot() {
   xcrun simctl launch "$udid" "$bundle" -mockup "$name" >/dev/null
   # Pushes, sheets, the keyboard and their animations settle.
   sleep "${SETTLE:-3}"
+  xcrun simctl spawn "$udid" launchctl list | grep -q "UIKitApplication:$bundle" ||
+    { echo "$name: the app isn't running (no such mockup?)" >&2; exit 1; }
   xcrun simctl io "$udid" screenshot --type=png "$out/$name-$appearance$suffix.png" >/dev/null 2>&1
 }
 
@@ -87,5 +93,3 @@ done
 
 xcrun simctl ui "$udid" content_size large
 xcrun simctl ui "$udid" appearance light
-[[ -n ${DERIVED:-} ]] || rm -rf "$derived"
-rm -f "$log"

@@ -1,14 +1,15 @@
 import RhoMobileCore
 import SwiftUI
-import UserNotifications
 
 /// The paired machines, each with its connection state, and Pair. With
 /// `above`, it is the app's top: a machine opens its sessions.
 struct MachinesView: View {
     var above = false
     @Environment(Store.self) private var store
-    @Environment(\.seed) private var seed
-    @State private var pairing = false
+    @State var pairing = false
+    /// What the pairing sheet opens with.
+    var pairCode = ""
+    var pairRefusal: PairRefusal?
 
     var body: some View {
         List {
@@ -51,8 +52,7 @@ struct MachinesView: View {
                 }
             }
         }
-        .sheet(isPresented: $pairing) { PairView() }
-        .onAppear { pairing = seed.sheet == .pairMachine }
+        .sheet(isPresented: $pairing) { PairView(code: pairCode, refusal: pairRefusal) }
     }
 
     private func sessions(_ machine: String) -> Int {
@@ -113,9 +113,10 @@ struct StateDot: View {
 /// One machine: its state, notifications, devices, and Remove.
 struct MachineView: View {
     let id: String
+    /// Turns notifications on as the screen opens, as a tap on the toggle
+    /// would: the permission prompt's mockup.
+    var turnOnPush = false
     @Environment(Store.self) private var store
-    @Environment(\.seed) private var seed
-    @State private var notifications = false
 
     var body: some View {
         if let machine = store.machine(id) {
@@ -131,7 +132,7 @@ struct MachineView: View {
                 }
                 if machine.canPush {
                     Section {
-                        Toggle("Notifications", isOn: Binding { notifications } set: { turn($0) })
+                        Toggle("Notifications", isOn: Binding { machine.pushOn } set: { store.setPush($0, machine: id) })
                             .frame(minHeight: touchTarget)
                     }
                 }
@@ -140,24 +141,15 @@ struct MachineView: View {
                         .frame(minHeight: touchTarget)
                 }
                 Section {
-                    Button("Remove", role: .destructive) {}
+                    Button("Remove", role: .destructive) { store.remove(machine: id) }
                         .frame(minHeight: touchTarget)
                 }
             }
             .navigationTitle(machine.label)
             .navigationBarTitleDisplayMode(.inline)
-            .onAppear {
-                notifications = machine.pushOn
-                if seed.turnOnNotifications { turn(true) }
+            .task {
+                if turnOnPush { store.setPush(true, machine: id) }
             }
         }
-    }
-
-    /// Turns notifications from this machine on or off. iOS asks for its
-    /// permission the first time one is turned on, and only then.
-    private func turn(_ on: Bool) {
-        notifications = on
-        guard on else { return }
-        Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) }
     }
 }

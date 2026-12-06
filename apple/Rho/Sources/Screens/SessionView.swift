@@ -5,11 +5,18 @@ import SwiftUI
 /// composer, which sends a prompt, steers a running turn, or stops it.
 struct SessionView: View {
     let key: SessionKey
+    /// What the screen opens with: a draft, the keyboard, a sheet.
+    let seed: Seed
     @Environment(Store.self) private var store
-    @Environment(\.seed) private var seed
     @Environment(\.dismiss) private var dismiss
-    @State private var draft = ""
+    @State private var draft: String
     @FocusState private var composing: Bool
+
+    init(key: SessionKey, seed: Seed = Seed()) {
+        self.key = key
+        self.seed = seed
+        _draft = State(initialValue: seed.draft)
+    }
 
     private var row: SessionRow? { store.row(key) }
     private var transcript: Transcript {
@@ -42,7 +49,7 @@ struct SessionView: View {
         .safeAreaBar(edge: .bottom) {
             VStack(spacing: 8) {
                 if let input = transcript.inputs.first(where: \.forPerson), !composing {
-                    InputCard(input: input) { reply in
+                    InputCard(input: input, text: seed.denyReason, questionsOpen: seed.sheet == .questions) { reply in
                         store.answer(key, input: input.id, reply)
                     }
                 }
@@ -72,10 +79,7 @@ struct SessionView: View {
                 }
             }
         }
-        .onAppear {
-            draft = seed.draft
-            composing = seed.focusComposer
-        }
+        .defaultFocus($composing, seed.focusComposer)
     }
 
     private var subtitle: String {

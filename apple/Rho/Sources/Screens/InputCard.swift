@@ -6,10 +6,10 @@ import SwiftUI
 /// request only the desktop answers.
 struct InputCard: View {
     let input: InputPrompt
+    /// The text box's text: a denial's reason, or the secret.
+    @State var text = ""
+    @State var questionsOpen = false
     let answer: (InputReply) -> Void
-    @State private var text = ""
-    @State private var questionsOpen = false
-    @Environment(\.seed) private var seed
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -27,10 +27,6 @@ struct InputCard: View {
         }
         .padding(14)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
-        .onAppear {
-            questionsOpen = seed.sheet == .questions
-            text = seed.denyReason
-        }
     }
 
     private var icon: String {

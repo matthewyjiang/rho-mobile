@@ -23,23 +23,24 @@ struct Layout: Hashable {
     var machines: Machines = .filter
 }
 
-/// Initial UI state a screen takes from its environment: what previews and
-/// the mockup shots open a screen in. The app itself leaves it empty.
+/// The state screens open in, for previews and the mockup shots; the app
+/// leaves it empty. Each screen takes its part as `@State` initial values,
+/// which apply once, when the screen is made.
 struct Seed {
     /// A sheet that opens over the screen.
     enum Sheet { case pairMachine, pairDevice, questions }
 
     var sheet: Sheet?
+    /// The session composer's text.
     var draft = ""
+    /// The pairing sheet's code, and why it paired nothing.
+    var pairCode = ""
     var focusComposer = false
+    /// The device whose Revoke is being confirmed.
     var revoking: String?
     var machineFilter: String?
     var pairRefusal: PairRefusal?
     var denyReason = ""
     /// Turns a machine's notifications on, as a tap on its toggle does.
     var turnOnNotifications = false
-}
-
-extension EnvironmentValues {
-    @Entry var seed = Seed()
 }

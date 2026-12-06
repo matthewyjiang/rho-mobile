@@ -5,9 +5,15 @@ import VisionKit
 /// shows, or paste its string. Redeeming it is one `POST /pair`.
 struct PairView: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.seed) private var seed
-    @State private var code = ""
+    @Environment(Store.self) private var store
+    @State private var code: String
+    /// Why the last code paired nothing.
     @State private var refusal: PairRefusal?
+
+    init(code: String = "", refusal: PairRefusal? = nil) {
+        _code = State(initialValue: code)
+        _refusal = State(initialValue: refusal)
+    }
 
     var body: some View {
         NavigationStack {
@@ -48,13 +54,9 @@ struct PairView: View {
                     Button("Cancel", systemImage: "xmark") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Pair", systemImage: "checkmark") {}
+                    Button("Pair", systemImage: "checkmark") { store.pair(code) }
                         .disabled(code.isEmpty)
                 }
-            }
-            .onAppear {
-                code = seed.draft
-                refusal = seed.pairRefusal
             }
         }
     }
