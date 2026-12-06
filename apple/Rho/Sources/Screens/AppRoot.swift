@@ -43,7 +43,7 @@ struct AppRoot: View {
                 .badge(store.needsYou())
                 SwiftUI.Tab("Machines", systemImage: "desktopcomputer", value: Tab.machines) {
                     NavigationStack(path: path(.machines)) {
-                        MachinesView(pairing: seed.sheet == .pairMachine, pairCode: seed.pairCode, pairRefusal: seed.pairRefusal).withRoutes(layout, seed)
+                        MachinesView(pairing: seed.sheet == .pairMachine ? seed.pair : nil).withRoutes(layout, seed)
                     }
                 }
             }
@@ -54,9 +54,9 @@ struct AppRoot: View {
     @ViewBuilder private var top: some View {
         switch layout.machines {
         case .filter:
-            SessionListView(layout: layout, filter: seed.machineFilter, pairing: seed.sheet == .pairMachine, pairCode: seed.pairCode, pairRefusal: seed.pairRefusal)
+            SessionListView(layout: layout, filter: seed.machineFilter, pairing: seed.sheet == .pairMachine ? seed.pair : nil)
         case .above:
-            MachinesView(above: true, pairing: seed.sheet == .pairMachine, pairCode: seed.pairCode, pairRefusal: seed.pairRefusal)
+            MachinesView(above: true, pairing: seed.sheet == .pairMachine ? seed.pair : nil)
         }
     }
 }
@@ -67,7 +67,7 @@ extension View {
         navigationDestination(for: Route.self) { route in
             switch route {
             case let .session(key): SessionView(key: key, seed: seed)
-            case .machines: MachinesView(pairing: seed.sheet == .pairMachine, pairCode: seed.pairCode, pairRefusal: seed.pairRefusal)
+            case .machines: MachinesView(pairing: seed.sheet == .pairMachine ? seed.pair : nil)
             case let .machine(id): MachineView(id: id, turnOnPush: seed.turnOnNotifications)
             case let .devices(machine):
                 DevicesView(machine: machine, revoking: seed.revoking, pairing: seed.sheet == .pairDevice)

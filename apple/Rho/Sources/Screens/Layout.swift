@@ -34,12 +34,11 @@ struct Seed {
     /// The session composer's text.
     var draft = ""
     /// The pairing sheet's code, and why it paired nothing.
-    var pairCode = ""
+    var pair = PairView.Start()
     var focusComposer = false
     /// The device whose Revoke is being confirmed.
     var revoking: String?
     var machineFilter: String?
-    var pairRefusal: PairRefusal?
     var denyReason = ""
     /// Turns a machine's notifications on, as a tap on its toggle does.
     var turnOnNotifications = false

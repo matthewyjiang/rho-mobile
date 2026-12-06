@@ -15,10 +15,8 @@ struct SessionListView: View {
     @State private var query = ""
     /// The machine the filter narrows the list to.
     @State var filter: String?
-    @State var pairing = false
-    /// What the pairing sheet opens with.
-    var pairCode = ""
-    var pairRefusal: PairRefusal?
+    /// The pairing sheet, while it shows.
+    @State var pairing: PairView.Start?
 
     var body: some View {
         list
@@ -27,7 +25,7 @@ struct SessionListView: View {
             .searchable(text: $query, prompt: "Search")
             .toolbar { toolbar }
             .overlay { empty }
-            .sheet(isPresented: $pairing) { PairView(code: pairCode, refusal: pairRefusal) }
+            .sheet(item: $pairing) { PairView(start: $0) }
     }
 
     private var title: String {
@@ -119,7 +117,7 @@ struct SessionListView: View {
             ContentUnavailableView {
                 Label("No machines", systemImage: "desktopcomputer")
             } actions: {
-                Button("Pair a machine") { pairing = true }
+                Button("Pair a machine") { pairing = PairView.Start() }
                     .buttonStyle(.glassProminent)
                     .controlSize(.large)
             }
