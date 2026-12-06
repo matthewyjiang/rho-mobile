@@ -21,6 +21,7 @@
 		7F0AB5FBA3A99215D006E062 /* RhoMobileCore in Frameworks */ = {isa = PBXBuildFile; productRef = 74266200AAE69F2E02EBBB6B /* RhoMobileCore */; };
 		825AC1C20E89CB17CCEB6999 /* RhoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD9ED0623743A0E6F24E0E2A /* RhoApp.swift */; };
 		8568A1BE570101A1F48F4E3E /* QuestionsForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBFA39E56DC4B16AE8F3F67E /* QuestionsForm.swift */; };
+		87CF02A8BC3E43AB25ABD46F /* NotificationMockups.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EA136B76CEA113E989209A1 /* NotificationMockups.swift */; };
 		88477D6460D04F4D44FAB49D /* RhoMobileCore in Frameworks */ = {isa = PBXBuildFile; productRef = 911365E16989905586516A48 /* RhoMobileCore */; };
 		97F8504C108A786F681EB0FE /* ClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27479A70AC26979A0E28C713 /* ClientTests.swift */; };
 		9B614DA27F5C037F9ACC8691 /* Fixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 219041F53682C2DC1FB18D01 /* Fixtures.swift */; };
@@ -46,6 +47,7 @@
 		219041F53682C2DC1FB18D01 /* Fixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fixtures.swift; sourceTree = "<group>"; };
 		27479A70AC26979A0E28C713 /* ClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientTests.swift; sourceTree = "<group>"; };
 		29198F6BCABAC31E0AC85D35 /* AppRoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRoot.swift; sourceTree = "<group>"; };
+		2EA136B76CEA113E989209A1 /* NotificationMockups.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationMockups.swift; sourceTree = "<group>"; };
 		34E84FDAEA3A2DDE5FDA13C5 /* MachinesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MachinesView.swift; sourceTree = "<group>"; };
 		47548686C35CD20C1C9B7608 /* RhoMobileCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RhoMobileCore; path = RhoMobileCore; sourceTree = SOURCE_ROOT; };
 		481CAFA1ED2DE10B7C2427E3 /* PairView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairView.swift; sourceTree = "<group>"; };
@@ -93,6 +95,7 @@
 				219041F53682C2DC1FB18D01 /* Fixtures.swift */,
 				D4FD0FDAAEA2FFA5E07A0DD5 /* Mockup.swift */,
 				72C43186B268B3766259148E /* MockupCatalog.swift */,
+				2EA136B76CEA113E989209A1 /* NotificationMockups.swift */,
 			);
 			path = Mockups;
 			sourceTree = "<group>";
@@ -301,6 +304,7 @@
 				7BBD03312735B082614C2835 /* MachinesView.swift in Sources */,
 				F9E77A8D3CF7910B370CBCBE /* Mockup.swift in Sources */,
 				EC7D1A4989D9A7F12F940E35 /* MockupCatalog.swift in Sources */,
+				87CF02A8BC3E43AB25ABD46F /* NotificationMockups.swift in Sources */,
 				5FBC79B0A9F487C621E3480D /* PairView.swift in Sources */,
 				BBF159EC4D0AF3BE82CABBEF /* Pending.swift in Sources */,
 				8568A1BE570101A1F48F4E3E /* QuestionsForm.swift in Sources */,
