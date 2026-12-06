@@ -58,12 +58,14 @@ struct SessionListView: View {
                     ForEach(troubled) { MachineStateLine(machine: $0) }
                 }
             }
-            if layout.needsYou == .section && only == nil {
-                section("Needs you", shown.filter { $0.activity == .needsYou })
+            if only == nil {
+                if layout.needsYou == .section {
+                    section("Needs you", shown.filter { $0.activity == .needsYou })
+                }
                 section("Working", shown.filter { $0.activity == .working })
                 section("Recent", shown.filter { $0.activity == .idle })
             } else {
-                section(nil, layout.needsYou == .tab && only == nil ? shown.filter { $0.activity != .needsYou } : shown)
+                section(nil, shown)
             }
         }
         .listStyle(.insetGrouped)

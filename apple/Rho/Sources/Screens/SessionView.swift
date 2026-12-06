@@ -61,9 +61,12 @@ struct SessionView: View {
                     Button {
                         dismiss()
                     } label: {
-                        Label("\(others)", systemImage: "exclamationmark.circle")
-                            .labelStyle(.titleAndIcon)
-                            .foregroundStyle(Color.rhoNeedsYou)
+                        HStack(spacing: 4) {
+                            Image(systemName: "exclamationmark.circle.fill")
+                            Text("\(others)").monospacedDigit()
+                        }
+                        .foregroundStyle(Color.rhoNeedsYou)
+                        .fontWeight(.semibold)
                     }
                     .accessibilityLabel("\(others) other sessions need you")
                 }
