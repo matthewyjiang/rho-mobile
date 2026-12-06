@@ -31,11 +31,13 @@ struct Mockup: Identifiable {
 
     // MARK: 1. Pair
 
+    static let nothingPaired: @MainActor (Store) -> Void = { $0.machines = []; $0.rows = [] }
+
     static let pair = [
-        Mockup(id: "01-pair-empty", path: [], seed: Seed(sheet: .pairMachine)) { $0.machines = []; $0.rows = [] },
-        Mockup(id: "01-pair-pasted", seed: Seed(sheet: .pairMachine, draft: Fixtures.pairing(now: now).pairing)) { $0.machines = []; $0.rows = [] },
-        Mockup(id: "01-pair-used", seed: Seed(sheet: .pairMachine, draft: Fixtures.pairing(now: now).pairing, pairRefusal: .used)) { $0.machines = []; $0.rows = [] },
-        Mockup(id: "01-pair-expired", seed: Seed(sheet: .pairMachine, draft: Fixtures.pairing(now: now).pairing, pairRefusal: .expired)) { $0.machines = []; $0.rows = [] },
+        Mockup(id: "01-pair-empty", seed: Seed(sheet: .pairMachine), change: nothingPaired),
+        Mockup(id: "01-pair-pasted", seed: Seed(sheet: .pairMachine, pairCode: Fixtures.pairing(now: now).pairing), change: nothingPaired),
+        Mockup(id: "01-pair-used", seed: Seed(sheet: .pairMachine, pairCode: Fixtures.pairing(now: now).pairing, pairRefusal: .used), change: nothingPaired),
+        Mockup(id: "01-pair-expired", seed: Seed(sheet: .pairMachine, pairCode: Fixtures.pairing(now: now).pairing, pairRefusal: .expired), change: nothingPaired),
     ]
 
     // MARK: 2. Machines
@@ -71,7 +73,7 @@ struct Mockup: Identifiable {
         Mockup(id: "03-list-above", layout: above),
         Mockup(id: "03-list-above-machine", layout: above, path: [.machineSessions(Fixtures.workstation)]),
         Mockup(id: "03-list-empty") { $0.rows = [] },
-        Mockup(id: "03-list-no-machines") { $0.machines = []; $0.rows = [] },
+        Mockup(id: "03-list-no-machines", change: nothingPaired),
         Mockup(id: "03-list-offline") { store in
             store.machines[0].state = .reconnecting
             store.machines[1].state = .failed(failure: .failed("Network is unreachable (os error 51)"))
@@ -80,7 +82,7 @@ struct Mockup: Identifiable {
 
     // MARK: 4. Session
 
-    static let tally = Route.session(machine: Fixtures.tally.machine, id: Fixtures.tally.id)
+    static let tally = Route.session(Fixtures.tally)
 
     static let session = [
         Mockup(id: "04-session-streaming", path: [tally]),
@@ -93,7 +95,7 @@ struct Mockup: Identifiable {
 
     // MARK: 5. Approval
 
-    static let flaky = Route.session(machine: Fixtures.flaky.machine, id: Fixtures.flaky.id)
+    static let flaky = Route.session(Fixtures.flaky)
 
     static let approval = [
         Mockup(id: "05-approval", path: [flaky]),
@@ -102,8 +104,8 @@ struct Mockup: Identifiable {
 
     // MARK: 6. Questions
 
-    static let blog = Route.session(machine: Fixtures.blog.machine, id: Fixtures.blog.id)
-    static let tool = Route.session(machine: Fixtures.tool.machine, id: Fixtures.tool.id)
+    static let blog = Route.session(Fixtures.blog)
+    static let tool = Route.session(Fixtures.tool)
 
     static let questions = [
         Mockup(id: "06-questions-card", path: [tool]),
@@ -166,9 +168,8 @@ struct MockupHost: View {
         case .lockScreenSealed: LockScreenMockup(content: NotificationContent(opened: false))
         case .banner: BannerMockup()
         case nil:
-            AppRoot(layout: mockup.layout, path: mockup.path, tab: mockup.tab)
+            AppRoot(layout: mockup.layout, seed: mockup.seed, paths: [mockup.tab: mockup.path], tab: mockup.tab)
                 .environment(store)
-                .environment(\.seed, mockup.seed)
         }
     }
 }

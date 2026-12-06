@@ -6,9 +6,9 @@ import SwiftUI
 struct DevicesView: View {
     let machine: String
     @Environment(Store.self) private var store
-    @Environment(\.seed) private var seed
-    @State private var revoking: PairedDevice?
-    @State private var pairing = false
+    /// The device whose Revoke is being confirmed, by name.
+    @State var revoking: String?
+    @State var pairing = false
 
     var body: some View {
         List {
@@ -18,7 +18,7 @@ struct DevicesView: View {
                         DeviceRow(device: device, lastSeen: device.lastSeen.map(store.ago))
                         Spacer()
                         if !device.isThisDevice {
-                            Button("Revoke", role: .destructive) { revoking = device }
+                            Button("Revoke", role: .destructive) { revoking = device.name }
                                 .buttonStyle(.borderless)
                                 .frame(minHeight: touchTarget)
                         }
@@ -33,19 +33,16 @@ struct DevicesView: View {
         .navigationTitle("Devices")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(
-            "Revoke \(revoking?.name ?? "")?",
+            "Revoke \(revoking ?? "")?",
             isPresented: Binding { revoking != nil } set: { if !$0 { revoking = nil } },
-            titleVisibility: .visible
-        ) {
-            Button("Revoke", role: .destructive) {}
+            titleVisibility: .visible,
+            presenting: revoking
+        ) { device in
+            Button("Revoke", role: .destructive) { store.revoke(device, on: machine) }
         }
         .sheet(isPresented: $pairing) {
-            PairDeviceSheet(machine: store.machine(machine)?.label ?? machine, code: store.pairing, now: store.now)
+            PairDeviceSheet(machine: store.machine(machine)?.label ?? machine, code: store.pairings[machine], now: store.now)
                 .presentationDetents([.large])
-        }
-        .onAppear {
-            revoking = seed.revoking.flatMap { name in store.devices[machine]?.first { $0.name == name } }
-            pairing = seed.sheet == .pairDevice
         }
     }
 }

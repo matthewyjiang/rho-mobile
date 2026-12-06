@@ -1,11 +1,16 @@
 import Foundation
 import Observation
 import RhoMobileCore
+import UserNotifications
 
 /// A session, by the machine it runs on and its ID there.
 struct SessionKey: Hashable {
     let machine: String
     let id: String
+}
+
+extension SessionRow {
+    var key: SessionKey { SessionKey(machine: machine, id: id) }
 }
 
 /// What the screens show: the client's state as its events leave it. For
@@ -19,8 +24,8 @@ final class Store {
     var transcripts: [SessionKey: Transcript]
     /// Each machine's paired devices.
     var devices: [String: [PairedDevice]]
-    /// The code a "Pair a device" minted, while it shows.
-    var pairing: PairingCode?
+    /// The code each machine's "Pair a device" minted, while it shows.
+    var pairings: [String: PairingCode]
     /// The clock "33m ago" counts from.
     var now: Date
 
@@ -29,14 +34,14 @@ final class Store {
         rows: [SessionRow] = [],
         transcripts: [SessionKey: Transcript] = [:],
         devices: [String: [PairedDevice]] = [:],
-        pairing: PairingCode? = nil,
+        pairings: [String: PairingCode] = [:],
         now: Date = .now
     ) {
         self.machines = machines
         self.rows = rows
         self.transcripts = transcripts
         self.devices = devices
-        self.pairing = pairing
+        self.pairings = pairings
         self.now = now
     }
 
@@ -45,13 +50,13 @@ final class Store {
     }
 
     func row(_ key: SessionKey) -> SessionRow? {
-        rows.first { $0.machine == key.machine && $0.id == key.id }
+        rows.first { $0.key == key }
     }
 
     /// How many sessions need you, leaving out `except`: what the back
     /// button counts.
     func needsYou(except: SessionKey? = nil) -> Int {
-        rows.count { $0.activity == .needsYou && SessionKey(machine: $0.machine, id: $0.id) != except }
+        rows.count { $0.activity == .needsYou && $0.key != except }
     }
 
     /// The machines not connected, which the list and a session say so of.
@@ -63,7 +68,29 @@ final class Store {
         shortAge(unixSeconds, now: now)
     }
 
-    // The actions, which M5 sends to the Client.
+    // The actions. M4 and M5 send them to the Client; here they change the
+    // fixtures as the Client's events would.
+
+    /// Turns notifications from `machine` on or off. Turning the first one
+    /// on is when iOS asks for permission, and only then.
+    func setPush(_ on: Bool, machine: String) {
+        guard let index = machines.firstIndex(where: { $0.id == machine }) else { return }
+        machines[index].pushOn = on
+        if on {
+            Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) }
+        }
+    }
+
+    func pair(_ pairing: String) {}
+
+    func remove(machine: String) {
+        machines.removeAll { $0.id == machine }
+        rows.removeAll { $0.machine == machine }
+    }
+
+    func revoke(_ device: String, on machine: String) {
+        devices[machine]?.removeAll { $0.name == device }
+    }
 
     func send(_ text: String, to key: SessionKey) {
         guard var transcript = transcripts[key] else { return }

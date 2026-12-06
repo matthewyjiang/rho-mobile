@@ -1,7 +1,7 @@
 /// A place in the app's one navigation stack: session list <-> session,
 /// with the machines a level off the list.
 enum Route: Hashable {
-    case session(machine: String, id: String)
+    case session(SessionKey)
     case machines
     case machine(String)
     case devices(machine: String)

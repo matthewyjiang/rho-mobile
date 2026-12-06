@@ -6,7 +6,6 @@ import SwiftUI
 /// narrows it to one machine's, where the machines sit above the list.
 struct SessionListView: View {
     @Environment(Store.self) private var store
-    @Environment(\.seed) private var seed
     let layout: Layout
     /// One machine's sessions only; nil for every machine's.
     var machine: String?
@@ -14,8 +13,12 @@ struct SessionListView: View {
     var only: Activity?
 
     @State private var query = ""
-    @State private var filter: String?
-    @State private var pairing = false
+    /// The machine the filter narrows the list to.
+    @State var filter: String?
+    @State var pairing = false
+    /// What the pairing sheet opens with.
+    var pairCode = ""
+    var pairRefusal: PairRefusal?
 
     var body: some View {
         list
@@ -24,11 +27,7 @@ struct SessionListView: View {
             .searchable(text: $query, prompt: "Search")
             .toolbar { toolbar }
             .overlay { empty }
-            .sheet(isPresented: $pairing) { PairView() }
-            .onAppear {
-                filter = seed.machineFilter
-                pairing = seed.sheet == .pairMachine
-            }
+            .sheet(isPresented: $pairing) { PairView(code: pairCode, refusal: pairRefusal) }
     }
 
     private var title: String {
@@ -74,7 +73,7 @@ struct SessionListView: View {
         if !rows.isEmpty {
             Section {
                 ForEach(rows, id: \.self) { row in
-                    NavigationLink(value: Route.session(machine: row.machine, id: row.id)) {
+                    NavigationLink(value: Route.session(row.key)) {
                         SessionRowView(row: row, machine: machineLabel(row), age: store.ago(row.updated))
                     }
                 }
