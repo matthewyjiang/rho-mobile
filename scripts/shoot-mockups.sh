@@ -27,11 +27,17 @@ log=$(mktemp)
 
 udid=$(xcrun simctl list devices "iOS $os" -j |
   python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for r in d.values() for x in r if x['name']=='$device'))")
-xcrun simctl boot "$udid" 2>/dev/null || true
-xcrun simctl bootstatus "$udid" -b >/dev/null
-# A clean status bar: 9:41, full battery and signal.
-xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 \
-  --cellularBars 4 --wifiBars 3 --dataNetwork wifi
+boot() {
+  xcrun simctl boot "$udid" 2>/dev/null || true
+  xcrun simctl bootstatus "$udid" -b >/dev/null
+  # A clean status bar: 9:41, full battery and signal.
+  xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 \
+    --cellularBars 4 --wifiBars 3 --dataNetwork wifi
+}
+# From a fresh boot: a permission prompt an earlier run left up would cover
+# every shot.
+xcrun simctl shutdown "$udid" 2>/dev/null || true
+boot
 
 xcodebuild build -project apple/Rho.xcodeproj -scheme Rho -configuration Debug \
   -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" >"$log" 2>&1 ||
@@ -51,14 +57,12 @@ shoot() {
   xcrun simctl ui "$udid" appearance "$appearance"
   xcrun simctl ui "$udid" content_size "$size"
   xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
-  # The permission prompt shows only while notifications are undecided,
-  # and stays up until answered: install afresh before and after.
+  # The permission prompt shows only while notifications are undecided.
   if [[ $name == 08-permission ]]; then reinstall; fi
   xcrun simctl launch "$udid" "$bundle" -mockup "$name" >/dev/null
   # Pushes, sheets, the keyboard and their animations settle.
   sleep "${SETTLE:-3}"
   xcrun simctl io "$udid" screenshot --type=png "$out/$name-$appearance$suffix.png" >/dev/null 2>&1
-  if [[ $name == 08-permission ]]; then reinstall; fi
 }
 
 for name in $names; do
@@ -71,6 +75,13 @@ for name in $names; do
     shoot "$name" "$appearance" large ""
     shoot "$name" "$appearance" accessibility-large "-ax"
   done
+  # iOS keeps the prompt up, over every app, until it is answered or the
+  # device restarts.
+  if [[ $name == 08-permission ]]; then
+    xcrun simctl shutdown "$udid"
+    boot
+    reinstall
+  fi
   echo "$name"
 done
 

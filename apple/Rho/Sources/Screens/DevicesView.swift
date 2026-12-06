@@ -40,7 +40,7 @@ struct DevicesView: View {
             Button("Revoke", role: .destructive) {}
         }
         .sheet(isPresented: $pairing) {
-            PairDeviceSheet(machine: store.machine(machine)?.label ?? machine, code: store.pairing)
+            PairDeviceSheet(machine: store.machine(machine)?.label ?? machine, code: store.pairing, now: store.now)
                 .presentationDetents([.large])
         }
         .onAppear {
@@ -105,6 +105,8 @@ private struct DeviceRow: View {
 struct PairDeviceSheet: View {
     let machine: String
     let code: PairingCode?
+    /// The clock the code's expiry counts from.
+    let now: Date
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -133,7 +135,7 @@ struct PairDeviceSheet: View {
                             .buttonStyle(.glassProminent)
                         }
                         .controlSize(.large)
-                        Text("Expires \(Date(timeIntervalSince1970: TimeInterval(code.expiresAt)), style: .relative)")
+                        Text("Expires in \(Duration.seconds(max(0, code.expiresAt - Int64(now.timeIntervalSince1970))), format: .time(pattern: .minuteSecond))")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()

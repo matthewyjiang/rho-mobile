@@ -53,7 +53,7 @@ struct InputCard: View {
                 Button("Decline", role: .destructive) { answer(.decline) }
                     .buttonStyle(.glass)
                 Spacer()
-                Button(questions.count == 1 ? "Answer" : "Answer \(questions.count) questions") {
+                Button("Answer") {
                     questionsOpen = true
                 }
                 .buttonStyle(.glassProminent)
