@@ -1,0 +1,7 @@
+# The Swift bindings: module `RhoMobileCore`, over the C module
+# `RhoMobileCoreFFI` that the XCFramework's headers hold.
+[bindings.swift]
+module_name = "RhoMobileCore"
+ffi_module_name = "RhoMobileCoreFFI"
+# Records the app reads, never builds: `let` fields.
+generate_immutable_records = true

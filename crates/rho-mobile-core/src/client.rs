@@ -10,15 +10,12 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
     future::Future,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc, Mutex, MutexGuard, PoisonError,
-    },
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use rho_ui_core::{
     Answer, BridgeAddress, BridgeTarget, Continuity, Cursor, Daemon, DaemonEvent, DaemonTarget,
-    Detached, Form, InputId, Prompt, Session, SessionId, SessionSummary,
+    Detached, Form, Prompt, Session, SessionId, SessionSummary,
 };
 use tokio::{
     sync::{mpsc, Mutex as AsyncMutex},
@@ -33,8 +30,10 @@ use crate::{
 };
 
 /// A machine to connect to: its daemon's WebSocket bridge, and the token
-/// the app keeps for it. `Debug` leaves the token out.
-#[derive(Clone, PartialEq, Eq)]
+/// the app keeps for it. `Debug` leaves the token out, and Swift describes
+/// one by it (`"\(machine)"`); only reflection, as `dump`, shows the token.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+#[uniffi::export(Debug)]
 pub struct Machine {
     /// The app's own name for it, unique within the client: events and
     /// rows name the machine by it.
@@ -57,12 +56,16 @@ impl fmt::Debug for Machine {
 /// One prompt's name, which makes sending it again safe: the daemon starts
 /// no second turn for a prompt whose key is that of the session's latest
 /// turn. Make one per prompt, and send it with every try of that prompt,
-/// as after a connection that closed before the daemon answered.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// as after a connection that closed before the daemon answered. An object
+/// rather than a record: rho-ui-core's key is opaque, and the app only
+/// holds it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Object)]
 pub struct PromptKey(rho_ui_core::PromptKey);
 
+#[uniffi::export]
 impl PromptKey {
     /// A key no other prompt has.
+    #[uniffi::constructor]
     pub fn new() -> Self {
         Self(rho_ui_core::PromptKey::generate())
     }
@@ -74,8 +77,10 @@ impl Default for PromptKey {
     }
 }
 
-/// An answer to an [`InputPrompt`]. `Debug` leaves a secret out.
-#[derive(Clone, PartialEq, Eq)]
+/// An answer to an [`InputPrompt`]. `Debug` leaves a secret out, and Swift
+/// describes one by it; only reflection, as `dump`, shows the secret.
+#[derive(Clone, PartialEq, Eq, uniffi::Enum)]
+#[uniffi::export(Debug)]
 pub enum InputReply {
     /// One of an [`crate::InputForm::Choices`]' options, by its ID, with
     /// the text typed in its box, which a denial gives as its reason and a
@@ -119,6 +124,7 @@ impl fmt::Debug for InputReply {
 }
 
 /// Every machine the app connects to, and what their sessions do.
+#[derive(uniffi::Object)]
 pub struct Client {
     inner: Arc<Inner>,
     events: AsyncMutex<mpsc::UnboundedReceiver<ClientEvent>>,
@@ -147,12 +153,14 @@ const _: () = {
     assert_send_sync::<InputReply>();
 };
 
+#[uniffi::export]
 impl Client {
     /// A client connected to nothing yet.
     ///
     /// # Panics
     ///
     /// If the OS refuses this process a thread.
+    #[uniffi::constructor]
     pub fn new() -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -165,7 +173,6 @@ impl Client {
             handle: runtime.handle().clone(),
             events: sender,
             machines: Mutex::default(),
-            next_input: AtomicU64::new(1),
             timing: Mutex::new(link::Timing::default()),
         });
         Self {
@@ -196,42 +203,6 @@ impl Client {
             .map_err(|_| ClientError::InvalidToken)?;
         self.connect_target(&machine.id, BridgeTarget::with_token(address, token));
         Ok(())
-    }
-
-    /// As [`Self::connect`], to a bridge target a test built, such as one
-    /// with a quick heartbeat.
-    #[cfg(feature = "test-support")]
-    pub fn connect_bridge(&self, id: &str, target: BridgeTarget) {
-        self.connect_target(id, target);
-    }
-
-    /// Changes how long a redial waits between tries, and how long a first
-    /// connect keeps trying: for tests.
-    #[cfg(feature = "test-support")]
-    pub fn set_timing(&self, redial_wait: std::time::Duration, first_connect: std::time::Duration) {
-        *lock(&self.inner.timing) = link::Timing {
-            redial_wait,
-            first_connect,
-        };
-    }
-
-    fn connect_target(&self, id: &str, target: BridgeTarget) {
-        self.remove(id);
-        let (commands, received) = mpsc::unbounded_channel();
-        let machine = Arc::new(MachineLink {
-            id: id.to_owned(),
-            target: DaemonTarget::Bridge(target),
-            commands,
-            task: Mutex::new(None),
-            state: Mutex::new(LinkState::default()),
-        });
-        lock(&self.inner.machines).insert(id.to_owned(), Arc::clone(&machine));
-        let task = self.inner.spawn(link::drive(
-            Arc::clone(&self.inner),
-            Arc::clone(&machine),
-            received,
-        ));
-        *lock(&machine.task) = Some(task);
     }
 
     /// Disconnects machine `id` and forgets it, with its sessions.
@@ -267,7 +238,7 @@ impl Client {
     /// Dials every machine again at once, as the app does when it comes to
     /// the foreground: each connection that gets through attaches the open
     /// sessions again from their cursors, then reads the session list
-    /// afresh. A machine that refused is tried again too.
+    /// afresh. A machine whose connecting failed is tried again too.
     pub fn resume_now(&self) {
         for machine in self.inner.machines() {
             let _ = machine.commands.send(Command::ResumeNow);
@@ -329,7 +300,7 @@ impl Client {
         let link = self.inner.machine(machine)?;
         let mut state = link.state();
         let open = state.open(session)?;
-        Ok(open.transcript(&self.inner))
+        Ok(open.transcript())
     }
 
     /// Sends `text` as a prompt to `session`, named `key`. Returns once its
@@ -407,10 +378,10 @@ impl Client {
         let (id, answer) = {
             let mut state = link.state();
             let open = state.open(session)?;
-            let (id, request) = open
+            let request = open
                 .request(input)
                 .ok_or(ClientError::UnknownInput { input })?;
-            (id, answer_for(request.form(), reply)?)
+            (request.id(), answer_for(request.form(), reply)?)
         };
         daemon
             .answer(&SessionId::from(session), id, &answer)
@@ -424,6 +395,46 @@ impl Client {
             link.note_changes(&self.inner, session);
         }
         Ok(())
+    }
+}
+
+/// What UniFFI doesn't export: a test's hooks, and the dialing they share
+/// with [`Client::connect`].
+impl Client {
+    /// As [`Self::connect`], to a bridge target a test built, such as one
+    /// with a quick heartbeat.
+    #[cfg(feature = "test-support")]
+    pub fn connect_bridge(&self, id: &str, target: BridgeTarget) {
+        self.connect_target(id, target);
+    }
+
+    /// Changes how long a redial waits between tries, and how long a first
+    /// connect keeps trying: for tests.
+    #[cfg(feature = "test-support")]
+    pub fn set_timing(&self, redial_wait: std::time::Duration, first_connect: std::time::Duration) {
+        *lock(&self.inner.timing) = link::Timing {
+            redial_wait,
+            first_connect,
+        };
+    }
+
+    fn connect_target(&self, id: &str, target: BridgeTarget) {
+        self.remove(id);
+        let (commands, received) = mpsc::unbounded_channel();
+        let machine = Arc::new(MachineLink {
+            id: id.to_owned(),
+            target: DaemonTarget::Bridge(target),
+            commands,
+            task: Mutex::new(None),
+            state: Mutex::new(LinkState::default()),
+        });
+        lock(&self.inner.machines).insert(id.to_owned(), Arc::clone(&machine));
+        let task = self.inner.spawn(link::drive(
+            Arc::clone(&self.inner),
+            Arc::clone(&machine),
+            received,
+        ));
+        *lock(&machine.task) = Some(task);
     }
 }
 
@@ -475,8 +486,6 @@ pub(crate) struct Inner {
     handle: tokio::runtime::Handle,
     events: mpsc::UnboundedSender<ClientEvent>,
     machines: Mutex<BTreeMap<String, Arc<MachineLink>>>,
-    /// Numbers each open request the app is shown, across sessions.
-    next_input: AtomicU64,
     pub(crate) timing: Mutex<link::Timing>,
 }
 
@@ -783,7 +792,7 @@ impl MachineLink {
             }
             let whole = open.resume.take();
             if whole.is_some() || std::mem::take(&mut open.replaced) {
-                let transcript = open.transcript(inner);
+                let transcript = open.transcript();
                 open.shown_state = Some(transcript.state.clone());
                 open.shown_inputs = transcript.inputs.iter().map(|input| input.id).collect();
                 events.push(ClientEvent::TranscriptReplaced {
@@ -802,7 +811,7 @@ impl MachineLink {
                         state: turn,
                     });
                 }
-                let inputs = open.inputs(inner);
+                let inputs = open.inputs();
                 let now: BTreeSet<u64> = inputs.iter().map(|input| input.id).collect();
                 for input in inputs {
                     if !open.shown_inputs.contains(&input.id) {
@@ -839,8 +848,6 @@ struct Open {
     resume: Option<Resume>,
     /// The daemon rewrote entries already shown: show it whole.
     replaced: bool,
-    /// Each open request's number for the app, as first shown.
-    numbers: Vec<(InputId, u64)>,
     /// What the app was last told.
     shown_state: Option<TurnState>,
     shown_inputs: BTreeSet<u64>,
@@ -853,44 +860,26 @@ impl Open {
             cursor: None,
             resume: None,
             replaced: false,
-            numbers: Vec::new(),
             shown_state: None,
             shown_inputs: BTreeSet::new(),
         }
     }
 
-    /// Request `id`'s number, numbering it now if it has none.
-    fn number(&mut self, inner: &Inner, id: InputId) -> u64 {
-        if let Some((_, number)) = self.numbers.iter().find(|(known, _)| *known == id) {
-            return *number;
-        }
-        let number = inner.next_input.fetch_add(1, Ordering::Relaxed);
-        self.numbers.push((id, number));
-        number
+    fn inputs(&self) -> Vec<InputPrompt> {
+        self.session.inputs().iter().map(InputPrompt::of).collect()
     }
 
-    fn inputs(&mut self, inner: &Inner) -> Vec<InputPrompt> {
-        let requests: Vec<_> = self.session.inputs().to_vec();
-        let open: Vec<InputId> = requests.iter().map(rho_ui_core::InputRequest::id).collect();
-        self.numbers.retain(|(id, _)| open.contains(id));
-        requests
-            .iter()
-            .map(|request| InputPrompt::of(self.number(inner, request.id()), request))
-            .collect()
-    }
-
-    /// The open request the app numbered `number`.
-    fn request(&self, number: u64) -> Option<(InputId, &rho_ui_core::InputRequest)> {
-        let (id, _) = self.numbers.iter().find(|(_, known)| *known == number)?;
-        let request = self
-            .session
+    /// The open request the daemon numbered `id`. Found by reading each
+    /// open request's id, not by making a `rho_ui_core::InputId` of `id`: the app
+    /// may only answer what the session has open.
+    fn request(&self, id: u64) -> Option<&rho_ui_core::InputRequest> {
+        self.session
             .inputs()
             .iter()
-            .find(|request| request.id() == *id)?;
-        Some((*id, request))
+            .find(|request| request.id().as_u64() == id)
     }
 
-    fn transcript(&mut self, inner: &Inner) -> Transcript {
+    fn transcript(&self) -> Transcript {
         Transcript {
             entries: self
                 .session
@@ -898,7 +887,7 @@ impl Open {
                 .iter()
                 .map(TranscriptEntry::of)
                 .collect(),
-            inputs: self.inputs(inner),
+            inputs: self.inputs(),
             state: TurnState::of(self.session.state()),
         }
     }

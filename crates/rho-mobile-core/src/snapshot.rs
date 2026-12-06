@@ -6,7 +6,7 @@
 use rho_ui_core::{ChoiceKind, Entry, Form, InputChoice, InputRequest, RunState, ToolContent};
 
 /// One row of a session's transcript.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum TranscriptEntry {
     /// What the user sent, as Markdown.
     User {
@@ -96,7 +96,7 @@ fn fold(content: &[ToolContent]) -> String {
 }
 
 /// Where a tool call is in its life.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ToolState {
     /// Not started, as while it waits for an approval.
     Pending,
@@ -124,7 +124,7 @@ impl ToolState {
 }
 
 /// Whether a session's turn runs, and how the last one ended.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum TurnState {
     /// No turn runs: a prompt starts one.
     Idle,
@@ -164,9 +164,15 @@ impl TurnState {
 }
 
 /// What a session's turn asks a person.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct InputPrompt {
-    /// Names it in [`crate::Client::answer`], within its session.
+    /// The daemon's own id for it (rho-ui-core's `InputId::as_u64`), which
+    /// names it in [`crate::Client::answer`], and to every client alike.
+    /// Unique within its session only while the daemon has the session
+    /// loaded: after the daemon loads it again, as after a restart, a new
+    /// request may take the same id. So nothing should keep one longer, and
+    /// an answer from a prompt shown before a [`crate::ClientEvent::TranscriptReplaced`]
+    /// may reach another request.
     pub id: u64,
     /// The question, such as "Run `cargo test`?".
     pub title: String,
@@ -180,9 +186,9 @@ pub struct InputPrompt {
 }
 
 impl InputPrompt {
-    pub(crate) fn of(id: u64, request: &InputRequest) -> Self {
+    pub(crate) fn of(request: &InputRequest) -> Self {
         Self {
-            id,
+            id: request.id().as_u64(),
             title: request.title().to_owned(),
             description: request.description().map(str::to_owned),
             form: InputForm::of(request.form()),
@@ -192,7 +198,7 @@ impl InputPrompt {
 }
 
 /// How an [`InputPrompt`] is answered.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum InputForm {
     /// One of `choices`, such as Allow once, Allow for this session or
     /// Deny; some carry the text typed in the box.
@@ -241,7 +247,7 @@ impl InputForm {
 }
 
 /// One answer an [`InputForm::Choices`] offers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct InputOption {
     /// Names it in [`crate::InputReply::Choice`], such as `allow-once`.
     pub id: String,
@@ -266,7 +272,7 @@ impl InputOption {
 }
 
 /// How an answer reads, so the app can style it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum OptionKind {
     /// Lets the turn go on once; the default.
     Accept,
@@ -277,7 +283,7 @@ pub enum OptionKind {
 }
 
 /// One question of an [`InputForm::Questions`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct QuestionPrompt {
     /// Names it in [`crate::InputReply::Questions`].
     pub id: String,
@@ -328,7 +334,7 @@ impl QuestionPrompt {
 }
 
 /// One choice a [`QuestionPrompt`] offers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct QuestionOption {
     /// What an answer sends when it picks this choice.
     pub value: String,
@@ -339,7 +345,7 @@ pub struct QuestionOption {
 }
 
 /// A session's whole transcript, as an attach leaves it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Transcript {
     /// Its entries, in order: an index here is an index in
     /// [`crate::ClientEvent::EntryChanged`].

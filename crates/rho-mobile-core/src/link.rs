@@ -11,39 +11,33 @@
 //! ```text
 //! Connecting ──ok──▶ Connected ──drop──▶ Reconnecting ──ok──▶ Connected
 //!     │                  │stall                │
-//!     │refused/15 s      ▼                     │refused
+//!     │failed/15 s       ▼                     │failed
 //!     ▼              Stalled ──▶ Reconnecting  ▼
-//!  Refused ◀───────────────────────────── Refused
+//!  Failed ◀────────────────────────────── Failed
 //! ```
 
 use std::{sync::Arc, time::Duration};
 
-use rho_ui_core::{Daemon, DaemonError, DaemonEvent, DaemonEvents, DaemonTarget};
+use rho_ui_core::{
+    Circumstances, ConnectionFailure, Daemon, DaemonError, DaemonEvent, DaemonEvents, DaemonTarget,
+    CONNECT_TIMEOUT, REDIAL_WAIT,
+};
 use tokio::{sync::mpsc, time::Instant};
 
 use crate::{
     client::{Inner, MachineLink},
-    event::{ConnectionState, Refusal},
+    event::ConnectionState,
 };
 
-/// How often a machine is tried again while the network fails its tries
-/// ([`DaemonError::Offline`]), counted from when each began: a try that
-/// fails at once (no route, no name) waits out the rest; one that dials
-/// until its own deadline is followed at once.
-///
-/// TODO: rho-ui's `REDIAL_WAIT` (`crates/rho-ui/src/app/link.rs`), the
-/// same decision. Use it from rho-ui-core once it moves there.
-pub(crate) const REDIAL_WAIT: Duration = Duration::from_secs(1);
-
 /// How long a first connect, or one the app asked for on resuming, keeps
-/// dialing a machine the network can't reach before it says so. A redial
-/// after a connection dropped keeps on until it gets through.
-///
-/// TODO: the bridge's own connect deadline in rho-ui-core is 15 s
-/// (`CONNECT_TIMEOUT`, private). Use one rho-ui-core exports once it does.
-pub(crate) const FIRST_CONNECT_DEADLINE: Duration = Duration::from_secs(15);
+/// dialing a machine the network can't reach before it says so: rho-ui-core's
+/// [`CONNECT_TIMEOUT`] for one try, as the plan's 15 s, here for all of
+/// them. A redial after a connection dropped keeps on until it gets
+/// through.
+pub(crate) const FIRST_CONNECT_DEADLINE: Duration = CONNECT_TIMEOUT;
 
-/// How a machine is dialed: [`REDIAL_WAIT`] and [`FIRST_CONNECT_DEADLINE`],
+/// How a machine is dialed: rho-ui-core's [`REDIAL_WAIT`] and
+/// [`FIRST_CONNECT_DEADLINE`],
 /// which a test may shorten (`Client::set_timing`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Timing {
@@ -120,10 +114,10 @@ pub(crate) async fn drive(
         let ended = match dialed {
             Ok((daemon, events)) => run(&inner, &machine, daemon, events, &mut commands).await,
             Err(error) => {
-                let state = ConnectionState::Refused {
-                    reason: Refusal::of(&error),
-                    message: error.to_string(),
-                };
+                // The phone knows nothing more of the daemon than the error:
+                // it neither stops nor restarts one.
+                let failure = ConnectionFailure::of(&error, Circumstances::default());
+                let state = ConnectionState::Failed { failure };
                 machine.set_state(&inner, state);
                 match commands.recv().await {
                     None => Ended::Gone,
@@ -164,8 +158,9 @@ async fn suspended(
 }
 
 /// Connects to `target`, trying again as each try ends, at most every
-/// `wait`, while the network fails it, until `deadline`, if any. Any other
-/// failure ends it.
+/// `wait`, while the network fails it (rho-ui-core's
+/// [`DaemonError::is_network_failure`]), until `deadline`, if any. Any
+/// other failure ends it.
 async fn dial(
     target: &DaemonTarget,
     wait: Duration,
@@ -177,7 +172,7 @@ async fn dial(
             // Counts from now, while the try runs.
             let pause = tokio::time::sleep(wait);
             match Daemon::connect_running(target.clone()).await {
-                Err(error @ DaemonError::Offline(_)) => {
+                Err(error) if error.is_network_failure() => {
                     last = Some(error);
                     pause.await;
                 }
@@ -262,7 +257,7 @@ mod tests {
         let started = Instant::now();
         let dialed = dial(&target, REDIAL_WAIT, Some(started + FIRST_CONNECT_DEADLINE)).await;
         assert!(
-            matches!(dialed, Err(DaemonError::Offline(_))),
+            dialed.as_ref().is_err_and(DaemonError::is_network_failure),
             "{:?}",
             dialed.map(|(daemon, _)| daemon)
         );
