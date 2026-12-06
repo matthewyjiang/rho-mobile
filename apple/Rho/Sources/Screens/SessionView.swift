@@ -9,32 +9,31 @@ struct SessionView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: String
     @FocusState private var composing: Bool
+    @State private var folds: Folds
     /// What the screen opens with, once: the keyboard up, and the first
     /// card's text and sheet.
     private let focusComposer: Bool
     private let card: CardSeed?
 
-    init(key: SessionKey, draft: String = "", focusComposer: Bool = false, card: CardSeed? = nil) {
+    init(key: SessionKey, draft: String = "", focusComposer: Bool = false, card: CardSeed? = nil, folds: Folds = Folds()) {
         self.key = key
         _draft = State(initialValue: draft)
+        _folds = State(initialValue: folds)
         self.focusComposer = focusComposer
         self.card = card
     }
 
     private var row: SessionRow? { store.row(key) }
-    private var transcript: Transcript {
-        store.transcripts[key] ?? Transcript(entries: [], inputs: [], state: .idle)
+    private var timeline: SessionTimeline {
+        store.timelines[key] ?? SessionTimeline(rows: [], turns: [], inputs: [], state: .idle, since: nil)
     }
     private var machine: MachineSummary? { store.machine(key.machine) }
     private var connected: Bool { machine?.state.isConnected ?? false }
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 14) {
-                ForEach(Array(transcript.entries.enumerated()), id: \.offset) { _, entry in
-                    EntryView(entry: entry)
-                }
-                TurnLine(state: transcript.state)
+            LazyVStack(alignment: .leading, spacing: 10) {
+                TranscriptView(timeline: timeline, folds: $folds, took: { store.turnTimes[$0] }, now: store.now)
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
@@ -51,7 +50,7 @@ struct SessionView: View {
         }
         .safeAreaBar(edge: .bottom) {
             VStack(spacing: 8) {
-                if let input = transcript.inputs.first(where: \.forPerson), !composing {
+                if let input = timeline.inputs.first(where: \.forPerson), !composing {
                     let seed = card?.input == input.id ? card : nil
                     InputCard(input: input, text: seed?.text ?? "", questionsOpen: seed?.questionsOpen ?? false) { reply in
                         store.answer(key, input: input.id, reply)
@@ -99,12 +98,7 @@ struct SessionView: View {
         return [row.project, label].compactMap(\.self).joined(separator: " · ")
     }
 
-    private var running: Bool {
-        switch transcript.state {
-        case .running, .needsYou: true
-        default: false
-        }
-    }
+    private var running: Bool { timeline.running }
 
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 8) {
@@ -136,36 +130,5 @@ struct SessionView: View {
         .padding(.trailing, 4)
         .padding(.vertical, 2)
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
-    }
-}
-
-/// The line under the last entry: how the turn stands.
-private struct TurnLine: View {
-    let state: TurnState
-
-    var body: some View {
-        switch state {
-        case .running:
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Working")
-            }
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-        case .needsYou:
-            Label("Needs you", systemImage: "exclamationmark.circle")
-                .font(.subheadline)
-                .foregroundStyle(Color.rhoNeedsYou)
-        case .cancelled:
-            Label("Stopped", systemImage: "stop.circle")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        case let .failed(message), let .notRestored(message):
-            Label(message, systemImage: "exclamationmark.triangle")
-                .font(.subheadline)
-                .foregroundStyle(Color.rhoDanger)
-        case .idle:
-            EmptyView()
-        }
     }
 }

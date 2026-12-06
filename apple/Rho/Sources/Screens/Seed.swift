@@ -1,28 +1,5 @@
 import SwiftUI
 
-/// The two choices the mockups put to the user. Once picked, the loser and
-/// this type go.
-struct Layout: Hashable {
-    /// Where "Needs you" lives.
-    enum NeedsYou: Hashable {
-        /// The session list's first section.
-        case section
-        /// A tab of its own, beside Sessions and Machines.
-        case tab
-    }
-
-    /// Where the machines live.
-    enum Machines: Hashable {
-        /// A filter on the one list of every machine's sessions.
-        case filter
-        /// A level above: the machines, then one machine's sessions.
-        case above
-    }
-
-    var needsYou: NeedsYou = .section
-    var machines: Machines = .filter
-}
-
 /// The state the screen on top opens in, for previews and the mockup
 /// shots; the app leaves it empty. The screen takes its part as `@State`
 /// initial values, which apply once, when it is made.
@@ -42,6 +19,8 @@ struct Seed {
     /// The device whose Revoke is being confirmed.
     var revoking: String?
     var machineFilter: String?
+    /// What the session's transcript has open.
+    var folds = Folds()
 
     var pairDevice: Bool {
         if case .pairDevice = sheet { true } else { false }

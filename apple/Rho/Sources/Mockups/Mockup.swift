@@ -7,9 +7,7 @@ import SwiftUI
 /// a preview below.
 struct Mockup: Identifiable {
     let id: String
-    var layout = Layout()
     var path: [Route] = []
-    var tab: AppRoot.Tab = .sessions
     var seed = Seed()
     /// A screen iOS draws, composed, in place of the app.
     var system: SystemScreen?
@@ -63,16 +61,9 @@ struct Mockup: Identifiable {
 
     // MARK: 3. Session list
 
-    static let tabs = Layout(needsYou: .tab, machines: .filter)
-    static let above = Layout(needsYou: .section, machines: .above)
-
     static let list = [
         Mockup(id: "03-list-section"),
         Mockup(id: "03-list-section-filtered", seed: Seed(machineFilter: Fixtures.workstation)),
-        Mockup(id: "03-list-tab", layout: tabs),
-        Mockup(id: "03-list-tab-needs-you", layout: tabs, tab: .needsYou),
-        Mockup(id: "03-list-above", layout: above),
-        Mockup(id: "03-list-above-machine", layout: above, path: [.machineSessions(Fixtures.workstation)]),
         Mockup(id: "03-list-empty") { $0.rows = [] },
         Mockup(id: "03-list-no-machines", change: nothingPaired),
         Mockup(id: "03-list-offline") { store in
@@ -85,13 +76,22 @@ struct Mockup: Identifiable {
 
     static let tally = Route.session(Fixtures.tally)
 
+    static let done: @MainActor (Store) -> Void = { $0.timelines[Fixtures.tally] = Fixtures.tallyDone }
+    /// The finished turn's working, open.
+    static let worked = Folds(turns: [1])
+    /// That, with its edits' row listed.
+    static let steps = Folds(turns: [1], rows: [Fixtures.tallyEdits])
+
     static let session = [
         Mockup(id: "04-session-streaming", path: [tally]),
         Mockup(id: "04-session-steer", path: [tally], seed: Seed(draft: "Also cover three-way ties", focusComposer: true)),
-        Mockup(id: "04-session-done", path: [tally]) { $0.transcripts[Fixtures.tally] = Fixtures.tallyDone },
-        Mockup(id: "04-session-keyboard", path: [tally], seed: Seed(draft: "Now add a --json flag", focusComposer: true)) {
-            $0.transcripts[Fixtures.tally] = Fixtures.tallyDone
-        },
+        Mockup(id: "04-session-done", path: [tally], change: done),
+        Mockup(id: "04-session-worked", path: [tally], seed: Seed(folds: worked), change: done),
+        Mockup(id: "04-session-steps", path: [tally], seed: Seed(folds: steps), change: done),
+        Mockup(id: "04-session-step", path: [tally], seed: Seed(folds: Folds(
+            turns: steps.turns, rows: steps.rows, steps: [StepID(row: Fixtures.tallyEdits, step: 0)]
+        )), change: done),
+        Mockup(id: "04-session-keyboard", path: [tally], seed: Seed(draft: "Now add a --json flag", focusComposer: true), change: done),
     ]
 
     // MARK: 5. Approval
@@ -147,7 +147,11 @@ struct Mockup: Identifiable {
             $0.machines[0].state = .failed(failure: .failed("Network is unreachable (os error 51)"))
         },
         Mockup(id: "09-resume-connecting", path: [tally]) { $0.machines[0].state = .connecting },
-        Mockup(id: "09-resume-caught-up", path: [tally]) { $0.transcripts[Fixtures.tally] = Fixtures.tallyDone },
+        // The turn ended while the app was away, so it wasn't timed.
+        Mockup(id: "09-resume-caught-up", path: [tally]) { store in
+            done(store)
+            store.turnTimes["u-fix"] = nil
+        },
     ]
 }
 
@@ -173,17 +177,16 @@ struct MockupHost: View {
         case .lockScreenSealed: LockScreenMockup(content: NotificationContent(opened: false))
         case .banner: BannerMockup()
         case nil:
-            AppRoot(layout: mockup.layout, tab: mockup.tab, path: mockup.path, seed: mockup.seed)
+            AppRoot(path: mockup.path, seed: mockup.seed)
                 .environment(store)
         }
     }
 }
 
 #Preview("Session list") { MockupHost(mockup: .named("03-list-section")!) }
-#Preview("Needs you as a tab") { MockupHost(mockup: .named("03-list-tab")!) }
-#Preview("Machines above the list") { MockupHost(mockup: .named("03-list-above")!) }
 #Preview("Offline") { MockupHost(mockup: .named("03-list-offline")!) }
 #Preview("Session streaming") { MockupHost(mockup: .named("04-session-streaming")!) }
+#Preview("Session done") { MockupHost(mockup: .named("04-session-done")!) }
 #Preview("Approval") { MockupHost(mockup: .named("05-approval")!) }
 #Preview("Questions") { MockupHost(mockup: .named("06-questions-multi")!) }
 #Preview("Devices") { MockupHost(mockup: .named("07-devices")!) }

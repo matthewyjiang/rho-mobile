@@ -38,30 +38,79 @@ enum Fixtures {
         .sorted { ($0.activity.rank, -$0.updated) < ($1.activity.rank, -$1.updated) }
     }
 
-    // MARK: Transcripts
+    // MARK: Timelines
 
-    static let tallyRunning = Transcript(
-        entries: [
-            .user(text: "Words with the same count come out in a different order on every run of `tally --top 5 notes.md`. Make ties alphabetical and add a test."),
-            .thought(text: "The counts live in a HashMap, so iteration order changes per run. Sorting by (count desc, word asc) fixes it."),
-            .tool(line: "rg -n \"sort_by\" src", status: .done, output: "src/count.rs:41:    words.sort_by(|a, b| b.1.cmp(&a.1));"),
-            .tool(line: "sed -n 30,60p src/count.rs", status: .done, output: "pub fn top(counts: &HashMap<String, usize>, n: usize) -> Vec<(&str, usize)> {\n    let mut words: Vec<_> = counts.iter().map(|(w, c)| (w.as_str(), *c)).collect();\n    words.sort_by(|a, b| b.1.cmp(&a.1));\n    words.truncate(n);\n    words\n}"),
-            .agent(text: "The fix is in `Tally::top` in `count.rs`. The order was changing because the counts live in a `HashMap`, whose iteration order changes from run to run, and the old sort only compared counts. The sort now compares count (highest first), then the word:\n\n```rust\nwords.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));\n```\n\nNow the test."),
-            .tool(line: "apply_patch src/count.rs tests/top.rs", status: .done, output: "M src/count.rs\nA tests/top.rs"),
-            .tool(line: "cargo test -p tally", status: .running, output: "   Compiling tally v0.3.1\n    Finished test profile in 2.31s\n     Running tests/top.rs"),
+    /// A finished turn and a running one: the fix, its test, and the
+    /// tests running.
+    static let tallyRunning = timeline(
+        [
+            .user(id: "u-ties", text: "What does `tally --top 5` do when words tie?"),
+            work("Read 1 file and searched code 1 time", lead: .tool(.read), [
+                tool("read_file(src/count.rs)", .read, facts: [.stat("64 lines")]),
+                tool("grep(sort_by, src)", .search, facts: [.stat("1 match")], body: .search([
+                    .file("src/count.rs"),
+                    .hit(line: 41, text: "words.sort_by(|a, b| b.1.cmp(&a.1));"),
+                ])),
+            ]),
+            .agent(text: "They come out in whatever order the `HashMap` holding the counts iterates in, which changes from run to run: the sort compares counts alone."),
+            .user(id: "u-fix", text: "Make ties alphabetical and add a test."),
+            work("Read 1 file", lead: .tool(.read), [
+                .thought(line: "Sorting ties", text: "**Sorting ties**\n\nSorting by (count desc, word asc) makes the order total, so the `HashMap`'s order stops mattering."),
+                tool("read_file(src/count.rs:30-60)", .read, facts: [.stat("31 lines")], body: .code(language: "rs", text: topFn)),
+            ]),
+            .agent(text: "The sort now compares count (highest first), then the word:\n\n```rust\nwords.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));\n```\n\nNow the test."),
+            work("Made 2 edits and ran 1 command", lead: .tool(.edit), [
+                tool("str_replace(src/count.rs)", .edit, facts: [.changed(added: 1, removed: 1)], diffs: [sortDiff]),
+                tool("write(tests/top.rs)", .edit, facts: [.changed(added: 24, removed: 0)], body: .code(language: "rs", text: tieTest)),
+                tool("cargo test -p tally", .execute, status: .running, body: .text("   Compiling tally v0.3.1\n    Finished test profile in 2.31s\n     Running tests/top.rs")),
+            ]),
         ],
-        inputs: [],
-        state: .running
+        state: .running,
+        since: 31
     )
 
-    static let tallyDone = Transcript(
-        entries: Array(tallyRunning.entries.dropLast()) + [
-            .tool(line: "cargo test -p tally", status: .done, output: "test breaks_ties_alphabetically ... ok\ntest result: ok. 7 passed; 0 failed"),
-            .agent(text: "Words with the same count now come out in alphabetical order, so `tally --top 5 notes.md` prints the same thing every run. I ran it three times and got identical output each time.\n\n**The test** is `breaks_ties_alphabetically`. It checks a list with several ties, and also that when the `--top N` cut-off falls inside a tie, the alphabetically first words are the ones kept. All 7 tests pass."),
-        ],
-        inputs: [],
-        state: .idle
-    )
+    /// The same, finished: the tests passed and the reply is in.
+    static let tallyDone: SessionTimeline = {
+        var done = tallyRunning
+        done.rows[done.rows.count - 1] = work("Made 2 edits and ran 1 command", lead: .tool(.edit), [
+            tool("str_replace(src/count.rs)", .edit, facts: [.changed(added: 1, removed: 1)], diffs: [sortDiff]),
+            tool("write(tests/top.rs)", .edit, facts: [.changed(added: 24, removed: 0)], body: .code(language: "rs", text: tieTest)),
+            tool("cargo test -p tally", .execute, body: .text("running 7 tests\ntest breaks_ties_alphabetically ... ok\ntest keeps_the_first_words_of_a_cut_tie ... ok\n\ntest result: ok. 7 passed; 0 failed")),
+        ])
+        done.rows.append(.agent(text: "Words with the same count now come out in alphabetical order, so `tally --top 5 notes.md` prints the same thing every run.\n\n**The test** is `breaks_ties_alphabetically`. It also checks that when the `--top N` cut-off falls inside a tie, the alphabetically first words are kept. All 7 tests pass."))
+        return timeline(done.rows, state: .idle)
+    }()
+
+    /// The tally work row whose steps the mockups open.
+    static let tallyEdits = 6
+
+    /// How long the tally turns took, as the app timed them.
+    static let tallyTimes: [String: Duration] = ["u-ties": .milliseconds(8_400), "u-fix": .seconds(39)]
+
+    static let topFn = """
+    pub fn top(counts: &HashMap<String, usize>, n: usize) -> Vec<(&str, usize)> {
+        let mut words: Vec<_> = counts.iter().map(|(w, c)| (w.as_str(), *c)).collect();
+        words.sort_by(|a, b| b.1.cmp(&a.1));
+        words.truncate(n);
+        words
+    }
+    """
+
+    static let sortDiff = FileDiff(path: "src/count.rs", patch: """
+    @@ -40,3 +40,3 @@
+         let mut words: Vec<_> = counts.iter().map(|(w, c)| (w.as_str(), *c)).collect();
+    -    words.sort_by(|a, b| b.1.cmp(&a.1));
+    +    words.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+         words.truncate(n);
+    """)
+
+    static let tieTest = """
+    #[test]
+    fn breaks_ties_alphabetically() {
+        let counts = counts(&[("pear", 2), ("apple", 2), ("fig", 3)]);
+        assert_eq!(top(&counts, 2), [("fig", 3), ("apple", 2)]);
+    }
+    """
 
     static let approval = InputPrompt(
         id: 7,
@@ -78,17 +127,24 @@ enum Fixtures {
         forPerson: true
     )
 
-    static let flakyAsking = Transcript(
-        entries: [
-            .user(text: "`redials_after_a_stall` fails about one run in ten on CI. Find out why and fix it."),
-            .tool(line: "rg -n \"fn redials_after_a_stall\" crates", status: .done, output: "crates/rho-ui-core/src/daemon/tests.rs:412:async fn redials_after_a_stall() {"),
-            .tool(line: "sed -n 400,470p crates/rho-ui-core/src/daemon/tests.rs", status: .done, output: "…"),
-            .agent(text: "The test waits a fixed 5 s for the stall, but the heartbeat probes after 2 s of quiet and declares a stall 5 s after that, so on a slow runner the wait ends a moment before the stall. I'll wait on the `Stalled` event instead of the clock, then run the test 50 times."),
-            .tool(line: "apply_patch crates/rho-ui-core/src/daemon/tests.rs", status: .done, output: "M crates/rho-ui-core/src/daemon/tests.rs"),
-            .tool(line: "cargo test -p rho-ui-core reconnect", status: .pending, output: ""),
+    static let flakyAsking = timeline(
+        [
+            .user(id: "u-flaky", text: "`redials_after_a_stall` fails about one run in ten on CI. Find out why and fix it."),
+            work("Ran 1 command, read 2 files, and performed 1 other action", lead: .tool(.execute), [
+                tool("grep(fn redials_after_a_stall, crates)", .search, facts: [.stat("1 match")]),
+                tool("read_file(crates/rho-ui-core/src/daemon/tests.rs:400-470)", .read, facts: [.stat("71 lines")]),
+                tool("read_file(crates/rho-ui-core/src/daemon/heartbeat.rs)", .read, facts: [.stat("212 lines")]),
+                tool("git log --oneline -3 -- crates/rho-ui-core/src/daemon", .execute, body: .text("4be21c0 fix(core): declare a stall 5 s after the probe\n91a7d3e feat(core): probe a quiet bridge\n0c1f8aa test(core): redial after a stall")),
+            ]),
+            .agent(text: "The test waits a fixed 5 s for the stall, but the heartbeat probes after 2 s of quiet and declares a stall 5 s after that, so on a slow runner the wait ends a moment before the stall. I'll wait on the `Stalled` event instead of the clock, then run the test."),
+            work("Made 1 edit and ran 1 command", lead: .tool(.edit), [
+                tool("str_replace(crates/rho-ui-core/src/daemon/tests.rs)", .edit, facts: [.changed(added: 3, removed: 2)]),
+                tool("cargo test -p rho-ui-core reconnect", .execute, status: .pending),
+            ]),
         ],
         inputs: [approval],
-        state: .needsYou
+        state: .needsYou,
+        since: 95
     )
 
     static let readingTime = QuestionPrompt(
@@ -103,14 +159,19 @@ enum Fixtures {
 
     static let blogQuestions = InputPrompt(id: 3, title: "Questions for you", description: nil, form: .questions(reason: nil, questions: [readingTime]), forPerson: true)
 
-    static let blogAsking = Transcript(
-        entries: [
-            .user(text: "Add estimated reading time to post titles."),
-            .tool(line: "ls templates", status: .done, output: "base.html\nindex.html\npost.html"),
+    static let blogAsking = timeline(
+        [
+            .user(id: "u-blog", text: "Add estimated reading time to post titles."),
+            work("Searched code 1 time", lead: .tool(.search), [
+                tool("glob(templates/*.html)", .search, facts: [.stat("3 files")], body: .search([
+                    .file("templates/base.html"), .file("templates/index.html"), .file("templates/post.html"),
+                ])),
+            ]),
             .agent(text: "Reading time is words / 220, rounded up. Before I change the templates, one question."),
         ],
         inputs: [blogQuestions],
-        state: .needsYou
+        state: .needsYou,
+        since: 40
     )
 
     static let toolQuestions = [
@@ -136,16 +197,17 @@ enum Fixtures {
 
     static let toolQuestionsInput = InputPrompt(id: 1, title: "Questions for you", description: nil, form: .questions(reason: nil, questions: toolQuestions), forPerson: true)
 
-    static let toolAsking = Transcript(
-        entries: [
-            .user(text: "Set up the new tool: a CLI that reads our logs and prints the slowest requests."),
+    static let toolAsking = timeline(
+        [
+            .user(id: "u-tool", text: "Set up the new tool: a CLI that reads our logs and prints the slowest requests."),
             .agent(text: "Two things to settle before I scaffold it."),
         ],
         inputs: [toolQuestionsInput],
-        state: .needsYou
+        state: .needsYou,
+        since: 12
     )
 
-    static let transcripts: [SessionKey: Transcript] = [
+    static let timelines: [SessionKey: SessionTimeline] = [
         tally: tallyRunning,
         flaky: flakyAsking,
         blog: blogAsking,
@@ -173,11 +235,49 @@ enum Fixtures {
         Store(
             machines: machines,
             rows: rows(now: now),
-            transcripts: transcripts,
+            timelines: timelines,
+            turnTimes: tallyTimes,
             devices: devices(now: now),
             pairings: [workstation: pairing(now: now)],
             now: now
         )
+    }
+}
+
+// MARK: Building timelines
+
+extension Fixtures {
+    /// A timeline of `rows`, with the turns rho-ui-core's `Timeline` finds
+    /// in them: a turn from each prompt, whose working runs through its
+    /// last work row. `since` is how many seconds ago the running turn
+    /// began.
+    static func timeline(_ rows: [TimelineRow], inputs: [InputPrompt] = [], state: TurnState, since: Int64? = nil) -> SessionTimeline {
+        let prompts = rows.indices.filter { if case .user = rows[$0] { true } else { false } }
+        let turns = prompts.enumerated().map { n, prompt in
+            let end = n + 1 < prompts.count ? prompts[n + 1] : rows.count
+            let lastWork = (prompt + 1 ..< end).last { if case .work = rows[$0] { true } else { false } }
+            return Turn(
+                rows: RowSpan(start: UInt32(prompt), end: UInt32(end)),
+                working: lastWork.map { RowSpan(start: UInt32(prompt + 1), end: UInt32($0 + 1)) }
+            )
+        }
+        let began = since.map { Int64(Mockup.now.timeIntervalSince1970) - $0 }
+        return SessionTimeline(rows: rows, turns: turns, inputs: inputs, state: state, since: began)
+    }
+
+    /// A work row, with the summary rho-ui-core's `summary` writes for
+    /// `steps`.
+    static func work(_ summary: String, lead: WorkLead?, _ steps: [WorkStep]) -> TimelineRow {
+        let statuses = steps.compactMap { if case let .tool(tool) = $0 { tool.status } else { nil } }
+        let worst = [ToolState.failed, .cancelled].first { statuses.contains($0) }
+        return .work(WorkRow(steps: steps, summary: WorkSummary(text: summary, lead: lead), worstEnding: worst))
+    }
+
+    static func tool(
+        _ label: String, _ kind: ToolKind, status: ToolState = .done, facts: [ToolFact] = [],
+        body: ToolBody = .none, diffs: [FileDiff] = []
+    ) -> WorkStep {
+        .tool(ToolStep(label: label, kind: kind, lead: .tool(kind), status: status, facts: facts, body: body, diffs: diffs))
     }
 }
 

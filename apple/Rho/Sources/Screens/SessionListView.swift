@@ -2,15 +2,10 @@ import RhoMobileCore
 import SwiftUI
 
 /// Every machine's sessions, Needs-you first, then working, then the rest
-/// by recency, as `ClientEvent.sessionsChanged` ranks them. `machine`
-/// narrows it to one machine's, where the machines sit above the list.
+/// by recency, as `ClientEvent.sessionsChanged` ranks them. The machine
+/// filter narrows it to one machine's.
 struct SessionListView: View {
     @Environment(Store.self) private var store
-    let layout: Layout
-    /// One machine's sessions only; nil for every machine's.
-    var machine: String?
-    /// Which rows: all of them, or Needs-you's alone (its own tab).
-    var only: Activity?
 
     @State private var query = ""
     /// The machine the filter narrows the list to.
@@ -20,7 +15,7 @@ struct SessionListView: View {
 
     var body: some View {
         list
-            .navigationTitle(title)
+            .navigationTitle("Sessions")
             .toolbarTitleDisplayMode(.inlineLarge)
             .searchable(text: $query, prompt: "Search")
             .toolbar { toolbar }
@@ -28,22 +23,9 @@ struct SessionListView: View {
             .sheet(item: $pairing) { PairView(start: $0) }
     }
 
-    private var title: String {
-        if let machine { return store.machine(machine)?.label ?? machine }
-        return only == .needsYou ? "Needs you" : "Sessions"
-    }
-
-    /// What the rows this list shows are doing. Where Needs you has its
-    /// own tab, the Sessions tab leaves those rows to it.
-    private var activities: Set<Activity> {
-        if let only { return [only] }
-        return layout.needsYou == .tab ? [.working, .idle] : [.needsYou, .working, .idle]
-    }
-
     private var shown: [SessionRow] {
         store.rows.filter { row in
-            (machine ?? filter).map { row.machine == $0 } ?? true
-                && activities.contains(row.activity)
+            filter.map { row.machine == $0 } ?? true
                 && (query.isEmpty || (row.title ?? "").localizedCaseInsensitiveContains(query)
                     || row.project.localizedCaseInsensitiveContains(query))
         }
@@ -51,7 +33,7 @@ struct SessionListView: View {
 
     /// The machines this list draws from that aren't connected.
     private var troubled: [MachineSummary] {
-        store.troubled.filter { m in (machine ?? filter).map { m.id == $0 } ?? true }
+        store.troubled.filter { m in filter.map { m.id == $0 } ?? true }
     }
 
     private var list: some View {
@@ -61,18 +43,14 @@ struct SessionListView: View {
                     ForEach(troubled) { MachineStateLine(machine: $0) }
                 }
             }
-            if only == nil {
-                section("Needs you", shown.filter { $0.activity == .needsYou })
-                section("Working", shown.filter { $0.activity == .working })
-                section("Recent", shown.filter { $0.activity == .idle })
-            } else {
-                section(nil, shown)
-            }
+            section("Needs you", shown.filter { $0.activity == .needsYou })
+            section("Working", shown.filter { $0.activity == .working })
+            section("Recent", shown.filter { $0.activity == .idle })
         }
         .listStyle(.insetGrouped)
     }
 
-    @ViewBuilder private func section(_ title: String?, _ rows: [SessionRow]) -> some View {
+    @ViewBuilder private func section(_ title: String, _ rows: [SessionRow]) -> some View {
         if !rows.isEmpty {
             Section {
                 ForEach(rows, id: \.key) { row in
@@ -81,19 +59,19 @@ struct SessionListView: View {
                     }
                 }
             } header: {
-                if let title { Text(title) }
+                Text(title)
             }
         }
     }
 
     /// A row names its machine only while the list spans several.
     private func machineLabel(_ row: SessionRow) -> String? {
-        guard machine == nil, filter == nil, store.machines.count > 1 else { return nil }
+        guard filter == nil, store.machines.count > 1 else { return nil }
         return store.machine(row.machine)?.label
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        if layout.machines == .filter, machine == nil, store.machines.count > 1 {
+        if store.machines.count > 1 {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Picker("Machine", selection: $filter) {
@@ -108,18 +86,9 @@ struct SessionListView: View {
                 }
             }
         }
-        if let machine {
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink(value: Route.machine(machine)) {
-                    Label("Machine", systemImage: "info.circle")
-                }
-            }
-        }
-        if layout.machines == .filter, layout.needsYou == .section, machine == nil {
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink(value: Route.machines) {
-                    Label("Machines", systemImage: "desktopcomputer")
-                }
+        ToolbarItem(placement: .topBarTrailing) {
+            NavigationLink(value: Route.machines) {
+                Label("Machines", systemImage: "desktopcomputer")
             }
         }
     }
@@ -136,10 +105,7 @@ struct SessionListView: View {
         } else if shown.isEmpty && !query.isEmpty {
             ContentUnavailableView.search(text: query)
         } else if shown.isEmpty && troubled.isEmpty {
-            ContentUnavailableView(
-                only == .needsYou ? "Nothing needs you" : "No sessions",
-                systemImage: only == .needsYou ? "checkmark.circle" : "bubble.left.and.bubble.right"
-            )
+            ContentUnavailableView("No sessions", systemImage: "bubble.left.and.bubble.right")
         }
     }
 }

@@ -2,39 +2,23 @@ import RhoMobileCore
 import SwiftUI
 import UserNotifications
 
-/// The paired machines, each with its connection state, and Pair. With
-/// `above`, it is the app's top: a machine opens its sessions.
+/// The paired machines, each with its connection state, and Pair.
 struct MachinesView: View {
-    var above = false
     @Environment(Store.self) private var store
     /// The pairing sheet, while it shows.
     @State var pairing: PairView.Start?
 
     var body: some View {
         List {
-            if above, store.needsYou() > 0 {
-                Section {
-                    NavigationLink(value: Route.needsYou) {
-                        Label {
-                            Text("Needs you")
-                        } icon: {
-                            Image(systemName: "exclamationmark.circle").foregroundStyle(Color.rhoNeedsYou)
-                        }
-                        .badge(store.needsYou())
-                        .frame(minHeight: touchTarget)
-                    }
-                }
-            }
             Section {
                 ForEach(store.machines) { machine in
-                    NavigationLink(value: above ? Route.machineSessions(machine.id) : Route.machine(machine.id)) {
-                        MachineRow(machine: machine, sessions: above ? sessions(machine.id) : nil)
+                    NavigationLink(value: Route.machine(machine.id)) {
+                        MachineRow(machine: machine)
                     }
                 }
             }
         }
-        .navigationTitle(above ? "Rho" : "Machines")
-        .toolbarTitleDisplayMode(above ? .inlineLarge : .automatic)
+        .navigationTitle("Machines")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Pair", systemImage: "plus") { pairing = PairView.Start() }
@@ -53,17 +37,11 @@ struct MachinesView: View {
         }
         .sheet(item: $pairing) { PairView(start: $0) }
     }
-
-    private func sessions(_ machine: String) -> Int {
-        store.rows.count { $0.machine == machine }
-    }
 }
 
 /// A machine, its address, and how its connection stands.
 struct MachineRow: View {
     let machine: MachineSummary
-    /// How many sessions it has, where the machines sit above the list.
-    var sessions: Int?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -81,7 +59,6 @@ struct MachineRow: View {
                 }
             }
         }
-        .badge(sessions ?? 0)
         .frame(minHeight: touchTarget)
         .padding(.vertical, 2)
     }

@@ -20,7 +20,11 @@ final class Store {
     var machines: [MachineSummary]
     /// Ranked as `ClientEvent.sessionsChanged` gives them.
     var rows: [SessionRow]
-    var transcripts: [SessionKey: Transcript]
+    var timelines: [SessionKey: SessionTimeline]
+    /// How long each turn this app watched took, by its prompt's message
+    /// ID, for "Worked for": the daemon replays a session without times.
+    /// M5 keeps them on disk, as rho-ui's `turn_times.rs` does.
+    var turnTimes: [String: Duration]
     /// Each machine's paired devices.
     var devices: [String: [PairedDevice]]
     /// The code each machine's "Pair a device" minted, while it shows.
@@ -31,14 +35,16 @@ final class Store {
     init(
         machines: [MachineSummary] = [],
         rows: [SessionRow] = [],
-        transcripts: [SessionKey: Transcript] = [:],
+        timelines: [SessionKey: SessionTimeline] = [:],
+        turnTimes: [String: Duration] = [:],
         devices: [String: [PairedDevice]] = [:],
         pairings: [String: PairingCode] = [:],
         now: Date = .now
     ) {
         self.machines = machines
         self.rows = rows
-        self.transcripts = transcripts
+        self.timelines = timelines
+        self.turnTimes = turnTimes
         self.devices = devices
         self.pairings = pairings
         self.now = now
@@ -89,27 +95,23 @@ final class Store {
         devices[machine]?.removeAll { $0.name == device }
     }
 
+    /// Sends a prompt, or steers the running turn: either opens a turn.
     func send(_ text: String, to key: SessionKey) {
-        guard var transcript = transcripts[key] else { return }
-        transcript = Transcript(
-            entries: transcript.entries + [.user(text: text)],
-            inputs: transcript.inputs,
-            state: .running
-        )
-        transcripts[key] = transcript
+        guard var timeline = timelines[key] else { return }
+        let prompt = UInt32(timeline.rows.count)
+        timeline.rows.append(.user(id: UUID().uuidString, text: text))
+        timeline.turns.append(Turn(rows: RowSpan(start: prompt, end: prompt + 1), working: nil))
+        timeline.state = .running
+        timeline.since = Int64(now.timeIntervalSince1970)
+        timelines[key] = timeline
     }
 
     func stop(_ key: SessionKey) {
-        guard let transcript = transcripts[key] else { return }
-        transcripts[key] = Transcript(entries: transcript.entries, inputs: transcript.inputs, state: .cancelled)
+        timelines[key]?.state = .cancelled
     }
 
     func answer(_ key: SessionKey, input: UInt64, _ reply: InputReply) {
-        guard let transcript = transcripts[key] else { return }
-        transcripts[key] = Transcript(
-            entries: transcript.entries,
-            inputs: transcript.inputs.filter { $0.id != input },
-            state: .running
-        )
+        timelines[key]?.inputs.removeAll { $0.id == input }
+        timelines[key]?.state = .running
     }
 }
