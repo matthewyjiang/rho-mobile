@@ -10,9 +10,16 @@ struct PairView: View {
     /// Why the last code paired nothing.
     @State private var refusal: PairRefusal?
 
-    init(code: String = "", refusal: PairRefusal? = nil) {
-        _code = State(initialValue: code)
-        _refusal = State(initialValue: refusal)
+    /// What the sheet opens with.
+    struct Start: Identifiable {
+        let id = UUID()
+        var code = ""
+        var refusal: PairRefusal?
+    }
+
+    init(start: Start = Start()) {
+        _code = State(initialValue: start.code)
+        _refusal = State(initialValue: start.refusal)
     }
 
     var body: some View {

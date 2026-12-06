@@ -31,13 +31,14 @@ struct Mockup: Identifiable {
 
     // MARK: 1. Pair
 
+    static let code = Fixtures.pairing(now: now).pairing
     static let nothingPaired: @MainActor (Store) -> Void = { $0.machines = []; $0.rows = [] }
 
     static let pair = [
         Mockup(id: "01-pair-empty", seed: Seed(sheet: .pairMachine), change: nothingPaired),
-        Mockup(id: "01-pair-pasted", seed: Seed(sheet: .pairMachine, pairCode: Fixtures.pairing(now: now).pairing), change: nothingPaired),
-        Mockup(id: "01-pair-used", seed: Seed(sheet: .pairMachine, pairCode: Fixtures.pairing(now: now).pairing, pairRefusal: .used), change: nothingPaired),
-        Mockup(id: "01-pair-expired", seed: Seed(sheet: .pairMachine, pairCode: Fixtures.pairing(now: now).pairing, pairRefusal: .expired), change: nothingPaired),
+        Mockup(id: "01-pair-pasted", seed: Seed(sheet: .pairMachine, pair: PairView.Start(code: code)), change: nothingPaired),
+        Mockup(id: "01-pair-used", seed: Seed(sheet: .pairMachine, pair: PairView.Start(code: code, refusal: .used)), change: nothingPaired),
+        Mockup(id: "01-pair-expired", seed: Seed(sheet: .pairMachine, pair: PairView.Start(code: code, refusal: .expired)), change: nothingPaired),
     ]
 
     // MARK: 2. Machines

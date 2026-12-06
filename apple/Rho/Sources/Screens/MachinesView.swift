@@ -6,10 +6,8 @@ import SwiftUI
 struct MachinesView: View {
     var above = false
     @Environment(Store.self) private var store
-    @State var pairing = false
-    /// What the pairing sheet opens with.
-    var pairCode = ""
-    var pairRefusal: PairRefusal?
+    /// The pairing sheet, while it shows.
+    @State var pairing: PairView.Start?
 
     var body: some View {
         List {
@@ -38,7 +36,7 @@ struct MachinesView: View {
         .toolbarTitleDisplayMode(above ? .inlineLarge : .automatic)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Pair", systemImage: "plus") { pairing = true }
+                Button("Pair", systemImage: "plus") { pairing = PairView.Start() }
             }
         }
         .overlay {
@@ -46,13 +44,13 @@ struct MachinesView: View {
                 ContentUnavailableView {
                     Label("No machines", systemImage: "desktopcomputer")
                 } actions: {
-                    Button("Pair a machine") { pairing = true }
+                    Button("Pair a machine") { pairing = PairView.Start() }
                         .buttonStyle(.glassProminent)
                         .controlSize(.large)
                 }
             }
         }
-        .sheet(isPresented: $pairing) { PairView(code: pairCode, refusal: pairRefusal) }
+        .sheet(item: $pairing) { PairView(start: $0) }
     }
 
     private func sessions(_ machine: String) -> Int {
