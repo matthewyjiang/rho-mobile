@@ -75,7 +75,7 @@ shoot() {
   xcrun simctl launch "$udid" "$bundle" -mockup "$name" >/dev/null
   # Pushes, sheets, the keyboard and their animations settle.
   sleep "${SETTLE:-3}"
-  xcrun simctl spawn "$udid" launchctl list | grep -q "UIKitApplication:$bundle" ||
+  [[ $(xcrun simctl spawn "$udid" launchctl list) == *"UIKitApplication:$bundle"* ]] ||
     { echo "$name: the app isn't running (no such mockup?)" >&2; exit 1; }
   xcrun simctl io "$udid" screenshot --type=png "$out/$name-$appearance$suffix.png" >/dev/null 2>&1
 }
