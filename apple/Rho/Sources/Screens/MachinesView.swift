@@ -52,7 +52,7 @@ struct MachinesView: View {
             }
         }
         .sheet(isPresented: $pairing) { PairView() }
-        .onAppear { pairing = seed.pairingOpen }
+        .onAppear { pairing = seed.sheet == .pairMachine }
     }
 
     private func sessions(_ machine: String) -> Int {
@@ -131,7 +131,7 @@ struct MachineView: View {
                 }
                 if machine.canPush {
                     Section {
-                        Toggle("Notifications", isOn: $notifications)
+                        Toggle("Notifications", isOn: Binding { notifications } set: { turn($0) })
                             .frame(minHeight: touchTarget)
                     }
                 }
@@ -146,12 +146,18 @@ struct MachineView: View {
             }
             .navigationTitle(machine.label)
             .navigationBarTitleDisplayMode(.inline)
-            .onAppear { notifications = machine.pushOn }
-            .onChange(of: notifications) { _, on in
-                // The system asks once, when the user first turns one on.
-                if on { Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) } }
+            .onAppear {
+                notifications = machine.pushOn
+                if seed.turnOnNotifications { turn(true) }
             }
-            .onAppear { if seed.askNotifications { notifications = true } }
         }
+    }
+
+    /// Turns notifications from this machine on or off. iOS asks for its
+    /// permission the first time one is turned on, and only then.
+    private func turn(_ on: Bool) {
+        notifications = on
+        guard on else { return }
+        Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) }
     }
 }
