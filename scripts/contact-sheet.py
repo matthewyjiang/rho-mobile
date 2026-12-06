@@ -19,6 +19,8 @@ COLUMNS = 8
 
 
 def main() -> None:
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
     out, shots = Path(sys.argv[1]), [Path(p) for p in sys.argv[2:]]
     images = [Image.open(p).convert("RGB") for p in shots]
     height = max(round(im.height * WIDTH / im.width) for im in images)

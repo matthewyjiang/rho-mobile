@@ -12,19 +12,28 @@
 # iPhone 17 simulator.
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
-
 out=${1:?usage: $0 <out dir> [name-prefix ...]}
 shift
 prefixes=("$@")
 mkdir -p "$out"
+out=$(cd "$out" && pwd)
+
+cd "$(dirname "$0")/.."
 
 device=${DEVICE:-iPhone 17}
 os=${OS:-26.5}
 bundle=com.matthewyjiang.rho
 derived=${DERIVED:-$(mktemp -d)}
 log=$(mktemp)
-trap '[[ -n ${DERIVED:-} ]] || rm -rf "$derived"; rm -f "$log"' EXIT
+cleanup() {
+  [[ -n ${DERIVED:-} ]] || rm -rf "$derived"
+  rm -f "$log"
+  if [[ -n ${udid:-} ]]; then
+    xcrun simctl ui "$udid" content_size large 2>/dev/null || true
+    xcrun simctl ui "$udid" appearance light 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
 
 udid=$(xcrun simctl list devices "iOS $os" -j |
   DEVICE=$device python3 -c "import json, os, sys
@@ -45,11 +54,11 @@ boot
 
 xcodebuild build -project apple/Rho.xcodeproj -scheme Rho -configuration Debug \
   -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" >"$log" 2>&1 ||
-  { grep -E 'error:' "$log" | head -20; echo "build log: $log" >&2; trap - EXIT; exit 1; }
+  { grep -E 'error' "$log" | head -20; cp "$log" "$out/build.log"; echo "build failed: $out/build.log" >&2; exit 1; }
 app=$derived/Build/Products/Debug-iphonesimulator/rho.app
 # A fresh install, so notifications are undecided and iOS asks for them.
 reinstall() {
-  xcrun simctl uninstall "$udid" "$bundle"
+  xcrun simctl uninstall "$udid" "$bundle" 2>/dev/null || true
   xcrun simctl install "$udid" "$app"
 }
 reinstall
@@ -91,5 +100,3 @@ for name in $names; do
   echo "$name"
 done
 
-xcrun simctl ui "$udid" content_size large
-xcrun simctl ui "$udid" appearance light

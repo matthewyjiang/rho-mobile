@@ -70,9 +70,9 @@ struct InputCard: View {
                 Button("Decline", role: .destructive) { answer(.decline) }
                     .buttonStyle(.glass)
                 Spacer()
-                Button("Send") { answer(.secret(value: text)) }
+                Button("Send") { answer(.secret(value: text.trimmingCharacters(in: .whitespacesAndNewlines))) }
                     .buttonStyle(.glassProminent)
-                    .disabled(text.isEmpty)
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .controlSize(.large)
         case .unsupported:

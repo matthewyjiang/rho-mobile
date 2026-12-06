@@ -1,5 +1,6 @@
 import CoreImage.CIFilterBuiltins
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The devices paired with one machine, each with Revoke, and "Pair a
 /// device", which mints a one-time code for another.
@@ -127,7 +128,15 @@ struct PairDeviceSheet: View {
                             }
                             .buttonStyle(.glass)
                             Button("Copy", systemImage: "doc.on.doc") {
-                                UIPasteboard.general.string = code.pairing
+                                // The code is a secret until redeemed: keep it
+                                // off other devices, and gone once it expires.
+                                UIPasteboard.general.setItems(
+                                    [[UTType.plainText.identifier: code.pairing]],
+                                    options: [
+                                        .localOnly: true,
+                                        .expirationDate: Date(timeIntervalSince1970: TimeInterval(code.expiresAt)),
+                                    ]
+                                )
                             }
                             .buttonStyle(.glassProminent)
                         }

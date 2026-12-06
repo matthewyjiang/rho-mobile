@@ -33,10 +33,13 @@ struct SessionListView: View {
         return only == .needsYou ? "Needs you" : "Sessions"
     }
 
+    /// The rows this list shows. Where Needs you has its own tab, the
+    /// Sessions tab leaves those rows to it.
     private var shown: [SessionRow] {
         store.rows.filter { row in
             (machine ?? filter).map { row.machine == $0 } ?? true
                 && only.map { row.activity == $0 } ?? true
+                && (only != nil || layout.needsYou == .section || row.activity != .needsYou)
                 && (query.isEmpty || (row.title ?? "").localizedCaseInsensitiveContains(query)
                     || row.project.localizedCaseInsensitiveContains(query))
         }
@@ -55,9 +58,7 @@ struct SessionListView: View {
                 }
             }
             if only == nil {
-                if layout.needsYou == .section {
-                    section("Needs you", shown.filter { $0.activity == .needsYou })
-                }
+                section("Needs you", shown.filter { $0.activity == .needsYou })
                 section("Working", shown.filter { $0.activity == .working })
                 section("Recent", shown.filter { $0.activity == .idle })
             } else {
@@ -70,7 +71,7 @@ struct SessionListView: View {
     @ViewBuilder private func section(_ title: String?, _ rows: [SessionRow]) -> some View {
         if !rows.isEmpty {
             Section {
-                ForEach(rows, id: \.self) { row in
+                ForEach(rows, id: \.key) { row in
                     NavigationLink(value: Route.session(row.key)) {
                         SessionRowView(row: row, machine: machineLabel(row), age: store.ago(row.updated))
                     }
@@ -103,7 +104,14 @@ struct SessionListView: View {
                 }
             }
         }
-        if layout.machines == .filter, layout.needsYou == .section {
+        if let machine {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink(value: Route.machine(machine)) {
+                    Label("Machine", systemImage: "info.circle")
+                }
+            }
+        }
+        if layout.machines == .filter, layout.needsYou == .section, machine == nil {
             ToolbarItem(placement: .topBarTrailing) {
                 NavigationLink(value: Route.machines) {
                     Label("Machines", systemImage: "desktopcomputer")
