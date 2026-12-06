@@ -43,6 +43,8 @@ targets:
         PRODUCT_NAME: rho
         PRODUCT_BUNDLE_IDENTIFIER: com.matthewyjiang.rho
         INFOPLIST_KEY_CFBundleDisplayName: rho
+        # The pairing screen scans a machine's QR code.
+        INFOPLIST_KEY_NSCameraUsageDescription: Scan a machine's pairing code.
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
