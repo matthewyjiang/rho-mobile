@@ -34,18 +34,18 @@ struct SessionRowView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// What it's doing: an icon where the section already says it, else
+    /// how long ago it last changed.
     @ViewBuilder private var status: some View {
         switch row.activity {
         case .needsYou:
-            Label("Needs you", systemImage: "exclamationmark.circle")
+            Image(systemName: "exclamationmark.circle.fill")
                 .foregroundStyle(Color.rhoNeedsYou)
-                .labelStyle(.titleAndIcon)
+                .accessibilityLabel("Needs you")
         case .working:
-            HStack(spacing: 4) {
-                ProgressView().controlSize(.mini)
-                Text("Working")
-            }
-            .foregroundStyle(.secondary)
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityLabel("Working")
         case .idle:
             Text(age)
                 .foregroundStyle(.secondary)

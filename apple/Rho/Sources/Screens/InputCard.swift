@@ -87,8 +87,8 @@ struct InputCard: View {
     }
 }
 
-/// An approval's answers: the default as the prominent button, the rest
-/// beside it, and the text box a denial's reason goes in.
+/// An approval's answers, laid out as the desktop's card: the ones that
+/// let the turn go on side by side, then the text box with Deny.
 private struct Choices: View {
     let choices: [InputOption]
     let textHint: String?
@@ -96,35 +96,51 @@ private struct Choices: View {
     let pick: (String) -> Void
 
     var body: some View {
-        if let textHint {
-            TextField(textHint, text: $text)
-                .padding(.horizontal, 14)
-                .frame(minHeight: touchTarget)
-                .background(.fill.tertiary, in: .capsule)
-        }
-        // Side by side while they fit, else one per row: an accessibility
-        // text size, or three long labels.
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { buttons }
-            VStack(alignment: .leading, spacing: 8) { buttons }
+        VStack(alignment: .leading, spacing: 8) {
+            // Side by side while they fit, else full width, one per row.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons(goOn, fill: false) }
+                VStack(spacing: 8) { buttons(goOn, fill: true) }
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    field
+                    buttons(turnDown, fill: false)
+                }
+                VStack(spacing: 8) {
+                    field
+                    buttons(turnDown, fill: true)
+                }
+            }
         }
         .controlSize(.large)
     }
 
-    @ViewBuilder private var buttons: some View {
-        ForEach(choices, id: \.id) { choice in
-            switch choice.kind {
-            case .accept:
-                Button(choice.label) { pick(choice.id) }
-                    .buttonStyle(.glassProminent)
-            case .reject:
-                Button(choice.label, role: .destructive) { pick(choice.id) }
-                    .buttonStyle(.glass)
-            case .other:
-                Button(choice.label) { pick(choice.id) }
-                    .buttonStyle(.glass)
+    private var goOn: [InputOption] { choices.filter { $0.kind != .reject } }
+    private var turnDown: [InputOption] { choices.filter { $0.kind == .reject } }
+
+    @ViewBuilder private var field: some View {
+        if let textHint {
+            TextField(textHint, text: $text)
+                .padding(.horizontal, 16)
+                .frame(minHeight: touchTarget + 4)
+                .background(.fill.tertiary, in: .capsule)
+        }
+    }
+
+    private func buttons(_ options: [InputOption], fill: Bool) -> some View {
+        ForEach(options, id: \.id) { choice in
+            let button = Button(role: choice.kind == .reject ? .destructive : nil) {
+                pick(choice.id)
+            } label: {
+                Text(choice.label)
+                    .frame(maxWidth: fill ? .infinity : nil)
+            }
+            if choice.kind == .accept {
+                button.buttonStyle(.glassProminent)
+            } else {
+                button.buttonStyle(.glass)
             }
         }
-        .fixedSize()
     }
 }

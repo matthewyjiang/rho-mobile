@@ -141,17 +141,17 @@ struct Mockup: Identifiable {
 /// A mockup, as the app opens it.
 struct MockupHost: View {
     let mockup: Mockup
-    @State private var store: Store?
+    @State private var store: Store
+
+    init(mockup: Mockup) {
+        self.mockup = mockup
+        _store = State(initialValue: mockup.store())
+    }
 
     var body: some View {
-        Group {
-            if let store {
-                AppRoot(layout: mockup.layout, path: mockup.path, tab: mockup.tab)
-                    .environment(store)
-                    .environment(\.seed, mockup.seed)
-            }
-        }
-        .onAppear { store = mockup.store() }
+        AppRoot(layout: mockup.layout, path: mockup.path, tab: mockup.tab)
+            .environment(store)
+            .environment(\.seed, mockup.seed)
     }
 }
 

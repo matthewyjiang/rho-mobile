@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Shoots the app's mockups (apple/Rho/Sources/Mockups) in the Simulator:
+# each one in light and dark, at the default text size and at an
+# accessibility size, as NN-screen-variant-light|dark[-ax].png.
+#
+#   scripts/shoot-mockups.sh <out dir> [name-prefix ...]
+#
+# DERIVED=<dir> keeps the build there, so a second run builds less.
+#
+# Builds the Debug app, which holds the mockups, against the RhoMobileCore
+# package scripts/build-xcframework.sh wrote. Needs Xcode and the
+# iPhone 17 simulator.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+out=${1:?usage: $0 <out dir> [name-prefix ...]}
+shift
+prefixes=("$@")
+mkdir -p "$out"
+
+device=${DEVICE:-iPhone 17}
+os=${OS:-26.5}
+bundle=com.matthewyjiang.rho
+derived=${DERIVED:-$(mktemp -d)}
+log=$(mktemp)
+
+udid=$(xcrun simctl list devices "iOS $os" -j |
+  python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for r in d.values() for x in r if x['name']=='$device'))")
+xcrun simctl boot "$udid" 2>/dev/null || true
+xcrun simctl bootstatus "$udid" -b >/dev/null
+# A clean status bar: 9:41, full battery and signal.
+xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 \
+  --cellularBars 4 --wifiBars 3 --dataNetwork wifi
+
+xcodebuild build -project apple/Rho.xcodeproj -scheme Rho -configuration Debug \
+  -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" >"$log" 2>&1 ||
+  { grep -E 'error:' "$log" | head -20; exit 1; }
+xcrun simctl install "$udid" "$derived/Build/Products/Debug-iphonesimulator/rho.app"
+xcrun simctl privacy "$udid" grant camera "$bundle" 2>/dev/null || true
+
+names=$(grep -oE 'Mockup\(id: "[^"]+"' apple/Rho/Sources/Mockups/Mockup.swift | cut -d'"' -f2)
+
+shoot() {
+  local name=$1 appearance=$2 size=$3 suffix=$4
+  xcrun simctl ui "$udid" appearance "$appearance"
+  xcrun simctl ui "$udid" content_size "$size"
+  xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
+  # The permission prompt only shows while notifications are undecided.
+  [[ $name == 08-permission ]] && xcrun simctl privacy "$udid" reset all "$bundle" 2>/dev/null
+  xcrun simctl launch "$udid" "$bundle" -mockup "$name" >/dev/null
+  # Pushes, sheets, the keyboard and their animations settle.
+  sleep "${SETTLE:-3}"
+  xcrun simctl io "$udid" screenshot --type=png "$out/$name-$appearance$suffix.png" >/dev/null 2>&1
+}
+
+for name in $names; do
+  if ((${#prefixes[@]})); then
+    match=0
+    for prefix in "${prefixes[@]}"; do [[ $name == "$prefix"* ]] && match=1; done
+    ((match)) || continue
+  fi
+  for appearance in light dark; do
+    shoot "$name" "$appearance" large ""
+    shoot "$name" "$appearance" accessibility-large "-ax"
+  done
+  echo "$name"
+done
+
+xcrun simctl ui "$udid" content_size large
+xcrun simctl ui "$udid" appearance light
+[[ -n ${DERIVED:-} ]] || rm -rf "$derived"
+rm -f "$log"
