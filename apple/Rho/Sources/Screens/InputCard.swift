@@ -9,8 +9,7 @@ struct InputCard: View {
     /// The text box's text: a denial's reason, or the secret.
     @State var text = ""
     @State var questionsOpen = false
-    /// The answer whose reason is being typed, where the reason opens
-    /// from it.
+    /// The answer whose reason is being typed, waiting for its confirm.
     @State var denying: String?
     let answer: (InputReply) -> Void
 
@@ -94,23 +93,10 @@ struct InputCard: View {
     }
 }
 
-/// How an approval card lays out its reason to deny: the two layouts the
-/// user picks between. Once picked, the other and this type go.
-enum ApprovalLayout {
-    /// Three buttons; the reason field opens from Deny, with a confirm.
-    case reasonOnDeny
-    /// The reason field always shows, above Deny.
-    case reasonShown
-}
-
-extension EnvironmentValues {
-    @Entry var approvalLayout = ApprovalLayout.reasonOnDeny
-}
-
 /// A request's answers, one per row at full width so none is cut short at
 /// any text size, the prominent one first. Its text box is a field of its
 /// own: where the text is a reason for one answer, such as an approval's
-/// Deny, it opens from that answer (or shows above it); where it goes with
+/// Deny, it opens from that answer, with a confirm; where it goes with
 /// any answer, such as a plan's feedback, it shows above them all.
 private struct Choices: View {
     let choices: [InputOption]
@@ -121,7 +107,6 @@ private struct Choices: View {
     /// The answer whose reason is being typed, waiting for its confirm.
     @Binding var denying: String?
     let pick: (String) -> Void
-    @Environment(\.approvalLayout) private var layout
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -137,14 +122,7 @@ private struct Choices: View {
                 if enter == nil { field }
                 ForEach(choices, id: \.id) { choice in
                     if choice.id == enter {
-                        if layout == .reasonShown { field }
-                        wide(choice.label, role: .destructive) {
-                            if layout == .reasonOnDeny {
-                                denying = choice.id
-                            } else {
-                                pick(choice.id)
-                            }
-                        }
+                        wide(choice.label, role: .destructive) { denying = choice.id }
                         .buttonStyle(.glass)
                         .tint(Color.rhoDanger)
                     } else if choice.id == prominent {
