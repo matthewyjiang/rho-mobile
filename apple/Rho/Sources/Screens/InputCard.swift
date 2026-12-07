@@ -22,9 +22,14 @@ struct InputCard: View {
                 Image(systemName: icon).foregroundStyle(Color.rhoNeedsYou)
             }
             if let description = input.description, !description.isEmpty {
-                Markdown(text: description)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                Group {
+                    // A secret's description says where it goes, which the
+                    // agent may have written: shown as is, with no link
+                    // text to hide a destination behind.
+                    if case .secret = input.form { Text(description) } else { Markdown(text: description) }
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             }
             form
         }
@@ -122,7 +127,8 @@ private struct Choices: View {
     var body: some View {
         VStack(spacing: 8) {
             if let id = denying, let reason = choices.first(where: { $0.id == id }) {
-                field
+                // The field appears with the confirm, so it takes focus then.
+                field.onAppear { typing = true }
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { confirm(reason) }
                     VStack(spacing: 8) { confirm(reason) }
@@ -133,16 +139,15 @@ private struct Choices: View {
                     if choice.id == enter {
                         if layout == .reasonShown { field }
                         wide(choice.label, role: .destructive) {
-                            if layout == .reasonOnDeny, textHint != nil {
+                            if layout == .reasonOnDeny {
                                 denying = choice.id
-                                typing = true
                             } else {
                                 pick(choice.id)
                             }
                         }
                         .buttonStyle(.glass)
                         .tint(Color.rhoDanger)
-                    } else if choice.kind == .accept {
+                    } else if choice.id == prominent {
                         wide(choice.label) { pick(choice.id) }.buttonStyle(.glassProminent)
                     } else {
                         wide(choice.label) { pick(choice.id) }.buttonStyle(.glass)
@@ -151,6 +156,12 @@ private struct Choices: View {
             }
         }
         .controlSize(.large)
+    }
+
+    /// The answer that lets the turn go on, else the first, as the
+    /// desktop's card picks its primary one.
+    private var prominent: String? {
+        (choices.first { $0.kind == .accept } ?? choices.first)?.id
     }
 
     /// Cancel, and the answer that sends the reason.

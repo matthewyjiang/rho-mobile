@@ -108,11 +108,11 @@ struct Mockup: Identifiable {
 
     static let approval = [
         Mockup(id: "05-approval-a", path: [flaky]),
-        Mockup(id: "05-approval-a-deny-reason", path: [flaky], seed: Seed(card: denyReason(denying: "deny"))),
+        Mockup(id: "05-approval-a-deny-reason", path: [flaky], seed: Seed(card: denyReason(denying: Fixtures.approval.textEnter))),
         Mockup(id: "05-approval-b", path: [flaky], approval: .reasonShown),
         Mockup(id: "05-approval-b-deny-reason", path: [flaky], seed: Seed(card: denyReason(denying: nil)), approval: .reasonShown),
-        Mockup(id: "05-plan-a", path: [flaky], change: planning),
-        Mockup(id: "05-plan-b", path: [flaky], approval: .reasonShown, change: planning),
+        // The same in both layouts: a plan's feedback goes with any answer.
+        Mockup(id: "05-plan", path: [flaky], change: planning),
     ]
 
     // MARK: 6. Questions
