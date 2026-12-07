@@ -281,11 +281,17 @@ enum Fixtures {
 // MARK: Building timelines
 
 extension Fixtures {
+    /// How a fixture's turn stands: the core's `TurnState`, whose running
+    /// turn `timeline` works out.
+    enum Turning {
+        case idle, running, needsYou
+    }
+
     /// A timeline of `rows`, with the turns rho-ui-core's `Timeline` finds
     /// in them: a turn from each prompt, whose working runs through its
     /// last work row. `since` is how many seconds ago the running turn
     /// began.
-    static func timeline(_ rows: [TimelineRow], inputs: [InputPrompt] = [], state: TurnState, since: Int64? = nil) -> SessionTimeline {
+    static func timeline(_ rows: [TimelineRow], inputs: [InputPrompt] = [], state turning: Turning, since: Int64? = nil) -> SessionTimeline {
         let prompts = rows.indices.filter { if case .user = rows[$0] { true } else { false } }
         let turns = prompts.enumerated().map { n, prompt in
             let end = n + 1 < prompts.count ? prompts[n + 1] : rows.count
@@ -295,9 +301,17 @@ extension Fixtures {
                 working: lastWork.map { RowSpan(start: UInt32(prompt + 1), end: UInt32($0 + 1)) }
             )
         }
-        let runs = state == .running || state == .needsYou
+        let runs = turning != .idle
         precondition(runs == (since != nil) && (!runs || !turns.isEmpty), "a running turn, and only one, has a start")
         let running = since.map { RunningTurn(turn: UInt32(turns.count - 1), since: t - $0) }
+        let turn = running.map {
+            RhoMobileCore.RunningTurn(index: $0.turn, since: Date(timeIntervalSince1970: TimeInterval($0.since)), delay: nil)
+        }
+        let state: TurnState = switch (turning, turn) {
+        case let (.running, turn?): .running(turn: turn)
+        case let (.needsYou, turn?): .needsYou(turn: turn)
+        default: .idle
+        }
         return SessionTimeline(rows: rows, turns: turns, inputs: inputs, state: state, running: running)
     }
 

@@ -10,12 +10,13 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
     future::Future,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use rho_ui_core::{
     Answer, BridgeAddress, BridgeTarget, Continuity, Cursor, Daemon, DaemonEvent, DaemonTarget,
-    Detached, Form, Prompt, Session, SessionId,
+    Detached, Form, Prompt, Session, SessionId, TurnInstant,
 };
 use tokio::{
     sync::{mpsc, Mutex as AsyncMutex},
@@ -25,8 +26,12 @@ use tokio::{
 use crate::{
     event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume},
     link::{self, Command},
+    lock,
     session_list::{self, ListRead, MachineList, SessionRow},
-    snapshot::{InputPrompt, Transcript, TranscriptEntry, TurnState},
+    snapshot::InputPrompt,
+    timeline::{SessionTimeline, TurnState},
+    transcript::Transcript,
+    turn_times::TurnTimes,
 };
 
 /// A machine to connect to: its daemon's WebSocket bridge, and the token
@@ -158,33 +163,27 @@ const _: () = {
 
 #[uniffi::export]
 impl Client {
-    /// A client connected to nothing yet.
+    /// A client connected to nothing yet, which keeps the times of the
+    /// turns it watches for this run alone.
     ///
     /// # Panics
     ///
     /// If the OS refuses this process a thread.
     #[uniffi::constructor]
     pub fn new() -> Self {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .thread_name("rho-mobile-client")
-            .enable_time()
-            .build()
-            .expect("the OS lets this process start a thread");
-        let (sender, events) = mpsc::unbounded_channel();
-        let inner = Arc::new(Inner {
-            handle: runtime.handle().clone(),
-            machines: Mutex::new(Machines {
-                events: Events(sender),
-                entries: BTreeMap::new(),
-            }),
-            timing: Mutex::new(link::Timing::default()),
-        });
-        Self {
-            inner,
-            events: AsyncMutex::new(events),
-            runtime: Some(runtime),
-        }
+        Self::keeping(TurnTimes::default())
+    }
+
+    /// A client connected to nothing yet, which keeps the times of the
+    /// turns it watches in the file at `path`, such as one in the app's
+    /// Application Support, and shows those it kept there before.
+    ///
+    /// # Panics
+    ///
+    /// If the OS refuses this process a thread.
+    #[uniffi::constructor]
+    pub fn with_turn_times(path: &str) -> Self {
+        Self::keeping(TurnTimes::at(Path::new(path)))
     }
 
     /// Connects to `machine`, and keeps it connected: it is dialed again
@@ -253,9 +252,9 @@ impl Client {
         }
     }
 
-    /// Follows session `session` of `machine`: its transcript comes as
-    /// [`ClientEvent::TranscriptReplaced`] once the daemon has replayed it,
-    /// then changes as [`ClientEvent::EntryChanged`] and the like. It stays
+    /// Follows session `session` of `machine`: its timeline comes as
+    /// [`ClientEvent::TimelineReplaced`] once the daemon has replayed it,
+    /// then changes as [`ClientEvent::TimelineChanged`] and the like. It stays
     /// followed across reconnects until [`Self::detach`].
     ///
     /// # Errors
@@ -288,16 +287,20 @@ impl Client {
         Ok(())
     }
 
-    /// An attached session's transcript as it stands.
+    /// An attached session's timeline: its rows and turns as the events
+    /// last told them, each row as its entries stand now, with its turn's
+    /// state as last told and the requests open now. Until the first
+    /// attach's replay catches up it has no rows; while a later attach
+    /// replays, it keeps the rows the session showed before.
     ///
     /// # Errors
     ///
     /// [`ClientError::NotAttached`].
-    pub fn transcript(&self, machine: &str, session: &str) -> Result<Transcript, ClientError> {
+    pub fn timeline(&self, machine: &str, session: &str) -> Result<SessionTimeline, ClientError> {
         let link = self.inner.machine(machine)?;
         let mut state = link.state();
         let open = state.open(session)?;
-        Ok(open.transcript())
+        Ok(open.timeline())
     }
 
     /// Sends `text` as a prompt to `session`, named `key`. Returns once its
@@ -319,8 +322,9 @@ impl Client {
         let daemon = link.daemon(machine)?;
         let id = SessionId::from(session);
         let turn = daemon.prompt(&id, &Prompt::from(text), &key.0).await?;
-        if let Some(open) = link.state().sessions.get_mut(session) {
+        if let Some((events, open)) = link.state().session(session) {
             open.session.turn_began(&turn);
+            note_changes(events, machine, session, open);
         }
         Ok(())
     }
@@ -412,6 +416,32 @@ impl Client {
         };
     }
 
+    /// A client connected to nothing yet, keeping turn times in
+    /// `turn_times`.
+    fn keeping(turn_times: TurnTimes) -> Self {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("rho-mobile-client")
+            .enable_time()
+            .build()
+            .expect("the OS lets this process start a thread");
+        let (sender, events) = mpsc::unbounded_channel();
+        let inner = Arc::new(Inner {
+            handle: runtime.handle().clone(),
+            machines: Mutex::new(Machines {
+                events: Events(sender),
+                entries: BTreeMap::new(),
+            }),
+            timing: Mutex::new(link::Timing::default()),
+            turn_times: Arc::new(turn_times),
+        });
+        Self {
+            inner,
+            events: AsyncMutex::new(events),
+            runtime: Some(runtime),
+        }
+    }
+
     fn connect_target(&self, id: &str, target: BridgeTarget) {
         let (commands, received) = mpsc::unbounded_channel();
         let mut machines = lock(&self.inner.machines);
@@ -422,7 +452,10 @@ impl Client {
             target: DaemonTarget::Bridge(target),
             commands,
             task: Mutex::new(None),
-            state: Mutex::new(LinkState::new(machines.link_events())),
+            state: Mutex::new(LinkState::new(
+                machines.link_events(),
+                Arc::clone(&self.inner.turn_times),
+            )),
         });
         let task = self.inner.spawn(link::drive(
             Arc::clone(&self.inner),
@@ -492,6 +525,8 @@ pub(crate) struct Inner {
     handle: tokio::runtime::Handle,
     machines: Mutex<Machines>,
     pub(crate) timing: Mutex<link::Timing>,
+    /// The turn times every session reads and records.
+    turn_times: Arc<TurnTimes>,
 }
 
 /// Where the app's events go. Each lock's data holds one, and an event is
@@ -632,16 +667,18 @@ struct LinkState {
     connection: Option<ConnectionState>,
     daemon: Option<Daemon>,
     sessions: BTreeMap<String, Open>,
+    turn_times: Arc<TurnTimes>,
 }
 
 impl LinkState {
-    fn new(events: Events) -> Self {
+    fn new(events: Events, turn_times: Arc<TurnTimes>) -> Self {
         Self {
             events,
             gone: false,
             connection: None,
             daemon: None,
             sessions: BTreeMap::new(),
+            turn_times,
         }
     }
 
@@ -659,7 +696,8 @@ impl LinkState {
             .ok_or_else(|| ClientError::NotConnected {
                 machine: machine.to_owned(),
             })?;
-        self.sessions.insert(session.to_owned(), Open::new(session));
+        let open = Open::new(session, Arc::clone(&self.turn_times));
+        self.sessions.insert(session.to_owned(), open);
         Ok(daemon)
     }
 
@@ -791,6 +829,7 @@ impl MachineLink {
         let attached = daemon
             .attach(&SessionId::from(session), cursor.as_ref())
             .await?;
+        let elapsed = attached.turn_elapsed();
         let mut state = self.state();
         let Some((events, open)) = state.session(session) else {
             return Ok(());
@@ -801,6 +840,8 @@ impl MachineLink {
             // A first attach, or one the daemon replayed whole.
             Continuity::Kept | Continuity::Replaced { .. } => Resume::Reset,
         });
+        open.transcript
+            .attached(elapsed, TurnInstant::now(), continuity);
         note_changes(events, &self.id, session, open);
         Ok(())
     }
@@ -839,12 +880,10 @@ impl MachineLink {
                 let Some((events, open)) = state.session(id) else {
                     return;
                 };
-                let index = open.session.apply(update);
-                if open.session.take_removed().is_some() {
-                    // Shown again whole, as after a reattach.
-                    open.replaced = true;
+                if let Some(index) = open.session.apply(update) {
+                    open.transcript.touch(index);
                 }
-                note_entry(events, &self.id, id, open, index);
+                note_changes(events, &self.id, id, open);
             }
             DaemonEvent::Detached { session, reason } => match reason {
                 Detached::Behind => {
@@ -874,61 +913,43 @@ impl MachineLink {
     }
 }
 
-/// Tells the app what applying an event to open `session` of `machine`
-/// changed: entry `index`, if any, and its turn and requests. Under the
-/// machine's state lock, which holds `open`.
-fn note_entry(
-    events: &Events,
-    machine: &str,
-    session: &str,
-    open: &mut Open,
-    index: Option<usize>,
-) {
-    let live = open.resume.is_none() && !open.replaced && !open.session.is_replaying();
-    let entry = index.filter(|_| live).and_then(|index| {
-        Some((
-            index,
-            TranscriptEntry::of(open.session.entries().get(index)?),
-        ))
-    });
-    if let Some((index, entry)) = entry {
-        events.send(ClientEvent::EntryChanged {
-            machine: machine.to_owned(),
-            session: session.to_owned(),
-            index: u64::try_from(index).unwrap_or(u64::MAX),
-            entry,
-        });
-    }
-    note_changes(events, machine, session, open);
-}
-
-/// Tells the app what changed in open `session` of `machine` beside its
-/// entries: its whole transcript once a replay caught up, its turn's state,
-/// and its requests. Under the machine's state lock, which holds `open`.
+/// Tells the app what changed in open `session` of `machine`, once an
+/// attach's replay caught up: its whole timeline after the attach, then
+/// the rows and turns that changed, its turn's state, and its requests.
+/// Under the machine's state lock, which holds `open`.
 fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) {
     if open.session.is_attaching() || open.session.is_replaying() {
         return;
     }
-    let whole = open.resume.take();
-    if whole.is_some() || std::mem::take(&mut open.replaced) {
-        let transcript = open.transcript();
-        open.shown_state = Some(transcript.state.clone());
-        open.shown_inputs = transcript.inputs.iter().map(|input| input.id).collect();
-        events.send(ClientEvent::TranscriptReplaced {
+    let changed = open.transcript.sync(&mut open.session, TurnInstant::now());
+    let state = open.transcript.state(&open.session);
+    if let Some(resume) = open.resume.take() {
+        let timeline = open
+            .transcript
+            .whole(&open.session, open.inputs(), state.clone());
+        open.shown_state = Some(state);
+        open.shown_inputs = timeline.inputs.iter().map(|input| input.id).collect();
+        events.send(ClientEvent::TimelineReplaced {
             machine: machine.to_owned(),
             session: session.to_owned(),
-            resume: whole.unwrap_or(Resume::Reset),
-            transcript,
+            resume,
+            timeline,
         });
         return;
     }
-    let turn = TurnState::of(open.session.state());
-    if open.shown_state.as_ref() != Some(&turn) {
-        open.shown_state = Some(turn.clone());
+    if let Some(changed) = changed {
+        events.send(ClientEvent::TimelineChanged {
+            machine: machine.to_owned(),
+            session: session.to_owned(),
+            change: open.transcript.change(&open.session, changed),
+        });
+    }
+    if open.shown_state.as_ref() != Some(&state) {
+        open.shown_state = Some(state.clone());
         events.send(ClientEvent::TurnChanged {
             machine: machine.to_owned(),
             session: session.to_owned(),
-            state: turn,
+            state,
         });
     }
     let inputs = open.inputs();
@@ -955,25 +976,25 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
 /// A session the app follows.
 struct Open {
     session: Session,
+    /// Its rows and turns, and its turns' times.
+    transcript: Transcript,
     /// Where its events left off when the connection ended.
     cursor: Option<Cursor>,
     /// Set by an attach's answer until the replay caught up, which shows
-    /// the whole transcript, with what the daemon sent again.
+    /// the whole timeline, with what the daemon sent again.
     resume: Option<Resume>,
-    /// The daemon rewrote entries already shown: show it whole.
-    replaced: bool,
     /// What the app was last told.
     shown_state: Option<TurnState>,
     shown_inputs: BTreeSet<u64>,
 }
 
 impl Open {
-    fn new(session: &str) -> Self {
+    fn new(session: &str, turn_times: Arc<TurnTimes>) -> Self {
         Self {
             session: Session::new(SessionId::from(session)),
+            transcript: Transcript::new(turn_times),
             cursor: None,
             resume: None,
-            replaced: false,
             shown_state: None,
             shown_inputs: BTreeSet::new(),
         }
@@ -993,22 +1014,9 @@ impl Open {
             .find(|request| request.id().as_u64() == id)
     }
 
-    fn transcript(&self) -> Transcript {
-        Transcript {
-            entries: self
-                .session
-                .entries()
-                .iter()
-                .map(TranscriptEntry::of)
-                .collect(),
-            inputs: self.inputs(),
-            state: TurnState::of(self.session.state()),
-        }
+    /// The timeline as the app was last told it.
+    fn timeline(&self) -> SessionTimeline {
+        let state = self.shown_state.clone().unwrap_or(TurnState::Idle);
+        self.transcript.whole(&self.session, self.inputs(), state)
     }
-}
-
-/// `mutex`'s value, even after a panic elsewhere left it poisoned: each
-/// holder leaves it whole.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
