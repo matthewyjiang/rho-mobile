@@ -4,16 +4,22 @@ Shot Dec 6, 2026 from rho-mobile `feat/m3-mockups`: SwiftUI views on fixture dat
 
 Each state is shot four ways: `-light`, `-dark`, `-light-ax`, `-dark-ax`. The `-ax` shots use Dynamic Type's accessibility-large size (AX2); the rest use the default size (Large). One contact sheet per screen group: `sheet-NN-*.png`.
 
-## Choices for you
+## Decided (Dec 6)
 
-| # | Choice | Shots | Recommendation |
-|---|---|---|---|
-| A | **Needs you: a section of the list, or its own tab** | `03-list-section` vs `03-list-tab`, `03-list-tab-needs-you` | **Section.** One list holds everything and the back button already counts who needs you. A tab bar spends a bottom bar on three destinations and shows Needs-you rows in two places. |
-| B | **Machines: a filter on one list, or a level above it** | `03-list-section-filtered` (filter menu, top right) vs `03-list-above`, `03-list-above-machine` | **Filter.** Needs-you crosses machines, and with two or three machines a level above adds a tap before every session. The filter narrows the one list when you want it to. |
-| C | Back button's count: a chip beside the system back button (`! 3`), which keeps the native back and swipe-back | `04-*`, `05-*` | Keep it this way, rather than replacing the back button with a custom one. |
-| D | Questions: a card in the session (Decline / Answer) that opens a form sheet | `06-questions-card`, then `-single`, `-multi` | Keep: the sheet has room for long choices and the keyboard; the card stays above the composer like an approval. |
-| E | The notification permission prompt: asked the first time you turn on a machine's Notifications toggle, not at launch or after pairing | `08-permission` | Keep: iOS asks once, so ask when the answer is obviously yes. |
-| F | Lock screen: the opened notification shows session title, machine and question; when the extension can't open it, the clear alert shows "workstation / Needs you" | `08-lock-screen`, `08-lock-screen-sealed` | Keep, per docs/push.md. |
+| # | Choice | Picked |
+|---|---|---|
+| A | Needs you | **A section of the one list** (the tab variant is gone from the app and the shots) |
+| B | Machines | **A filter on the one list** (the level-above variant is gone) |
+| C | Back button's count | A chip beside the system back button (`! 3`), keeping the native back and swipe-back |
+| D | Questions | A card in the session (Decline / Answer) that opens a form sheet |
+| E | Notification permission | Asked the first time a machine's Notifications toggle is turned on |
+| F | Lock screen | The decrypted title, else "machine / Needs you" |
+
+## New since the first round, for your approval
+
+- **Tool calls fold as on the desktop** (`04-*`): each run of tool calls and thoughts between messages is one row, its summary line from rho-ui-core ("Read 1 file and searched code 1 time"). It opens to a line per step, and a step opens to its details (command, output, diff). While the turn runs, the folded row shows the newest step. Once the turn finishes, its working folds under "Worked for 39s", the reply below it. A turn the app didn't time says "Worked" (`09-resume-caught-up`).
+- **Session header**: the system's inline title and subtitle, with a hard scroll edge, so the transcript no longer shows through behind the back button and count. A title longer than the bar still ends in "…": iOS's bar titles are one line.
+- **Session list**: search sits under the title (`.navigationBarDrawer`) instead of floating over the last rows.
 
 ## The shots
 
@@ -30,17 +36,18 @@ Each state is shot four ways: `-light`, `-dark`, `-light-ax`, `-dark-ax`. The `-
 - `02-machine-refused`: the same with the bridge refusing the token.
 
 ### 3. Session list
-- `03-list-section`: **variant A1/B1.** Sections Needs you, Working, Recent; each row is the project badge, project, machine, and status (the "!" for Needs you, a spinner for working, the age otherwise), then the title.
-- `03-list-section-filtered`: **B1** with the machine filter set to workstation.
-- `03-list-tab`, `03-list-tab-needs-you`: **variant A2**, Needs you as a tab with a badge.
-- `03-list-above`, `03-list-above-machine`: **variant B2**, the machines first (with a Needs-you row across them), then one machine's sessions, whose (i) opens the machine's settings.
+- `03-list`: sections Needs you, Working, Recent; each row is the project badge, project, machine, and status (the "!" for Needs you, a spinner for working, the age otherwise), then the title.
+- `03-list-filtered`: the machine filter (top right) set to workstation.
 - `03-list-empty`: no sessions. `03-list-no-machines`: nothing paired yet, with Pair a machine.
 - `03-list-offline`: one machine reconnecting, the other failed, one line each above the list.
 
 ### 4. Session
-- `04-session-streaming`: a turn running: user message, thought and tool rows folded to one line (tap to open), agent text with code, the turn line ("Working"), the composer as Steer with Stop.
+- `04-session-streaming`: an earlier turn folded under "Worked for 8.4s"; the running turn under "Working for 31s", its work rows folded to one line each, the last showing the step that runs now (`cargo test -p tally`); the composer as Steer with Stop.
 - `04-session-steer`: steering while it runs: keyboard up, Stop and Send.
-- `04-session-done`: the turn finished; the composer is back to "Ask Rho to do something".
+- `04-session-done`: the turn finished: its working folded under "Worked for 39s", the reply below; the composer is back to "Ask Rho to do something".
+- `04-session-worked`: "Worked for 39s" opened: the turn's rows, each work row as its summary ("Made 2 edits and ran 1 command").
+- `04-session-steps`: that work row opened: a line per step, with its facts (`+1 −1`, `+24`).
+- `04-session-step`: a step opened: the `str_replace` diff.
 - `04-session-keyboard`: typing a new prompt with the keyboard up.
 
 ### 5. Approval
@@ -70,8 +77,8 @@ Each state is shot four ways: `-light`, `-dark`, `-light-ax`, `-dark-ax`. The `-
 - `09-session-reconnecting`: the connection dropped mid-session: one line at the top; Send is off until it's back.
 - `09-session-failed`: it failed: the reason in one line.
 - `09-resume-connecting`: back from the background, redialing.
-- `09-resume-caught-up`: reattached; the missed tail is in and the turn has finished.
+- `09-resume-caught-up`: reattached; the missed tail is in and the turn has finished, while the app was away, so its header says "Worked" without a time.
 
 ## Not in the core yet
 
-The screens read `SessionRow`, `Transcript`, `InputPrompt`, `ConnectionState` and `ConnectionFailure` from rho-mobile-core as they are. Four things they show have no core API yet and are mirrored in `Screens/Pending.swift` for M4: a machine's label, the device list, a minted pairing code, and the reasons a redeem fails.
+The screens read `SessionRow`, `InputPrompt`, `ConnectionState` and `ConnectionFailure` from rho-mobile-core as they are. What they show that has no core API yet is mirrored in Swift: in `Screens/Pending.swift` for M4, a machine's label, the device list, a minted pairing code, and the reasons a redeem fails; in `Screens/Timeline.swift` for M5, the transcript as rho-ui-core's `Timeline` rows and turns, with each work row's summary, in place of the core's flat `Transcript`.
