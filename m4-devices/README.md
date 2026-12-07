@@ -8,7 +8,7 @@ Shot with `scripts/shoot-mockups.sh` in the iOS 26.5 Simulator on an iPhone 17, 
   - `07-devices-revoke-this` (new): revoking this device asks first and says the machine goes: "Revoke and Remove workstation".
 - `sheet-07-devices-states.png` (new):
   - `07-devices-failed`: the daemon refused, here a rho before paired devices, in rho-ui-core's words.
-  - `07-devices-unconfirmed`: a rho before 3.14 revoked the device in its own credential store, which may not be the bridge's.
+  - `07-devices-old-rho`: a rho before 3.14 revokes in its own credential store, which may not be the bridge's, so a revoked device may still get in: said under the list for as long as that rho runs.
 - `sheet-07-pair-device.png`: Pair a device.
   - `07-pair-device`: the QR code, the string, Share, Copy, and the countdown, live in the app.
   - `07-pair-device-expired` (new): the code expired; New Code mints another.
