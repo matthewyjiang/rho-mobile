@@ -2,6 +2,7 @@
 //! as the app reaches a machine: `rho daemon serve --http` in front of a
 //! daemon, a token handed in, and no model behind it. The client's calls
 //! run on smol's executor, not Tokio, as Swift's drives them in the app.
+//! A bridge whose certificate the OS refuses is a bare TLS server instead.
 
 use std::{
     collections::HashMap,
@@ -59,8 +60,10 @@ struct SelfSigned {
 }
 
 impl SelfSigned {
+    #[expect(deprecated, reason = "ring, as rho-ui-core's TLS is")]
     fn start() -> Self {
         use rustls::{
+            crypto::ring,
             pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer},
             ServerConfig, ServerConnection, StreamOwned,
         };
@@ -70,7 +73,9 @@ impl SelfSigned {
                 .expect("a certificate");
         let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(signing_key.serialize_der()));
         let config = Arc::new(
-            ServerConfig::builder()
+            ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+                .with_safe_default_protocol_versions()
+                .expect("TLS versions")
                 .with_no_client_auth()
                 .with_single_cert(vec![cert.der().clone()], key)
                 .expect("a server configuration"),
@@ -638,7 +643,7 @@ fn a_refused_certificate_says_so() {
 #[test]
 fn a_first_connect_gives_up_at_its_deadline() {
     // A port nothing listens on: each try fails at once.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let closed = TcpListener::bind("127.0.0.1:0").expect("a port");
     let port = closed.local_addr().expect("an address").port();
     drop(closed);
     let client = Client::new();

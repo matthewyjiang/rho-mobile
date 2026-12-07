@@ -32,8 +32,8 @@ use crate::{
 /// How long a first connect, or one the app asked for on resuming, keeps
 /// dialing a machine the network can't reach before it says so: rho-ui-core's
 /// [`CONNECT_TIMEOUT`] for one try, as the plan's 15 s, here for all of
-/// them. A redial after a connection dropped keeps on until it gets
-/// through.
+/// them. A redial after a connection dropped keeps on while the network
+/// fails it.
 pub(crate) const FIRST_CONNECT_DEADLINE: Duration = CONNECT_TIMEOUT;
 
 /// How a machine is dialed: rho-ui-core's [`REDIAL_WAIT`] and
@@ -159,9 +159,7 @@ async fn suspended(
 
 /// Connects to `target`, trying again as each try ends, at most every
 /// `wait`, while the network fails it (rho-ui-core's [`Redial::Again`]),
-/// until `deadline`, if any. Any other failure ends it: with no stalled
-/// link kept beside a fresh one, [`Redial::Stop`] and [`Redial::Cut`] end
-/// it alike.
+/// until `deadline`, if any. Any other failure ends it.
 async fn dial(
     target: &DaemonTarget,
     wait: Duration,
@@ -173,11 +171,16 @@ async fn dial(
             // Counts from now, while the try runs.
             let pause = tokio::time::sleep(wait);
             match Daemon::connect_running(target.clone()).await {
-                Err(error) if error.redial() == Redial::Again => {
-                    last = Some(error);
-                    pause.await;
-                }
-                done => return done,
+                Err(error) => match error.redial() {
+                    Redial::Again => {
+                        last = Some(error);
+                        pause.await;
+                    }
+                    // No stalled link is kept beside a fresh one, so there
+                    // is none to cut.
+                    Redial::Stop | Redial::Cut => return Err(error),
+                },
+                connected => return connected,
             }
         }
     };
