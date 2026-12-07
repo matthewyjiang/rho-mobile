@@ -1,37 +1,15 @@
 import RhoMobileCore
 import SwiftUI
 
-/// What a transcript has open. As on the desktop, everything starts
-/// folded: a finished turn's working, a work row's steps, a step's details.
-struct Folds: Hashable {
-    var open: Set<Fold> = []
-
-    /// Whether `fold` is open, as a binding.
-    subscript(_ fold: Fold) -> Bool {
-        get { open.contains(fold) }
-        set { if newValue { open.insert(fold) } else { open.remove(fold) } }
-    }
-}
-
-/// Something in a transcript that opens: rho-ui's `Fold`, with turns.
-enum Fold: Hashable {
-    /// A finished turn's working, by turn index.
-    case turn(Int)
-    /// A work row's steps, by row index.
-    case row(Int)
-    /// A step's details, by its row's index and its place in the row.
-    case step(row: Int, step: Int)
-}
-
 /// A session's rows, turn by turn. Under each prompt a header says
 /// "Working for 38s" while the turn runs; once it finishes, "Worked for
 /// 39s", and the turn's working folds behind it, leaving the reply below.
 struct TranscriptView: View {
     let timeline: SessionTimeline
     @Binding var folds: Folds
-    /// How long a finished turn took, by its prompt's message ID, where
-    /// this app timed it.
-    let took: (String) -> Duration?
+    /// How long the finished turns this app timed took, by their prompts'
+    /// message IDs.
+    let times: [String: Duration]
     /// The clock a running turn's time counts to.
     let now: Date
 
@@ -70,7 +48,7 @@ struct TranscriptView: View {
     }
 
     private func worked(_ turn: Turn) -> String {
-        guard case let .user(id, _) = timeline.rows[Int(turn.rows.start)], let took = took(id) else {
+        guard case let .user(id, _) = timeline.rows[Int(turn.rows.start)], let took = times[id] else {
             return "Worked"
         }
         return "Worked for \(tookTime(took))"

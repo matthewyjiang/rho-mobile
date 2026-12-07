@@ -26,7 +26,7 @@ struct SessionView: View {
 
     private var row: SessionRow? { store.row(key) }
     private var timeline: SessionTimeline {
-        store.timelines[key] ?? SessionTimeline(rows: [], turns: [], inputs: [], state: .idle, running: nil)
+        store.timelines[key] ?? .empty
     }
     private var machine: MachineSummary? { store.machine(key.machine) }
     private var connected: Bool { machine?.state.isConnected ?? false }
@@ -37,7 +37,7 @@ struct SessionView: View {
             // built, so it opened short of the bottom at large text sizes. M5
             // revisits this for long sessions.
             VStack(alignment: .leading, spacing: 12) {
-                TranscriptView(timeline: timeline, folds: $folds, took: { store.turnTimes[$0] }, now: store.now)
+                TranscriptView(timeline: timeline, folds: $folds, times: store.turnTimes, now: store.now)
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
@@ -48,6 +48,11 @@ struct SessionView: View {
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .scrollPosition($position)
         .task { position.scrollTo(edge: .bottom) }
+        // The keyboard or a card shrinks the view from below: the newest
+        // rows stay in view above it.
+        .onScrollGeometryChange(for: CGFloat.self, of: \.contentInsets.bottom) { old, new in
+            if new > old { position.scrollTo(edge: .bottom) }
+        }
         .scrollDismissesKeyboard(.interactively)
         .scrollEdgeEffectStyle(.hard, for: .top)
         .safeAreaBar(edge: .top) {
@@ -128,6 +133,7 @@ struct SessionView: View {
                 Button(running ? "Steer" : "Send", systemImage: "arrow.up") {
                     store.send(draft.trimmingCharacters(in: .whitespacesAndNewlines), to: key)
                     draft = ""
+                    withAnimation { position.scrollTo(edge: .bottom) }
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.glassProminent)

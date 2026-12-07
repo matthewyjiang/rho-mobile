@@ -3,8 +3,11 @@ import RhoMobileCore
 // A session's transcript as rho-ui-core's `Timeline` groups it, which
 // rho-mobile-core doesn't expose yet: M5 replaces the flat `Transcript`
 // with these, as UniFFI records, and these mirrors go. Every field is
-// something rho-ui (or, once moved there, rho-ui-core) works out, so the
-// app draws them and decides nothing.
+// something rho-ui (or, once moved there, rho-ui-core) works out. What the
+// screens still repeat from rho-ui's desktop crate, for rho-ui-core to take
+// over: `has_details` (WorkRowView), `folds_in_working` (`.pinned`, here
+// a row kind), `time::took` (TranscriptView) and the turn timing in
+// `transcript.rs`.
 
 /// A session's rows, its turns, what it asks you, and how its turn stands.
 struct SessionTimeline: Hashable {
@@ -17,6 +20,8 @@ struct SessionTimeline: Hashable {
     /// The turn that runs now: set exactly while `state` is `.running` or
     /// `.needsYou`, and then it is the last turn.
     var running: RunningTurn?
+
+    static let empty = SessionTimeline(rows: [], turns: [], inputs: [], state: .idle, running: nil)
 
     /// The rows before the first prompt, which no turn holds.
     var preamble: RowSpan {
@@ -72,9 +77,15 @@ struct WorkRow: Hashable {
     var steps: [WorkStep]
     /// The row in one line: `summary(entries)`.
     var summary: WorkSummary
-    /// How its worst-ended call ended, if any ended badly: `worst_ending`,
-    /// so `.failed` or `.cancelled`.
-    var worstEnding: ToolState?
+    /// How its worst-ended call ended, if any ended badly: `worst_ending`.
+    var worstEnding: BadEnding?
+}
+
+/// How a tool call ended badly.
+enum BadEnding: Hashable {
+    case failed
+    /// A cancel of its turn stopped it.
+    case cancelled
 }
 
 /// "Ran 3 commands and read 2 files": rho-ui-core's `Summary`.

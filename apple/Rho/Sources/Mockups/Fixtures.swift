@@ -277,7 +277,7 @@ extension Fixtures {
     /// `steps`, and its `worst_ending`.
     static func work(_ summary: String, lead: WorkLead?, _ steps: [WorkStep]) -> TimelineRow {
         let statuses = steps.compactMap { if case let .tool(tool) = $0 { tool.status } else { nil } }
-        let worst = [ToolState.failed, .cancelled].first { statuses.contains($0) }
+        let worst: BadEnding? = statuses.contains(.failed) ? .failed : statuses.contains(.cancelled) ? .cancelled : nil
         return .work(WorkRow(steps: steps, summary: WorkSummary(text: summary, lead: lead), worstEnding: worst))
     }
 

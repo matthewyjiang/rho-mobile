@@ -42,7 +42,7 @@ struct WorkRowView: View {
     /// How the worst call ended, if badly, else what the row mostly did.
     @ViewBuilder private var summaryIcon: some View {
         if let ended = row.worstEnding {
-            EndedIcon(status: ended)
+            EndedIcon(ending: ended)
         } else {
             LeadIcon(lead: row.summary.lead ?? .tool(.think))
         }
@@ -92,7 +92,8 @@ private struct StepView: View {
             switch tool.status {
             case .pending, .running: ProgressView().controlSize(.small)
             case .done: LeadIcon(lead: tool.lead)
-            case .failed, .cancelled: EndedIcon(status: tool.status)
+            case .failed: EndedIcon(ending: .failed)
+            case .cancelled: EndedIcon(ending: .cancelled)
             }
         }
     }
@@ -188,35 +189,6 @@ private enum WorkLayout {
     static let gap: CGFloat = 8
 }
 
-/// What opens or folds something in a transcript, by tapping its line.
-struct FoldButton<Label: View>: View {
-    @Binding var open: Bool
-    @ViewBuilder let label: Label
-
-    var body: some View {
-        Button {
-            withAnimation(.snappy) { open.toggle() }
-        } label: {
-            label
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(open ? "Open" : "Folded")
-    }
-}
-
-/// The chevron of something that opens: right when folded, down when open.
-struct Chevron: View {
-    let open: Bool
-
-    var body: some View {
-        Image(systemName: "chevron.right")
-            .font(.caption.weight(.semibold))
-            .rotationEffect(.degrees(open ? 90 : 0))
-            .foregroundStyle(.tertiary)
-            .accessibilityHidden(true)
-    }
-}
-
 /// The facts short enough for a step's line: lines added and removed, and
 /// a short result such as `78 lines`.
 private struct LineFacts: View {
@@ -237,138 +209,6 @@ private struct LineFacts: View {
                 }
             }
         }
-    }
-}
-
-/// What a step opens to: a thought's whole text, or a call's whole label,
-/// notes, output and diffs.
-private struct StepDetails: View {
-    let step: WorkStep
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            switch step {
-            case let .thought(_, text):
-                Markdown(text: text)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            case let .tool(tool):
-                if let title = tool.title {
-                    Text(title)
-                        .font(.footnote.monospaced())
-                        .textSelection(.enabled)
-                }
-                ForEach(Array(tool.facts.enumerated()), id: \.offset) { _, fact in
-                    switch fact {
-                    case let .note(text): Text(text).font(.footnote).foregroundStyle(.secondary)
-                    case let .error(text): Text(text).font(.footnote).foregroundStyle(Color.rhoDanger)
-                    case .changed, .stat: EmptyView()
-                    }
-                }
-                ToolBodyView(content: tool.body)
-                ForEach(Array(tool.diffs.enumerated()), id: \.offset) { PatchView(diff: $1) }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private struct ToolBodyView: View {
-    let content: ToolBody
-
-    var body: some View {
-        switch content {
-        case .none: EmptyView()
-        case let .text(text), let .code(_, text): Output { Text(text) }
-        case let .markdown(text): Markdown(text: text).font(.subheadline)
-        case let .search(lines):
-            Output {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        switch line {
-                        case let .file(path): Text(path).fontWeight(.semibold).foregroundStyle(.primary)
-                        case let .hit(number, text):
-                            Text("\(Text("\(number)").foregroundStyle(.tertiary))  \(text)")
-                        case let .note(text): Text(text).foregroundStyle(.tertiary)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// A patch, its added and removed lines marked.
-private struct PatchView: View {
-    let diff: FileDiff
-
-    var body: some View {
-        Output {
-            VStack(alignment: .leading, spacing: 0) {
-                let lines = diff.patch.split(separator: "\n", omittingEmptySubsequences: false)
-                let marks = Mark.of(lines)
-                ForEach(Array(lines.enumerated()), id: \.offset) { n, line in
-                    let mark = marks[n]
-                    Text(line.isEmpty ? " " : String(line))
-                        .foregroundStyle(mark.color)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(mark.background)
-                }
-            }
-        }
-    }
-
-    /// What a patch line is.
-    private enum Mark {
-        case added, removed, header, context
-
-        /// Each line's mark: a file's header runs to its first hunk, so a
-        /// removed `-- comment` inside one is a removal.
-        static func of(_ lines: [Substring]) -> [Mark] {
-            var inHunk = false
-            return lines.map { line in
-                if line.hasPrefix("diff ") { inHunk = false }
-                if line.hasPrefix("@@") {
-                    inHunk = true
-                    return .header
-                }
-                guard inHunk else { return .header }
-                return if line.hasPrefix("+") { .added } else if line.hasPrefix("-") { .removed } else { .context }
-            }
-        }
-
-        var color: Color {
-            switch self {
-            case .added: .rhoSuccess
-            case .removed: .rhoDanger
-            case .header: .secondary
-            case .context: .primary
-            }
-        }
-
-        var background: Color {
-            switch self {
-            case .added: Color.rhoSuccess.opacity(0.12)
-            case .removed: Color.rhoDanger.opacity(0.12)
-            case .header, .context: .clear
-            }
-        }
-    }
-}
-
-/// Monospaced output in a box that scrolls sideways.
-private struct Output<Content: View>: View {
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        ScrollView(.horizontal) {
-            content
-                .font(.footnote.monospaced())
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-                .padding(10)
-        }
-        .background(.fill.quaternary, in: .rect(cornerRadius: 10))
     }
 }
 
@@ -398,13 +238,13 @@ private struct LeadIcon: View {
 
 /// The icon of a call that ended badly: failed, or stopped by a cancel.
 private struct EndedIcon: View {
-    /// `.failed` or `.cancelled`.
-    let status: ToolState
+    let ending: BadEnding
 
     var body: some View {
-        if status == .failed {
+        switch ending {
+        case .failed:
             Image(systemName: "xmark.circle").foregroundStyle(Color.rhoDanger).accessibilityLabel("Failed")
-        } else {
+        case .cancelled:
             Image(systemName: "nosign").foregroundStyle(Color.rhoNeedsYou).accessibilityLabel("Cancelled")
         }
     }
