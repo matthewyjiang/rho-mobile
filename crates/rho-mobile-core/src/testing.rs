@@ -79,6 +79,16 @@ impl FakeMachine {
         self.daemon.deliver(&SessionId::from(session), reply);
     }
 
+    /// Declines session `session`'s open request as another client would,
+    /// as from the desktop, and the turn goes on.
+    ///
+    /// # Panics
+    ///
+    /// If the session has no open request: the test has a bug.
+    pub fn decline_elsewhere(&self, session: &str) {
+        self.daemon.decline_elsewhere(session);
+    }
+
     /// Its version-1 pairing string, on the machine `name`: the token it
     /// takes, as `rho daemon bridge pair` prints it.
     pub fn pairing(&self, name: &str) -> String {

@@ -34,7 +34,7 @@ pub use rho_ui_core::{
 };
 pub use session_list::{Activity, SessionRow};
 pub use snapshot::{
-    InputForm, InputOption, InputPrompt, OptionKind, QuestionOption, QuestionPrompt,
+    InputForm, InputOption, InputPrompt, OptionKind, QuestionOption, QuestionPrompt, TextBox,
 };
 #[cfg(feature = "test-support")]
 pub use testing::{FakeDevice, FakeMachine};
