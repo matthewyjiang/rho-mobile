@@ -34,19 +34,18 @@ struct SessionView: View {
     var body: some View {
         ScrollView {
             // Not lazy: a lazy stack guesses the heights of rows it hasn't
-            // built, so the transcript opened short of its bottom. M5 revisits
-            // this for long sessions.
+            // built, so it opened short of the bottom at large text sizes. M5
+            // revisits this for long sessions.
             VStack(alignment: .leading, spacing: 12) {
                 TranscriptView(timeline: timeline, folds: $folds, took: { store.turnTimes[$0] }, now: store.now)
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
         }
-        // Keeps the newest rows in view as rows grow. M5 follows the bottom
-        // only while it shows, and keeps a fold the user opens in place.
-        .defaultScrollAnchor(.bottom)
         // Opens at the newest rows, once they're laid out: the anchor alone
-        // stops short when the text is large.
+        // stops short at large text sizes. A fold the user opens grows
+        // downward. M5 decides how streaming follows the bottom.
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
         .scrollPosition($position)
         .task { position.scrollTo(edge: .bottom) }
         .scrollDismissesKeyboard(.interactively)

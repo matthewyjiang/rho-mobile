@@ -14,7 +14,8 @@ struct SessionTimeline: Hashable {
     var turns: [Turn]
     var inputs: [InputPrompt]
     var state: TurnState
-    /// The turn that runs now, if one does.
+    /// The turn that runs now: set exactly while `state` is `.running` or
+    /// `.needsYou`, and then it is the last turn.
     var running: RunningTurn?
 
     /// The rows before the first prompt, which no turn holds.
@@ -71,7 +72,8 @@ struct WorkRow: Hashable {
     var steps: [WorkStep]
     /// The row in one line: `summary(entries)`.
     var summary: WorkSummary
-    /// How its worst-ended call ended, if any ended badly: `worst_ending`.
+    /// How its worst-ended call ended, if any ended badly: `worst_ending`,
+    /// so `.failed` or `.cancelled`.
     var worstEnding: ToolState?
 }
 

@@ -51,12 +51,9 @@ struct TranscriptView: View {
         if let running {
             TurnHeader(label: "Working for \(runningTime(since: running.since))")
         } else if turn.working != nil {
-            Button {
-                withAnimation(.snappy) { folds[.turn(index)].toggle() }
-            } label: {
+            FoldButton(open: $folds[.turn(index)]) {
                 TurnHeader(label: worked(turn), open: folds[.turn(index)])
             }
-            .buttonStyle(.plain)
         }
         ForEach(rows.dropFirst(), id: \.self) { ix in
             if running != nil || folds[.turn(index)] || !isFolded(ix, in: turn) {
@@ -130,7 +127,6 @@ private struct TurnHeader: View {
         .frame(minHeight: touchTarget)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(open.map { $0 ? "Open" : "Folded" } ?? "")
     }
 }
 

@@ -41,7 +41,7 @@ struct WorkRowView: View {
 
     /// How the worst call ended, if badly, else what the row mostly did.
     @ViewBuilder private var summaryIcon: some View {
-        if let ended = row.worstEnding, ended == .failed || ended == .cancelled {
+        if let ended = row.worstEnding {
             EndedIcon(status: ended)
         } else {
             LeadIcon(lead: row.summary.lead ?? .tool(.think))
@@ -132,13 +132,7 @@ private extension WorkStep {
 private struct WorkLineDisclosure: DisclosureGroupStyle {
     func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(.snappy) { configuration.isExpanded.toggle() }
-            } label: {
-                configuration.label
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(configuration.isExpanded ? "Open" : "Folded")
+            FoldButton(open: configuration.$isExpanded) { configuration.label }
             if configuration.isExpanded {
                 configuration.content
             }
@@ -192,6 +186,22 @@ private enum WorkLayout {
     /// The icon column at the default text size; it grows with the text.
     static let iconColumn: CGFloat = 22
     static let gap: CGFloat = 8
+}
+
+/// What opens or folds something in a transcript, by tapping its line.
+struct FoldButton<Label: View>: View {
+    @Binding var open: Bool
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        Button {
+            withAnimation(.snappy) { open.toggle() }
+        } label: {
+            label
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(open ? "Open" : "Folded")
+    }
 }
 
 /// The chevron of something that opens: right when folded, down when open.
@@ -295,8 +305,10 @@ private struct PatchView: View {
     var body: some View {
         Output {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(diff.patch.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, line in
-                    let mark = Mark(line)
+                let lines = diff.patch.split(separator: "\n", omittingEmptySubsequences: false)
+                let marks = Mark.of(lines)
+                ForEach(Array(lines.enumerated()), id: \.offset) { n, line in
+                    let mark = marks[n]
                     Text(line.isEmpty ? " " : String(line))
                         .foregroundStyle(mark.color)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -310,15 +322,18 @@ private struct PatchView: View {
     private enum Mark {
         case added, removed, header, context
 
-        init(_ line: Substring) {
-            self = if ["+++", "---", "@@", "diff "].contains(where: line.hasPrefix) {
-                .header
-            } else if line.hasPrefix("+") {
-                .added
-            } else if line.hasPrefix("-") {
-                .removed
-            } else {
-                .context
+        /// Each line's mark: a file's header runs to its first hunk, so a
+        /// removed `-- comment` inside one is a removal.
+        static func of(_ lines: [Substring]) -> [Mark] {
+            var inHunk = false
+            return lines.map { line in
+                if line.hasPrefix("diff ") { inHunk = false }
+                if line.hasPrefix("@@") {
+                    inHunk = true
+                    return .header
+                }
+                guard inHunk else { return .header }
+                return if line.hasPrefix("+") { .added } else if line.hasPrefix("-") { .removed } else { .context }
             }
         }
 

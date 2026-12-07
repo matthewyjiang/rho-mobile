@@ -267,15 +267,18 @@ extension Fixtures {
                 working: lastWork.map { RowSpan(start: UInt32(prompt + 1), end: UInt32($0 + 1)) }
             )
         }
-        let began = since.map { t - $0 }
-        let running = began.map { RunningTurn(turn: UInt32(turns.count - 1), since: $0) }
+        let runs = state == .running || state == .needsYou
+        precondition(runs == (since != nil) && (!runs || !turns.isEmpty), "a running turn, and only one, has a start")
+        let running = since.map { RunningTurn(turn: UInt32(turns.count - 1), since: t - $0) }
         return SessionTimeline(rows: rows, turns: turns, inputs: inputs, state: state, running: running)
     }
 
     /// A work row, with the summary rho-ui-core's `summary` writes for
-    /// `steps`; none of the fixtures' calls ended badly.
+    /// `steps`, and its `worst_ending`.
     static func work(_ summary: String, lead: WorkLead?, _ steps: [WorkStep]) -> TimelineRow {
-        .work(WorkRow(steps: steps, summary: WorkSummary(text: summary, lead: lead), worstEnding: nil))
+        let statuses = steps.compactMap { if case let .tool(tool) = $0 { tool.status } else { nil } }
+        let worst = [ToolState.failed, .cancelled].first { statuses.contains($0) }
+        return .work(WorkRow(steps: steps, summary: WorkSummary(text: summary, lead: lead), worstEnding: worst))
     }
 
     /// A tool call; a command's line cuts its label, so its details hold
