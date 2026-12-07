@@ -49,7 +49,8 @@ struct SessionView: View {
         .scrollPosition($position)
         .task { position.scrollTo(edge: .bottom) }
         // The keyboard or a card shrinks the view from below: the newest
-        // rows stay in view above it.
+        // rows stay in view above it. M5 does this, and follows streamed
+        // rows, only while the bottom shows.
         .onScrollGeometryChange(for: CGFloat.self, of: \.contentInsets.bottom) { old, new in
             if new > old { position.scrollTo(edge: .bottom) }
         }
@@ -133,7 +134,6 @@ struct SessionView: View {
                 Button(running ? "Steer" : "Send", systemImage: "arrow.up") {
                     store.send(draft.trimmingCharacters(in: .whitespacesAndNewlines), to: key)
                     draft = ""
-                    withAnimation { position.scrollTo(edge: .bottom) }
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.glassProminent)

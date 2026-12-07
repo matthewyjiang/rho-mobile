@@ -103,8 +103,7 @@ final class Store {
     /// Stops the running turn. M5 sends it to the Client.
     func stop(_ key: SessionKey) {}
 
-    func answer(_ key: SessionKey, input: UInt64, _ reply: InputReply) {
-        timelines[key]?.inputs.removeAll { $0.id == input }
-        timelines[key]?.state = .running
-    }
+    /// Answers a request. M5 sends it to the Client, whose events then
+    /// resolve it.
+    func answer(_ key: SessionKey, input: UInt64, _ reply: InputReply) {}
 }
