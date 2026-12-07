@@ -115,9 +115,11 @@ struct MachineView: View {
                             .frame(minHeight: touchTarget)
                     }
                 }
-                Section {
-                    NavigationLink("Devices", value: Route.devices(machine: id))
-                        .frame(minHeight: touchTarget)
+                if store.offersDevices {
+                    Section {
+                        NavigationLink("Devices", value: Route.devices(machine: id))
+                            .frame(minHeight: touchTarget)
+                    }
                 }
                 Section {
                     Button("Remove", role: .destructive) { removing = true }

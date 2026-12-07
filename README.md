@@ -2,7 +2,7 @@
 
 The iPhone app for [rho](https://github.com/matthewyjiang/rho): follow your rho sessions from your phone, see which need you, read their transcripts as they stream, send prompts, and answer approvals and questions. It reaches each machine through its daemon's WebSocket bridge (`rho daemon serve --http`).
 
-The app is SwiftUI on a shared Rust core, so an Android app in Jetpack Compose can follow on the same core. It's early: the core and its Swift bindings are here, and the screens are built on fixture data, waiting to be wired to the core.
+The app is SwiftUI on a shared Rust core, so an Android app in Jetpack Compose can follow on the same core. It's early: the app pairs with a machine by its pairing string, keeps the token in the Keychain, and shows each machine's connection live; the session screens still run on fixture data until they are wired to the core.
 
 - `crates/rho-mobile-core`: the app's Rust core, a `Client` over [rho-ui](https://github.com/matthewyjiang/rho-ui)'s `rho-ui-core`, built with the bridge transport alone, and bound to Swift with [UniFFI](https://mozilla.github.io/uniffi-rs/).
 - `apple/RhoMobileCore`: a Swift package around the core's XCFramework and bindings, which `scripts/build-xcframework.sh` writes.
@@ -25,13 +25,15 @@ The app, on a Mac with Xcode 27:
 
 ```bash
 scripts/build-xcframework.sh                 # the core for an iPhone and the Simulator, release
-scripts/build-xcframework.sh --test-support  # the same, with the fake machine the XCTest starts
+scripts/build-xcframework.sh --test-support  # the same, with the fake machine the tests start
 xcodebuild test -project apple/Rho.xcodeproj -scheme Rho \
   -destination 'platform=iOS Simulator,name=iPhone 17' -test-timeouts-enabled YES
 xcodegen generate --spec apple/project.yml   # after editing project.yml
 ```
 
-The screens are in `apple/Rho/Sources/Screens`. A Debug build opens to a catalog of their states on fixture data (`apple/Rho/Sources/Mockups`), which Xcode previews too. A pull request that changes a screen shows it in screenshots: to shoot every state in light and dark, at the default and an accessibility text size, in the iOS 26.5 Simulator:
+The tests are the XCTest `RhoTests`, which drives the core through its Swift bindings, and the UI tests `RhoUITests`, which drive the ordinary app: the test runner starts rho-ui-core's fake daemon behind its fake bridge on 127.0.0.1, and the app pairs with it and connects over a real socket.
+
+The screens are in `apple/Rho/Sources/Screens`. Launched with `-mockup all`, a Debug build opens to a catalog of their states on fixture data (`apple/Rho/Sources/Mockups`), which Xcode previews too; `-mockup <name>` opens one. A pull request that changes a screen shows it in screenshots: to shoot every state in light and dark, at the default and an accessibility text size, in the iOS 26.5 Simulator:
 
 ```bash
 scripts/shoot-mockups.sh <out dir> [name-prefix ...]

@@ -1,0 +1,158 @@
+import Foundation
+import OSLog
+import RhoMobileCore
+
+/// A paired machine as the app keeps it: everything but its token, which
+/// the Keychain keeps under `id` (`TokenKeychain`).
+struct SavedMachine: Codable, Hashable {
+    /// The core's `Machine.id`, which the app made when it paired.
+    let id: String
+    /// What its pairing string named it.
+    var label: String
+    /// Its bridge's address.
+    var address: String
+}
+
+/// The machines the app has paired, in the order it paired them: each one's
+/// ID, name and address in a file in Application Support, its token in the
+/// Keychain. A token never goes to the file.
+enum MachineBook {
+    private static let file = URL.applicationSupportDirectory.appending(path: "machines.json")
+    private static let log = Logger(subsystem: "com.matthewyjiang.rho", category: "machines")
+
+    /// The machines kept, each with what to connect it with: its token, or
+    /// why there is none to read. Without a file, as after the app was
+    /// deleted, whose Keychain items iOS keeps, no token is kept either. A
+    /// file that reads but doesn't decode, as one a later version wrote, is
+    /// set aside and counts as none, so pairing can start over; one that
+    /// doesn't read, as before the first unlock, shows nothing.
+    static func load() -> [(SavedMachine, Token)] {
+        let machines: [SavedMachine]
+        do {
+            guard let read = try read() else {
+                forgetOldTokens()
+                return []
+            }
+            machines = read
+        } catch is DecodingError {
+            log.error("the machines file doesn't decode; setting it aside")
+            do {
+                try setAside()
+                forgetOldTokens()
+            } catch {
+                log.error("setting the machines file aside failed: \(String(describing: error), privacy: .public)")
+            }
+            return []
+        } catch {
+            log.error("the machines don't load: \(String(describing: error), privacy: .public)")
+            return []
+        }
+        return machines.map { machine in
+            do throws(KeychainFailure) {
+                guard let token = try TokenKeychain.token(for: machine.id) else { return (machine, .refused(.noToken)) }
+                return (machine, .kept(token))
+            } catch {
+                return (machine, .refused(.keychain(error.keychainError)))
+            }
+        }
+    }
+
+    /// Fails when the machines file doesn't read, which `keep` won't write
+    /// over: before a one-time code is spent on a machine it can't keep.
+    static func checkReadable() throws {
+        _ = try read()
+    }
+
+    private static func forgetOldTokens() {
+        do {
+            try TokenKeychain.deleteAll()
+        } catch {
+            log.error("forgetting old tokens failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// A kept machine's token, or why the app has none for it.
+    enum Token {
+        case kept(String)
+        case refused(BridgeRefusal)
+    }
+
+    /// Keeps the machine `paired` names, with its token. One paired before
+    /// at the same address keeps its ID and place, and takes the new name
+    /// and token.
+    static func keep(_ paired: PairedMachine) throws -> SavedMachine {
+        // A file that doesn't read isn't written over.
+        var machines = try read() ?? []
+        let index = machines.firstIndex { $0.address == paired.address }
+        let machine = SavedMachine(id: index.map { machines[$0].id } ?? UUID().uuidString, label: paired.name, address: paired.address)
+        // One that doesn't read is as good as none.
+        let before = try? TokenKeychain.token(for: machine.id)
+        try TokenKeychain.save(paired.token, for: machine.id)
+        if let index {
+            machines[index] = machine
+        } else {
+            machines.append(machine)
+        }
+        do {
+            try write(machines)
+        } catch {
+            // No token under a new ID, which nothing would reuse; a known
+            // machine's token before, if it had one that read, else the
+            // new one, for the same address.
+            if index == nil {
+                try? TokenKeychain.delete(machine.id)
+            } else if let before {
+                try? TokenKeychain.save(before, for: machine.id)
+            }
+            throw error
+        }
+        return machine
+    }
+
+    /// Forgets machine `id` and its token, each whatever becomes of the
+    /// other.
+    static func forget(_ id: String) {
+        do {
+            try write((read() ?? []).filter { $0.id != id })
+        } catch {
+            log.error("forgetting a machine failed: \(String(describing: error), privacy: .public)")
+        }
+        do {
+            try TokenKeychain.delete(id)
+        } catch {
+            log.error("forgetting a machine's token failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    #if DEBUG
+    /// Forgets every machine and token: for the UI tests, which each start
+    /// with none (`-forget-machines YES`).
+    static func forgetAll() {
+        try? TokenKeychain.deleteAll()
+        try? FileManager.default.removeItem(at: file)
+    }
+    #endif
+
+    /// The machines in the file, or nil when there is none.
+    private static func read() throws -> [SavedMachine]? {
+        let data: Data
+        do {
+            data = try Data(contentsOf: file)
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
+        return try JSONDecoder().decode([SavedMachine].self, from: data)
+    }
+
+    /// Sets the machines file aside as `machines.unreadable.json`.
+    private static func setAside() throws {
+        let aside = file.deletingLastPathComponent().appending(path: "machines.unreadable.json")
+        try? FileManager.default.removeItem(at: aside)
+        try FileManager.default.moveItem(at: file, to: aside)
+    }
+
+    private static func write(_ machines: [SavedMachine]) throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(machines).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+}

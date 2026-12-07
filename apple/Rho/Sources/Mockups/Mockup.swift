@@ -32,8 +32,17 @@ struct Mockup: Identifiable {
     static let pair = [
         Mockup(id: "01-pair-empty", seed: Seed(sheet: .pairMachine(PairView.Start())), change: nothingPaired),
         Mockup(id: "01-pair-pasted", seed: Seed(sheet: .pairMachine(PairView.Start(code: pairingCode))), change: nothingPaired),
-        Mockup(id: "01-pair-used", seed: Seed(sheet: .pairMachine(PairView.Start(code: pairingCode, refusal: .used))), change: nothingPaired),
-        Mockup(id: "01-pair-expired", seed: Seed(sheet: .pairMachine(PairView.Start(code: pairingCode, refusal: .expired))), change: nothingPaired),
+        Mockup(id: "01-pair-used", seed: Seed(sheet: .pairMachine(PairView.Start(code: pairingCode, problem: .refused(.Used)))), change: nothingPaired),
+        Mockup(id: "01-pair-expired", seed: Seed(sheet: .pairMachine(PairView.Start(code: pairingCode, problem: .refused(.Expired)))), change: nothingPaired),
+        Mockup(id: "01-pair-pairing", seed: Seed(sheet: .pairMachine(PairView.Start(code: pairingCode, pairing: true))), change: nothingPaired),
+        Mockup(id: "01-pair-unreachable", seed: Seed(sheet: .pairMachine(PairView.Start(
+            code: pairingCode,
+            problem: .refused(.Failed(message: "couldn't reach the bridge at wss://workstation.tail1234.ts.net/ws: Connection refused (os error 61)"))
+        ))), change: nothingPaired),
+        Mockup(id: "01-pair-not-kept", seed: Seed(sheet: .pairMachine(PairView.Start(
+            code: pairingCode,
+            problem: .notKept("A required entitlement isn't present.")
+        ))), change: nothingPaired),
     ]
 
     // MARK: 2. Machines
@@ -52,6 +61,7 @@ struct Mockup: Identifiable {
             canPush: true
         ),
         MachineSummary(id: "pi", label: "pi", address: "ws://100.80.1.9:8767/ws", state: .failed(failure: .failed("Connection refused (os error 61)")), canPush: true),
+        MachineSummary(id: "mini", label: "mac-mini", address: "wss://mac-mini.tail1234.ts.net/ws", state: .failed(failure: .refused(.noToken)), canPush: true),
     ]
 
     static let machines = [
