@@ -2,7 +2,8 @@
 //! ([`crate::Client::next_event`]), and its errors.
 
 use rho_ui_core::{
-    BridgeRefusal, ConnectionFailure, DaemonError, KeychainError, LocalNetwork, RestartCost,
+    BridgeRefusal, CertificateProblem, ConnectionFailure, DaemonError, KeychainError, LocalNetwork,
+    RestartCost,
 };
 
 use crate::{
@@ -133,8 +134,9 @@ pub enum ConnectionFailure {
     /// The daemon refused the app for speaking a newer protocol: the app
     /// must be updated, or restarted if it was updated while it ran.
     NewerDaemon,
-    /// The machine's bridge refused the app, or the app didn't send it the
-    /// token: what the user fixes in the machine's settings.
+    /// The machine's bridge refused the app, the app didn't send it the
+    /// token, or the OS refused the bridge's certificate: what the user
+    /// fixes ([`BridgeRefusal`]).
     Refused(BridgeRefusal),
     /// The daemon restarted, as the app expected, but didn't answer again
     /// in time; why the last try failed, in rho's or ssh's words.
@@ -162,7 +164,9 @@ pub struct RestartCost {
 }
 
 /// Why rho-ui didn't connect to a bridge, or the bridge refused it: each is
-/// something the user fixes in a field of their own.
+/// the user's to fix, in the machine's settings or, for a certificate, on
+/// the bridge or in the OS's trust settings; trying again as it is won't
+/// help.
 #[uniffi::remote(Enum)]
 pub enum BridgeRefusal {
     /// The bridge answered 401: it doesn't know the token, or it was
@@ -189,11 +193,42 @@ pub enum BridgeRefusal {
         /// The address's host.
         host: String,
     },
+    /// The OS refused the certificate `wss://` met, as it checks a
+    /// browser's.
+    Certificate {
+        /// The address's host.
+        host: String,
+        /// What is wrong with it.
+        problem: CertificateProblem,
+    },
     /// The keychain keeps no token for the machine. Never for a token
     /// the app hands in (`BridgeTarget::with_token`).
     NoToken,
     /// The keychain couldn't be read.
     Keychain(KeychainError),
+}
+
+/// Why the OS refused a bridge's certificate
+/// ([`BridgeRefusal::Certificate`]). Its `Display` ends a sentence about
+/// the certificate.
+#[uniffi::remote(Enum)]
+pub enum CertificateProblem {
+    /// No CA the OS trusts signed it, as with a self-signed one the user
+    /// hasn't trusted.
+    UnknownIssuer,
+    /// It doesn't name the address's host.
+    WrongName,
+    /// Its validity ended.
+    Expired,
+    /// Its validity hasn't begun, or this machine's clock is behind.
+    NotYetValid,
+    /// Its CA revoked it.
+    Revoked,
+    /// The bridge sent none.
+    Missing,
+    /// Another reason, in the OS's or the TLS library's words, as macOS
+    /// gives a certificate it doesn't trust.
+    Other(String),
 }
 
 /// Why the keychain couldn't be used.

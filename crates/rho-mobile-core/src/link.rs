@@ -20,7 +20,7 @@ use std::{sync::Arc, time::Duration};
 
 use rho_ui_core::{
     Circumstances, ConnectionFailure, Daemon, DaemonError, DaemonEvent, DaemonEvents, DaemonTarget,
-    CONNECT_TIMEOUT, REDIAL_WAIT,
+    Redial, CONNECT_TIMEOUT, REDIAL_WAIT,
 };
 use tokio::{sync::mpsc, time::Instant};
 
@@ -158,9 +158,10 @@ async fn suspended(
 }
 
 /// Connects to `target`, trying again as each try ends, at most every
-/// `wait`, while the network fails it (rho-ui-core's
-/// [`DaemonError::is_network_failure`]), until `deadline`, if any. Any
-/// other failure ends it.
+/// `wait`, while the network fails it (rho-ui-core's [`Redial::Again`]),
+/// until `deadline`, if any. Any other failure ends it: with no stalled
+/// link kept beside a fresh one, [`Redial::Stop`] and [`Redial::Cut`] end
+/// it alike.
 async fn dial(
     target: &DaemonTarget,
     wait: Duration,
@@ -172,7 +173,7 @@ async fn dial(
             // Counts from now, while the try runs.
             let pause = tokio::time::sleep(wait);
             match Daemon::connect_running(target.clone()).await {
-                Err(error) if error.is_network_failure() => {
+                Err(error) if error.redial() == Redial::Again => {
                     last = Some(error);
                     pause.await;
                 }
@@ -257,7 +258,9 @@ mod tests {
         let started = Instant::now();
         let dialed = dial(&target, REDIAL_WAIT, Some(started + FIRST_CONNECT_DEADLINE)).await;
         assert!(
-            dialed.as_ref().is_err_and(DaemonError::is_network_failure),
+            dialed
+                .as_ref()
+                .is_err_and(|error| error.redial() == Redial::Again),
             "{:?}",
             dialed.map(|(daemon, _)| daemon)
         );
