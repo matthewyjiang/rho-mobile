@@ -10,6 +10,7 @@ struct SessionView: View {
     @State private var draft: String
     @FocusState private var composing: Bool
     @State private var folds: Folds
+    @State private var position = ScrollPosition(edge: .bottom)
     /// What the screen opens with, once: the keyboard up, and the first
     /// card's text and sheet.
     private let focusComposer: Bool
@@ -41,10 +42,13 @@ struct SessionView: View {
             .padding(.horizontal)
             .padding(.vertical, 8)
         }
-        // Opens at the newest rows and keeps them in view as rows grow. M5
-        // follows the bottom only while it shows, and keeps a fold the user
-        // opens in place.
+        // Keeps the newest rows in view as rows grow. M5 follows the bottom
+        // only while it shows, and keeps a fold the user opens in place.
         .defaultScrollAnchor(.bottom)
+        // Opens at the newest rows, once they're laid out: the anchor alone
+        // stops short when the text is large.
+        .scrollPosition($position)
+        .task { position.scrollTo(edge: .bottom) }
         .scrollDismissesKeyboard(.interactively)
         .scrollEdgeEffectStyle(.hard, for: .top)
         .safeAreaBar(edge: .top) {
