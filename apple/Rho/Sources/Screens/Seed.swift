@@ -38,6 +38,7 @@ struct CardSeed {
     let input: UInt64
     var text = ""
     var questionsOpen = false
-    /// The answer whose reason is being typed, waiting for its confirm.
-    var denying: String?
+    /// Whether the reason for the answer it goes with is open, waiting for
+    /// its confirm.
+    var reasonOpen = false
 }

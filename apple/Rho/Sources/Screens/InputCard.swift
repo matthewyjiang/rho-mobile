@@ -6,17 +6,22 @@ import SwiftUI
 /// request only the desktop answers.
 struct InputCard: View {
     let input: InputPrompt
-    /// The text box's text: a denial's reason, or the secret.
+    /// The text box's text: a denial's reason, a plan's feedback, or the
+    /// secret.
     @State var text = ""
     @State var questionsOpen = false
-    /// The answer whose reason is being typed, waiting for its confirm.
-    @State var denying: String?
+    /// Whether the reason for the answer it goes with is open, waiting for
+    /// its confirm.
+    @State var reasonOpen = false
     let answer: (InputReply) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label {
-                Markdown(text: input.title).fontWeight(.semibold)
+                // As is, as the desktop shows it: the title quotes the
+                // command or tool to approve, and Markdown in it could hide
+                // part of what runs.
+                Text(input.title).fontWeight(.semibold)
             } icon: {
                 Image(systemName: icon).foregroundStyle(Color.rhoNeedsYou)
             }
@@ -48,7 +53,7 @@ struct InputCard: View {
     @ViewBuilder private var form: some View {
         switch input.form {
         case let .choices(choices, textHint):
-            Choices(choices: choices, textHint: textHint, enter: input.textEnter, text: $text, denying: $denying) { id in
+            Choices(choices: choices, textHint: textHint, enter: input.textEnter, text: $text, reasonOpen: $reasonOpen) { id in
                 answer(.choice(id: id, text: text))
             }
         case let .questions(reason, questions):
@@ -68,12 +73,13 @@ struct InputCard: View {
                     answer(.questions(answers: answers))
                 }
             }
-        case let .secret(name, _):
+        case let .secret(name, reason):
+            if let reason {
+                Markdown(text: reason).font(.subheadline)
+            }
             SecureField(name, text: $text)
                 .textContentType(.password)
-                .padding(.horizontal, 12)
-                .frame(minHeight: touchTarget)
-                .background(.fill.tertiary, in: .capsule)
+                .fieldBox()
             HStack {
                 Button("Decline", role: .destructive) { answer(.decline) }
                     .buttonStyle(.glass)
@@ -102,29 +108,29 @@ private struct Choices: View {
     let choices: [InputOption]
     let textHint: String?
     /// The answer the text is a reason for, if it goes with one alone.
-    let enter: String?
+    let enter: InputOption?
     @Binding var text: String
-    /// The answer whose reason is being typed, waiting for its confirm.
-    @Binding var denying: String?
+    /// Whether `enter`'s reason is open, waiting for its confirm.
+    @Binding var reasonOpen: Bool
     let pick: (String) -> Void
     @FocusState private var typing: Bool
 
     var body: some View {
         VStack(spacing: 8) {
-            if let id = denying, let reason = choices.first(where: { $0.id == id }) {
+            if reasonOpen, let enter {
                 // The field appears with the confirm, so it takes focus then.
                 field.onAppear { typing = true }
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { confirm(reason) }
-                    VStack(spacing: 8) { confirm(reason) }
+                    HStack(spacing: 8) { confirm(enter) }
+                    VStack(spacing: 8) { confirm(enter) }
                 }
             } else {
                 if enter == nil { field }
                 ForEach(choices, id: \.id) { choice in
-                    if choice.id == enter {
-                        wide(choice.label, role: .destructive) { denying = choice.id }
-                        .buttonStyle(.glass)
-                        .tint(Color.rhoDanger)
+                    if choice.id == enter?.id {
+                        wide(choice.label, role: .destructive) { reasonOpen = true }
+                            .buttonStyle(.glass)
+                            .tint(Color.rhoDanger)
                     } else if choice.id == prominent {
                         wide(choice.label) { pick(choice.id) }.buttonStyle(.glassProminent)
                     } else {
@@ -146,7 +152,7 @@ private struct Choices: View {
     @ViewBuilder private func confirm(_ reason: InputOption) -> some View {
         wide("Cancel") {
             text = ""
-            denying = nil
+            reasonOpen = false
         }
         .buttonStyle(.glass)
         wide(reason.label, role: .destructive) { pick(reason.id) }
@@ -154,8 +160,7 @@ private struct Choices: View {
             .tint(Color.rhoDanger)
     }
 
-    /// A text field that reads as one: left-aligned in a bordered box, not
-    /// a capsule like the buttons, and focused by a tap anywhere in it.
+    /// A text field focused by a tap anywhere in its box.
     @ViewBuilder private var field: some View {
         if let textHint {
             // A vertical field's own hint stays on one line: at AX2,
@@ -171,16 +176,9 @@ private struct Choices: View {
                     .lineLimit(1 ... 4)
                     .focused($typing)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            // Taller rather than cut short when the card is short of room.
-            .frame(minHeight: fieldHeight)
-            .fixedSize(horizontal: false, vertical: true)
+            .fieldBox()
             .contentShape(.rect)
             .onTapGesture { typing = true }
-            .background(.background, in: .rect(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.secondary.opacity(0.5)))
         }
     }
 

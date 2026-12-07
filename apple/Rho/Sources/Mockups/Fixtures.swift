@@ -151,6 +151,16 @@ enum Fixtures {
         forPerson: true
     )
 
+    /// A secret, as rho-ui-core words one: where it goes is the
+    /// description.
+    static let secret = InputPrompt(
+        id: 9,
+        title: "Secret GITHUB_TOKEN for github",
+        description: "GITHUB_TOKEN goes to the process github-mcp-server stdio",
+        form: .secret(name: "GITHUB_TOKEN", reason: "To read the open issues on `rho-ui`."),
+        forPerson: true
+    )
+
     static let flakyAsking = timeline(
         [
             .user(id: "u-flaky", text: "`redials_after_a_stall` fails about one run in ten on CI. Find out why and fix it."),

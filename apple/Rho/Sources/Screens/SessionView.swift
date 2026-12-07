@@ -70,7 +70,7 @@ struct SessionView: View {
                     let seed = card?.input == input.id ? card : nil
                     InputCard(
                         input: input, text: seed?.text ?? "", questionsOpen: seed?.questionsOpen ?? false,
-                        denying: seed?.denying
+                        reasonOpen: seed?.reasonOpen ?? false
                     ) { reply in
                         store.answer(key, input: input.id, reply)
                     }

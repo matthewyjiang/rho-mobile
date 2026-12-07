@@ -46,6 +46,11 @@ struct Mockup: Identifiable {
         MachineSummary(id: "build", label: "build", address: "wss://build.tail1234.ts.net/ws", state: .failed(failure: .newerDaemon), canPush: true),
         MachineSummary(id: "old", label: "old-mini", address: "wss://old-mini.tail1234.ts.net/ws", state: .failed(failure: .olderDaemon(cost: nil)), canPush: true),
         MachineSummary(id: "home", label: "home", address: "ws://192.168.1.20:8767/ws", state: .failed(failure: .refused(.untrusted(host: "192.168.1.20", network: nil))), canPush: true),
+        MachineSummary(
+            id: "vault", label: "vault", address: "wss://vault.lan/ws",
+            state: .failed(failure: .refused(.certificate(host: "vault.lan", problem: .other("“vault.lan” certificate is not trusted: -67843")))),
+            canPush: true
+        ),
         MachineSummary(id: "pi", label: "pi", address: "ws://100.80.1.9:8767/ws", state: .failed(failure: .failed("Connection refused (os error 61)")), canPush: true),
     ]
 
@@ -101,8 +106,11 @@ struct Mockup: Identifiable {
     static let denyReason = CardSeed(
         input: Fixtures.approval.id,
         text: "Run it 50 times, not once",
-        denying: Fixtures.approval.textEnter
+        reasonOpen: true
     )
+
+    /// The flaky session asking for a secret instead.
+    static let secreting: @MainActor (Store) -> Void = { $0.timelines[Fixtures.flaky]?.inputs = [Fixtures.secret] }
 
     /// The flaky session asking to carry out its plan instead.
     static let planning: @MainActor (Store) -> Void = { $0.timelines[Fixtures.flaky]?.inputs = [Fixtures.planApproval] }
@@ -111,6 +119,7 @@ struct Mockup: Identifiable {
         Mockup(id: "05-approval", path: [flaky]),
         Mockup(id: "05-approval-deny-reason", path: [flaky], seed: Seed(card: denyReason)),
         Mockup(id: "05-plan", path: [flaky], change: planning),
+        Mockup(id: "05-secret", path: [flaky], change: secreting),
     ]
 
     // MARK: 6. Questions

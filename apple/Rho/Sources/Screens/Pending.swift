@@ -76,10 +76,10 @@ extension InputPrompt {
     /// doesn't carry it yet, so until M4 adds it to `InputForm.choices`
     /// this reads it from the forms rho-ui-core makes: an approval is the
     /// one with an accepting answer.
-    var textEnter: String? {
+    var textEnter: InputOption? {
         guard case let .choices(choices, textHint) = form, textHint != nil,
               choices.contains(where: { $0.kind == .accept })
         else { return nil }
-        return choices.first { $0.kind == .reject }?.id
+        return choices.first { $0.kind == .reject }
     }
 }

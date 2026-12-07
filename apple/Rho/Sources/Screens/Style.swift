@@ -178,3 +178,19 @@ let touchTarget: CGFloat = 44
 
 /// A text field's minimum, as tall as a large glass button beside it.
 let fieldHeight: CGFloat = touchTarget + 6
+
+extension View {
+    /// A text field's box on a card: left-aligned in a bordered rounded
+    /// rectangle, so it reads as a field rather than a capsule like the
+    /// buttons, and taller rather than cut short when the card is short of
+    /// room.
+    func fieldBox() -> some View {
+        frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(minHeight: fieldHeight)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(.background, in: .rect(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.secondary.opacity(0.5)))
+    }
+}
