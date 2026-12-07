@@ -38,4 +38,6 @@ struct CardSeed {
     let input: UInt64
     var text = ""
     var questionsOpen = false
+    /// Whether Deny was tapped, where the reason opens from it.
+    var denying = false
 }

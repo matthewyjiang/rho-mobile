@@ -7,8 +7,7 @@ struct RhoApp: App {
             #if DEBUG
             MockupCatalog()
             #else
-            // The screens are wired in M4 and M5, once their mockups are
-            // approved.
+            // The screens open here once M4 and M5 wire them to the Client.
             Text("rho")
             #endif
         }

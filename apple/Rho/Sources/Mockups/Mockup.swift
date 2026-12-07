@@ -9,6 +9,7 @@ struct Mockup: Identifiable {
     let id: String
     var path: [Route] = []
     var seed = Seed()
+    var approval = ApprovalLayout.reasonOnDeny
     /// A screen iOS draws, composed, in place of the app.
     var system: SystemScreen?
     /// What the fixtures' store changes for this state.
@@ -97,9 +98,16 @@ struct Mockup: Identifiable {
 
     static let flaky = Route.session(Fixtures.flaky)
 
+    /// A reason typed to deny with.
+    static func denyReason(denying: Bool) -> CardSeed {
+        CardSeed(input: Fixtures.approval.id, text: "Run it 50 times, not once", denying: denying)
+    }
+
     static let approval = [
-        Mockup(id: "05-approval", path: [flaky]),
-        Mockup(id: "05-approval-deny-reason", path: [flaky], seed: Seed(card: CardSeed(input: Fixtures.approval.id, text: "Run it 50 times, not once"))),
+        Mockup(id: "05-approval-a", path: [flaky]),
+        Mockup(id: "05-approval-a-deny-reason", path: [flaky], seed: Seed(card: denyReason(denying: true))),
+        Mockup(id: "05-approval-b", path: [flaky], approval: .reasonShown),
+        Mockup(id: "05-approval-b-deny-reason", path: [flaky], seed: Seed(card: denyReason(denying: false)), approval: .reasonShown),
     ]
 
     // MARK: 6. Questions
@@ -178,6 +186,7 @@ struct MockupHost: View {
         case nil:
             AppRoot(path: mockup.path, seed: mockup.seed)
                 .environment(store)
+                .environment(\.approvalLayout, mockup.approval)
         }
     }
 }
@@ -186,7 +195,7 @@ struct MockupHost: View {
 #Preview("Offline") { MockupHost(mockup: .named("03-list-offline")!) }
 #Preview("Session streaming") { MockupHost(mockup: .named("04-session-streaming")!) }
 #Preview("Session done") { MockupHost(mockup: .named("04-session-done")!) }
-#Preview("Approval") { MockupHost(mockup: .named("05-approval")!) }
+#Preview("Approval") { MockupHost(mockup: .named("05-approval-a")!) }
 #Preview("Questions") { MockupHost(mockup: .named("06-questions-multi")!) }
 #Preview("Devices") { MockupHost(mockup: .named("07-devices")!) }
 #Preview("Pair") { MockupHost(mockup: .named("01-pair-used")!) }

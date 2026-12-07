@@ -68,7 +68,10 @@ struct SessionView: View {
             VStack(spacing: 8) {
                 if let input = timeline.inputs.first(where: \.forPerson), !composing {
                     let seed = card?.input == input.id ? card : nil
-                    InputCard(input: input, text: seed?.text ?? "", questionsOpen: seed?.questionsOpen ?? false) { reply in
+                    InputCard(
+                        input: input, text: seed?.text ?? "", questionsOpen: seed?.questionsOpen ?? false,
+                        denying: seed?.denying ?? false
+                    ) { reply in
                         store.answer(key, input: input.id, reply)
                     }
                     // Each request is its own card: nothing typed for one
