@@ -1,0 +1,52 @@
+import SwiftUI
+
+/// What a transcript has open. As on the desktop, everything starts
+/// folded: a finished turn's working, a work row's steps, a step's details.
+struct Folds: Hashable {
+    var open: Set<Fold> = []
+
+    /// Whether `fold` is open, as a binding.
+    subscript(_ fold: Fold) -> Bool {
+        get { open.contains(fold) }
+        set { if newValue { open.insert(fold) } else { open.remove(fold) } }
+    }
+}
+
+/// Something in a transcript that opens: rho-ui's `Fold`, with turns.
+enum Fold: Hashable {
+    /// A finished turn's working, by turn index.
+    case turn(Int)
+    /// A work row's steps, by row index.
+    case row(Int)
+    /// A step's details, by its row's index and its place in the row.
+    case step(row: Int, step: Int)
+}
+
+/// What opens or folds something in a transcript, by tapping its line.
+struct FoldButton<Label: View>: View {
+    @Binding var open: Bool
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        Button {
+            withAnimation(.snappy) { open.toggle() }
+        } label: {
+            label
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(open ? "Open" : "Folded")
+    }
+}
+
+/// The chevron of something that opens: right when folded, down when open.
+struct Chevron: View {
+    let open: Bool
+
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.caption.weight(.semibold))
+            .rotationEffect(.degrees(open ? 90 : 0))
+            .foregroundStyle(.tertiary)
+            .accessibilityHidden(true)
+    }
+}
