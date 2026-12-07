@@ -136,8 +136,27 @@ enum Fixtures {
                 InputOption(id: "allow-session", label: "Allow for this session", kind: .other),
                 InputOption(id: "deny", label: "Deny", kind: .reject),
             ],
-            textHint: "Reason to deny (optional)"
+            text: TextBox(hint: "Reason to deny (optional)", enter: "deny")
         ),
+        forPerson: true
+    )
+
+    /// An approval of a long command, as agents write heredocs: the title
+    /// quotes it whole.
+    static let longApproval = InputPrompt(
+        id: 10,
+        title: """
+        Run `python3 - <<'EOF'
+        import json, pathlib
+        runs = [json.loads(line) for line in pathlib.Path("target/nextest/ci.jsonl").read_text().splitlines()]
+        flaky = [r for r in runs if r["name"].endswith("redials_after_a_stall") and r["status"] == "fail"]
+        print(len(flaky), "of", len(runs), "runs failed")
+        for r in flaky[:5]:
+            print(r["duration"], r["stdout"][-200:])
+        EOF`?
+        """,
+        description: nil,
+        form: approval.form,
         forPerson: true
     )
 
@@ -146,14 +165,21 @@ enum Fixtures {
     static let planApproval = InputPrompt(
         id: 8,
         title: "Carry out this plan?",
-        description: "Wait on the `Stalled` event instead of a fixed 5 s, then run `redials_after_a_stall` 50 times.",
+        description: """
+        The test waits a fixed 5 s for the stall, but the heartbeat declares one 7 s after the last frame, so a slow runner ends the wait first.
+
+        1. In `daemon/tests.rs`, wait on the `Stalled` event instead of the clock, with a 30 s ceiling so a real hang still fails.
+        2. Drop the `sleep(5s)` and the retry loop around it.
+        3. Run `cargo test -p rho-ui-core redials_after_a_stall` 50 times in a row.
+        4. If any run fails, stop and report the seed and the log; otherwise run the whole `daemon` suite once.
+        """,
         form: .choices(
             choices: [
                 InputOption(id: "approve-auto", label: "Approve in Auto", kind: .other),
-                InputOption(id: "approve-allow-edits", label: "Approve in Allow edits", kind: .other),
+                InputOption(id: "approve-allow_edits", label: "Approve in Allow edits", kind: .other),
                 InputOption(id: "keep-planning", label: "Keep planning", kind: .reject),
             ],
-            textHint: "Feedback (optional)"
+            text: TextBox(hint: "Feedback (optional)", enter: nil)
         ),
         forPerson: true
     )
@@ -225,7 +251,7 @@ enum Fixtures {
             multiple: false, takesText: true, required: true, suggested: ["rust"]
         ),
         QuestionPrompt(
-            id: "checks", prompt: "Which checks should CI run?", header: nil, help: nil,
+            id: "checks", prompt: "Which checks should CI run?", header: nil, help: "Each runs on every push.",
             choices: [
                 QuestionOption(value: "fmt", label: "Format", description: nil),
                 QuestionOption(value: "clippy", label: "Lints", description: nil),
@@ -279,8 +305,7 @@ enum Fixtures {
             devices: devices(),
             pairings: [workstation: pairing()],
             clock: now,
-            offersDevices: true,
-            offersAnswers: true
+            offersDevices: true
         )
     }
 }

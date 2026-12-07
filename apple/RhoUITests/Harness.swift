@@ -57,4 +57,33 @@ extension XCTestCase {
             RunLoop.current.run(until: .now.addingTimeInterval(0.1))
         }
     }
+
+    /// Launches the app, pairs it with `fake`, and opens session "first"
+    /// (`s1`) once it is followed.
+    func follow(_ fake: FakeMachine) -> XCUIApplication {
+        let app = launch(forgetting: true)
+        pair(app, fake.pairing(name: "devbox"), pasting: true)
+        openSession(app, titled: "first")
+        eventually("the session is followed") { fake.followers(session: "s1") == 1 }
+        return app
+    }
+
+    /// Opens the session titled `title` from the session list.
+    func openSession(_ app: XCUIApplication, titled title: String) {
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: wait), "\(title) is listed: \(app.debugDescription)")
+        row.tap()
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: wait), "the session opened")
+    }
+
+    /// Types `text` in the composer and sends it.
+    func send(_ app: XCUIApplication, _ text: String) {
+        let composer = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: wait), "the composer")
+        composer.tap()
+        composer.typeText(text)
+        let send = app.buttons["Send"]
+        XCTAssertTrue(send.isEnabled, "connected, it sends")
+        send.tap()
+    }
 }

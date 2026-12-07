@@ -58,9 +58,7 @@ struct PairView: View {
                     .disabled(pairing)
                 } footer: {
                     if let problem {
-                        Label(problem.line, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(Color.rhoDanger)
-                            .font(.subheadline)
+                        ProblemLabel(problem.line)
                     }
                 }
             }

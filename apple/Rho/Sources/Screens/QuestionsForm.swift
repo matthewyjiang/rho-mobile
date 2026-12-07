@@ -3,19 +3,30 @@ import SwiftUI
 
 /// A questionnaire (`InputForm.questions`), as a sheet: one section per
 /// question, its choices as rows that check, and its own answer where it
-/// takes one. Send answers them together.
+/// takes one. Send answers them together; the sheet goes with its card
+/// once the request closes, and stays, saying why, if the answer didn't
+/// land.
 struct QuestionsForm: View {
     let reason: String?
     let questions: [QuestionPrompt]
+    /// Whether the answer is on its way.
+    let sending: Bool
+    /// Why the last answer didn't land, in rho's words.
+    let problem: String?
     let send: ([String: [String]]) -> Void
 
     @State private var picked: [String: Set<String>] = [:]
     @State private var own: [String: String] = [:]
     @Environment(\.dismiss) private var dismiss
 
-    init(reason: String?, questions: [QuestionPrompt], send: @escaping ([String: [String]]) -> Void) {
+    init(
+        reason: String?, questions: [QuestionPrompt], sending: Bool, problem: String?,
+        send: @escaping ([String: [String]]) -> Void
+    ) {
         self.reason = reason
         self.questions = questions
+        self.sending = sending
+        self.problem = problem
         self.send = send
         // What the agent suggests starts picked.
         _picked = State(initialValue: Dictionary(uniqueKeysWithValues: questions.map { ($0.id, Set($0.suggested)) }))
@@ -24,6 +35,9 @@ struct QuestionsForm: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let problem {
+                    Section { ProblemLabel(problem) }
+                }
                 if let reason {
                     Section { Markdown(text: reason).foregroundStyle(.secondary) }
                 }
@@ -46,9 +60,12 @@ struct QuestionsForm: View {
                                 .foregroundStyle(.primary)
                                 .textCase(nil)
                         }
+                    } footer: {
+                        if let help = question.help { Text(help) }
                     }
                 }
             }
+            .disabled(sending)
             .navigationTitle(questions.count == 1 ? "Question" : "\(questions.count) questions")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -56,11 +73,12 @@ struct QuestionsForm: View {
                     Button("Close", systemImage: "xmark") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Send", systemImage: "checkmark") {
-                        send(answers)
-                        dismiss()
+                    if sending {
+                        ProgressView().accessibilityLabel("Sending")
+                    } else {
+                        Button("Send", systemImage: "checkmark") { send(answers) }
+                            .disabled(!complete)
                     }
-                    .disabled(!complete)
                 }
             }
         }
