@@ -27,7 +27,7 @@ struct LockScreenMockup: View {
         ZStack(alignment: .top) {
             Wallpaper()
             VStack(spacing: 0) {
-                Text(Mockup.now, format: .dateTime.weekday(.wide).month(.wide).day())
+                Text(Fixtures.now, format: .dateTime.weekday(.wide).month(.wide).day())
                     .font(.title3.weight(.semibold))
                     .padding(.top, 64)
                 Text("9:41")

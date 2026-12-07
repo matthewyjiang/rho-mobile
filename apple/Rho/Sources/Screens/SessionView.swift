@@ -25,20 +25,24 @@ struct SessionView: View {
 
     private var row: SessionRow? { store.row(key) }
     private var timeline: SessionTimeline {
-        store.timelines[key] ?? SessionTimeline(rows: [], turns: [], inputs: [], state: .idle, since: nil)
+        store.timelines[key] ?? SessionTimeline(rows: [], turns: [], inputs: [], state: .idle, running: nil)
     }
     private var machine: MachineSummary? { store.machine(key.machine) }
     private var connected: Bool { machine?.state.isConnected ?? false }
 
     var body: some View {
         ScrollView {
+            // Not lazy: a lazy stack guesses the heights of rows it hasn't
+            // built, so the transcript opened short of its bottom. M5 revisits
+            // this for long sessions.
             VStack(alignment: .leading, spacing: 12) {
                 TranscriptView(timeline: timeline, folds: $folds, took: { store.turnTimes[$0] }, now: store.now)
             }
             .padding(.horizontal)
             .padding(.vertical, 8)
         }
-        .defaultScrollAnchor(.bottom)
+        // Opens at the newest rows; opening a fold leaves what's above in place.
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
         .scrollDismissesKeyboard(.interactively)
         .scrollEdgeEffectStyle(.hard, for: .top)
         .safeAreaBar(edge: .top) {
@@ -99,10 +103,9 @@ struct SessionView: View {
         return [row.project, label].compactMap(\.self).joined(separator: " · ")
     }
 
-    private var running: Bool { timeline.running }
-
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        let running = timeline.running != nil
+        return HStack(alignment: .bottom, spacing: 8) {
             TextField(running ? "Steer" : "Ask Rho to do something", text: $draft, axis: .vertical)
                 .lineLimit(1 ... 6)
                 .focused($composing)

@@ -15,13 +15,10 @@ struct Mockup: Identifiable {
     var change: @MainActor (Store) -> Void = { _ in }
 
     @MainActor func store() -> Store {
-        let store = Fixtures.store(now: Self.now)
+        let store = Fixtures.store()
         change(store)
         return store
     }
-
-    /// One fixed clock, so every shot says the same ages.
-    static let now = Date(timeIntervalSince1970: 1_796_550_000)
 
     static let all: [Mockup] = pair + machines + list + session + approval + questions + devices + notification + connection
 
@@ -29,7 +26,7 @@ struct Mockup: Identifiable {
 
     // MARK: 1. Pair
 
-    static let pairingCode = Fixtures.pairing(now: now).pairing
+    static let pairingCode = Fixtures.pairing().pairing
     static let nothingPaired: @MainActor (Store) -> Void = { $0.machines = []; $0.rows = [] }
 
     static let pair = [
@@ -62,8 +59,8 @@ struct Mockup: Identifiable {
     // MARK: 3. Session list
 
     static let list = [
-        Mockup(id: "03-list-section"),
-        Mockup(id: "03-list-section-filtered", seed: Seed(machineFilter: Fixtures.workstation)),
+        Mockup(id: "03-list"),
+        Mockup(id: "03-list-filtered", seed: Seed(machineFilter: Fixtures.workstation)),
         Mockup(id: "03-list-empty") { $0.rows = [] },
         Mockup(id: "03-list-no-machines", change: nothingPaired),
         Mockup(id: "03-list-offline") { store in
@@ -78,9 +75,11 @@ struct Mockup: Identifiable {
 
     static let done: @MainActor (Store) -> Void = { $0.timelines[Fixtures.tally] = Fixtures.tallyDone }
     /// The finished turn's working, open.
-    static let worked = Folds(turns: [1])
-    /// That, with its edits' row listed.
-    static let steps = Folds(turns: [1], rows: [Fixtures.tallyEdits])
+    static let worked = Folds(open: [.turn(Fixtures.tallyDone.turns.count - 1)])
+    /// Its last work row: the edits and the tests.
+    static let edits = Fixtures.tallyDone.rows.lastIndex { if case .work = $0 { true } else { false } }!
+    /// That row's steps listed.
+    static let steps = Folds(open: worked.open.union([.row(edits)]))
 
     static let session = [
         Mockup(id: "04-session-streaming", path: [tally]),
@@ -89,7 +88,7 @@ struct Mockup: Identifiable {
         Mockup(id: "04-session-worked", path: [tally], seed: Seed(folds: worked), change: done),
         Mockup(id: "04-session-steps", path: [tally], seed: Seed(folds: steps), change: done),
         Mockup(id: "04-session-step", path: [tally], seed: Seed(folds: Folds(
-            turns: steps.turns, rows: steps.rows, steps: [StepID(row: Fixtures.tallyEdits, step: 0)]
+            open: steps.open.union([.step(row: edits, step: 0)])
         )), change: done),
         Mockup(id: "04-session-keyboard", path: [tally], seed: Seed(draft: "Now add a --json flag", focusComposer: true), change: done),
     ]
@@ -150,7 +149,7 @@ struct Mockup: Identifiable {
         // The turn ended while the app was away, so it wasn't timed.
         Mockup(id: "09-resume-caught-up", path: [tally]) { store in
             done(store)
-            store.turnTimes["u-fix"] = nil
+            store.turnTimes[Fixtures.tallyFix] = nil
         },
     ]
 }
@@ -183,7 +182,7 @@ struct MockupHost: View {
     }
 }
 
-#Preview("Session list") { MockupHost(mockup: .named("03-list-section")!) }
+#Preview("Session list") { MockupHost(mockup: .named("03-list")!) }
 #Preview("Offline") { MockupHost(mockup: .named("03-list-offline")!) }
 #Preview("Session streaming") { MockupHost(mockup: .named("04-session-streaming")!) }
 #Preview("Session done") { MockupHost(mockup: .named("04-session-done")!) }

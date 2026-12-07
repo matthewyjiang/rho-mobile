@@ -95,19 +95,34 @@ final class Store {
         devices[machine]?.removeAll { $0.name == device }
     }
 
-    /// Sends a prompt, or steers the running turn: either opens a turn.
+    /// Sends a prompt, or steers the running turn: either opens a turn,
+    /// and a steer finishes the one it joins, as the daemon replays it.
     func send(_ text: String, to key: SessionKey) {
         guard var timeline = timelines[key] else { return }
+        endTurn(of: &timeline)
         let prompt = UInt32(timeline.rows.count)
         timeline.rows.append(.user(id: UUID().uuidString, text: text))
         timeline.turns.append(Turn(rows: RowSpan(start: prompt, end: prompt + 1), working: nil))
         timeline.state = .running
-        timeline.since = Int64(now.timeIntervalSince1970)
+        timeline.running = RunningTurn(turn: UInt32(timeline.turns.count - 1), since: Int64(now.timeIntervalSince1970))
         timelines[key] = timeline
     }
 
     func stop(_ key: SessionKey) {
-        timelines[key]?.state = .cancelled
+        guard var timeline = timelines[key] else { return }
+        endTurn(of: &timeline)
+        timeline.state = .cancelled
+        timelines[key] = timeline
+    }
+
+    /// Times the running turn, which ended now, under its prompt.
+    private func endTurn(of timeline: inout SessionTimeline) {
+        guard let running = timeline.running else { return }
+        timeline.running = nil
+        let prompt = timeline.turns[Int(running.turn)].rows.start
+        if case let .user(id, _) = timeline.rows[Int(prompt)] {
+            turnTimes[id] = .seconds(Int64(now.timeIntervalSince1970) - running.since)
+        }
     }
 
     func answer(_ key: SessionKey, input: UInt64, _ reply: InputReply) {
