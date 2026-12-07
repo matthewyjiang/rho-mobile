@@ -16,7 +16,7 @@ mod snapshot;
 mod testing;
 
 pub use client::{Client, InputReply, Machine, PromptKey};
-pub use event::{ClientError, ClientEvent, ConnectionState, Resume};
+pub use event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume};
 /// rho-ui-core's own, which the app sees as they are (`event.rs`).
 pub use rho_ui_core::{
     BridgeRefusal, CertificateProblem, ConnectionFailure, KeychainError, RestartCost,

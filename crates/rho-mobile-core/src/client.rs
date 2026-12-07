@@ -15,7 +15,7 @@ use std::{
 
 use rho_ui_core::{
     Answer, BridgeAddress, BridgeTarget, Continuity, Cursor, Daemon, DaemonEvent, DaemonTarget,
-    Detached, Form, Prompt, Session, SessionId, SessionSummary,
+    Detached, Form, Prompt, Session, SessionId,
 };
 use tokio::{
     sync::{mpsc, Mutex as AsyncMutex},
@@ -23,9 +23,9 @@ use tokio::{
 };
 
 use crate::{
-    event::{ClientError, ClientEvent, ConnectionState, Resume},
+    event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume},
     link::{self, Command},
-    session_list::{self, SessionRow},
+    session_list::{self, ListRead, MachineList, SessionRow},
     snapshot::{InputPrompt, Transcript, TranscriptEntry, TurnState},
 };
 
@@ -137,7 +137,10 @@ impl fmt::Debug for Client {
         f.debug_struct("Client")
             .field(
                 "machines",
-                &lock(&self.inner.machines).keys().collect::<Vec<_>>(),
+                &lock(&self.inner.machines)
+                    .entries
+                    .keys()
+                    .collect::<Vec<_>>(),
             )
             .finish_non_exhaustive()
     }
@@ -171,8 +174,10 @@ impl Client {
         let (sender, events) = mpsc::unbounded_channel();
         let inner = Arc::new(Inner {
             handle: runtime.handle().clone(),
-            events: sender,
-            machines: Mutex::default(),
+            machines: Mutex::new(Machines {
+                events: Events(sender),
+                entries: BTreeMap::new(),
+            }),
             timing: Mutex::new(link::Timing::default()),
         });
         Self {
@@ -207,16 +212,11 @@ impl Client {
 
     /// Disconnects machine `id` and forgets it, with its sessions.
     pub fn remove(&self, id: &str) {
-        let Some(machine) = lock(&self.inner.machines).remove(id) else {
-            return;
-        };
-        if let Some(task) = lock(&machine.task).take() {
-            task.abort();
+        // Bound first, so the machines lock is released before retiring.
+        let removed = lock(&self.inner.machines).remove(id);
+        if let Some(link) = removed {
+            link.retire();
         }
-        if let Some(daemon) = lock(&machine.state).daemon.take() {
-            daemon.close();
-        }
-        self.inner.emit_rows();
     }
 
     /// The next change, in the order they happened. One loop in the app
@@ -232,7 +232,7 @@ impl Client {
 
     /// The session list as it stands, every machine's, ranked.
     pub fn sessions(&self) -> Vec<SessionRow> {
-        self.inner.rows()
+        lock(&self.inner.machines).rows()
     }
 
     /// Dials every machine again at once, as the app does when it comes to
@@ -264,11 +264,8 @@ impl Client {
     /// isn't followed then.
     pub async fn attach(&self, machine: &str, session: &str) -> Result<(), ClientError> {
         let link = self.inner.machine(machine)?;
-        let daemon = link.daemon(machine)?;
-        link.state()
-            .sessions
-            .insert(session.to_owned(), Open::new(session));
-        let attached = link.attach(&self.inner, &daemon, session, None).await;
+        let daemon = link.state().follow(machine, session)?;
+        let attached = link.attach(&daemon, session, None).await;
         if attached.is_err() {
             link.state().sessions.remove(session);
         }
@@ -386,13 +383,10 @@ impl Client {
         daemon
             .answer(&SessionId::from(session), id, &answer)
             .await?;
-        let closed = link
-            .state()
-            .sessions
-            .get_mut(session)
-            .is_some_and(|open| open.session.close_input(id).is_some());
-        if closed {
-            link.note_changes(&self.inner, session);
+        if let Some((events, open)) = link.state().session(session) {
+            if open.session.close_input(id).is_some() {
+                note_changes(events, machine, session, open);
+            }
         }
         Ok(())
     }
@@ -419,22 +413,34 @@ impl Client {
     }
 
     fn connect_target(&self, id: &str, target: BridgeTarget) {
-        self.remove(id);
         let (commands, received) = mpsc::unbounded_channel();
+        let mut machines = lock(&self.inner.machines);
+        // One step, so two connects of one ID can't both keep a machine.
+        let replaced = machines.remove(id);
         let machine = Arc::new(MachineLink {
             id: id.to_owned(),
             target: DaemonTarget::Bridge(target),
             commands,
             task: Mutex::new(None),
-            state: Mutex::new(LinkState::default()),
+            state: Mutex::new(LinkState::new(machines.link_events())),
         });
-        lock(&self.inner.machines).insert(id.to_owned(), Arc::clone(&machine));
         let task = self.inner.spawn(link::drive(
             Arc::clone(&self.inner),
             Arc::clone(&machine),
             received,
         ));
         *lock(&machine.task) = Some(task);
+        machines.entries.insert(
+            id.to_owned(),
+            Entry {
+                link: machine,
+                list: MachineList::default(),
+            },
+        );
+        drop(machines);
+        if let Some(link) = replaced {
+            link.retire();
+        }
     }
 }
 
@@ -484,9 +490,77 @@ fn answer_for(form: &Form, reply: InputReply) -> Result<Answer, ClientError> {
 /// What the client's background work shares.
 pub(crate) struct Inner {
     handle: tokio::runtime::Handle,
-    events: mpsc::UnboundedSender<ClientEvent>,
-    machines: Mutex<BTreeMap<String, Arc<MachineLink>>>,
+    machines: Mutex<Machines>,
     pub(crate) timing: Mutex<link::Timing>,
+}
+
+/// Where the app's events go. Each lock's data holds one, and an event is
+/// sent only through the data the lock guards, while it is held: two
+/// producers can't send what they saw in another order than they saw it.
+/// The channel never blocks.
+struct Events(mpsc::UnboundedSender<ClientEvent>);
+
+impl Events {
+    fn send(&self, event: ClientEvent) {
+        let _ = self.0.send(event);
+    }
+}
+
+/// Every machine, and its part of the session list, whose events go out
+/// under this lock. Taken before a machine's own state lock, never while
+/// that is held.
+struct Machines {
+    events: Events,
+    entries: BTreeMap<String, Entry>,
+}
+
+/// One machine, and its part of the session list.
+struct Entry {
+    link: Arc<MachineLink>,
+    list: MachineList,
+}
+
+impl Machines {
+    /// Every machine's rows, ranked.
+    fn rows(&self) -> Vec<SessionRow> {
+        let mut rows: Vec<SessionRow> = self
+            .entries
+            .values()
+            .flat_map(|entry| entry.list.rows().iter().cloned())
+            .collect();
+        session_list::rank(&mut rows);
+        rows
+    }
+
+    /// Forgets machine `id`, and tells the app what that changes of the
+    /// list. Its link tells the app nothing more; [`MachineLink::retire`]
+    /// it once this lock is released.
+    fn remove(&mut self, id: &str) -> Option<Arc<MachineLink>> {
+        let Entry { link, list } = self.entries.remove(id)?;
+        link.silence();
+        if list.is_stale() {
+            // A machine of this ID connected again starts afresh.
+            self.events.send(ClientEvent::SessionListState {
+                machine: id.to_owned(),
+                state: ListState::Current,
+            });
+        }
+        if !list.rows().is_empty() {
+            self.emit_rows();
+        }
+        Some(link)
+    }
+
+    /// Where a new machine's own events go, in order with these.
+    fn link_events(&self) -> Events {
+        Events(self.events.0.clone())
+    }
+
+    /// Sends the whole list.
+    fn emit_rows(&self) {
+        self.events
+            .send(ClientEvent::SessionsChanged { rows: self.rows() });
+    }
 }
 
 impl Inner {
@@ -497,35 +571,46 @@ impl Inner {
         self.handle.spawn(future)
     }
 
-    fn emit(&self, event: ClientEvent) {
-        let _ = self.events.send(event);
-    }
-
     fn machines(&self) -> Vec<Arc<MachineLink>> {
-        lock(&self.machines).values().cloned().collect()
+        lock(&self.machines)
+            .entries
+            .values()
+            .map(|entry| Arc::clone(&entry.link))
+            .collect()
     }
 
     fn machine(&self, id: &str) -> Result<Arc<MachineLink>, ClientError> {
         lock(&self.machines)
+            .entries
             .get(id)
-            .cloned()
+            .map(|entry| Arc::clone(&entry.link))
             .ok_or_else(|| ClientError::UnknownMachine {
                 machine: id.to_owned(),
             })
     }
 
-    fn rows(&self) -> Vec<SessionRow> {
-        let mut rows: Vec<SessionRow> = self
-            .machines()
-            .iter()
-            .flat_map(|machine| machine.state().rows.clone())
-            .collect();
-        session_list::rank(&mut rows);
-        rows
-    }
-
-    fn emit_rows(&self) {
-        self.emit(ClientEvent::SessionsChanged { rows: self.rows() });
+    /// Takes a read of `machine`'s list, as [`MachineList::read`] does,
+    /// and tells the app what changed. Nothing, for a machine removed or
+    /// replaced meanwhile.
+    fn list_read(&self, machine: &Arc<MachineLink>, read: Result<Vec<SessionRow>, String>) {
+        let mut machines = lock(&self.machines);
+        let Some(entry) = machines
+            .entries
+            .get_mut(&machine.id)
+            .filter(|entry| Arc::ptr_eq(&entry.link, machine))
+        else {
+            return;
+        };
+        let ListRead { rows, state } = entry.list.read(read);
+        if let Some(state) = state {
+            machines.events.send(ClientEvent::SessionListState {
+                machine: machine.id.clone(),
+                state,
+            });
+        }
+        if rows {
+            machines.emit_rows();
+        }
     }
 }
 
@@ -538,15 +623,53 @@ pub(crate) struct MachineLink {
     state: Mutex<LinkState>,
 }
 
-#[derive(Default)]
+/// What a machine's connection knows, whose events go out under its lock.
 struct LinkState {
+    events: Events,
+    /// The machine was removed: a connection task still finishing its
+    /// last step tells the app nothing, and keeps no daemon.
+    gone: bool,
     connection: Option<ConnectionState>,
     daemon: Option<Daemon>,
-    rows: Vec<SessionRow>,
     sessions: BTreeMap<String, Open>,
 }
 
 impl LinkState {
+    fn new(events: Events) -> Self {
+        Self {
+            events,
+            gone: false,
+            connection: None,
+            daemon: None,
+            sessions: BTreeMap::new(),
+        }
+    }
+
+    /// Opens `session` to follow on the connection, which it returns. Not
+    /// on a machine removed meanwhile, which tells the app nothing more.
+    fn follow(&mut self, machine: &str, session: &str) -> Result<Daemon, ClientError> {
+        if self.gone {
+            return Err(ClientError::UnknownMachine {
+                machine: machine.to_owned(),
+            });
+        }
+        let daemon = self
+            .daemon
+            .clone()
+            .ok_or_else(|| ClientError::NotConnected {
+                machine: machine.to_owned(),
+            })?;
+        self.sessions.insert(session.to_owned(), Open::new(session));
+        Ok(daemon)
+    }
+
+    /// Open `session`, with where its events go, which may be sent only
+    /// while this is held.
+    fn session(&mut self, session: &str) -> Option<(&Events, &mut Open)> {
+        let open = self.sessions.get_mut(session)?;
+        Some((&self.events, open))
+    }
+
     fn open(&mut self, session: &str) -> Result<&mut Open, ClientError> {
         self.sessions
             .get_mut(session)
@@ -561,6 +684,26 @@ impl MachineLink {
         lock(&self.state)
     }
 
+    /// Has the machine, once removed, tell the app nothing more: a
+    /// connection task still finishing its last step, or an attach
+    /// answered meanwhile, finds it gone.
+    fn silence(&self) {
+        let mut state = self.state();
+        state.gone = true;
+        state.sessions.clear();
+    }
+
+    /// Ends a silenced machine's connection task and closes its connection.
+    fn retire(&self) {
+        if let Some(task) = lock(&self.task).take() {
+            task.abort();
+        }
+        let daemon = self.state().daemon.take();
+        if let Some(daemon) = daemon {
+            daemon.close();
+        }
+    }
+
     fn daemon(&self, id: &str) -> Result<Daemon, ClientError> {
         self.state()
             .daemon
@@ -570,27 +713,34 @@ impl MachineLink {
             })
     }
 
-    pub(crate) fn set_state(&self, inner: &Inner, state: ConnectionState) {
-        {
-            let mut held = self.state();
-            if held.connection.as_ref() == Some(&state) {
-                return;
-            }
-            held.connection = Some(state.clone());
+    pub(crate) fn set_state(&self, state: ConnectionState) {
+        let mut held = self.state();
+        self.set_connection(&mut held, state);
+    }
+
+    fn set_connection(&self, held: &mut LinkState, state: ConnectionState) {
+        if held.gone || held.connection.as_ref() == Some(&state) {
+            return;
         }
-        inner.emit(ClientEvent::Connection {
+        held.connection = Some(state.clone());
+        held.events.send(ClientEvent::Connection {
             machine: self.id.clone(),
             state,
         });
     }
 
-    /// Takes `daemon` as the connection, and returns the sessions open now,
-    /// each with its cursor, for [`Self::resync`]. One lock does both, so
-    /// a session the app attaches meanwhile is either here or attached by
-    /// the app on this connection, never both.
+    /// Takes `daemon` as the connection, says it is connected, and returns
+    /// the sessions open now, each with its cursor, for [`Self::resync`].
+    /// One lock does all, so a session the app attaches meanwhile is
+    /// either here or attached by the app on this connection, never both.
     pub(crate) fn connected(&self, daemon: Daemon) -> Vec<(String, Option<Cursor>)> {
         let mut state = self.state();
+        if state.gone {
+            daemon.close();
+            return Vec::new();
+        }
         state.daemon = Some(daemon);
+        self.set_connection(&mut state, ConnectionState::Connected);
         state
             .sessions
             .iter()
@@ -619,14 +769,14 @@ impl MachineLink {
         open: Vec<(String, Option<Cursor>)>,
     ) {
         let attaches = open.into_iter().map(|(id, cursor)| {
-            let (inner, machine, daemon) = (&inner, &machine, &daemon);
-            async move {
-                let _ = machine.attach(inner, daemon, &id, cursor).await;
-            }
+            let (machine, daemon) = (&machine, &daemon);
+            async move { machine.reattach(daemon, &id, cursor).await }
         });
         futures::future::join(
             futures::future::join_all(attaches),
-            machine.follow_jobs(&inner, &daemon),
+            session_list::follow(&daemon, &machine.id, |read| {
+                inner.list_read(&machine, read);
+            }),
         )
         .await;
     }
@@ -634,7 +784,6 @@ impl MachineLink {
     /// Follows `session`, from `cursor` if it has one.
     async fn attach(
         &self,
-        inner: &Inner,
         daemon: &Daemon,
         session: &str,
         cursor: Option<Cursor>,
@@ -642,82 +791,60 @@ impl MachineLink {
         let attached = daemon
             .attach(&SessionId::from(session), cursor.as_ref())
             .await?;
-        {
-            let mut state = self.state();
-            let Some(open) = state.sessions.get_mut(session) else {
-                return Ok(());
-            };
-            let continuity = open.session.attached(attached);
-            open.resume = Some(match continuity {
-                Continuity::Kept if cursor.is_some() => Resume::Tail,
-                // A first attach, or one the daemon replayed whole.
-                Continuity::Kept | Continuity::Replaced { .. } => Resume::Reset,
-            });
-        }
-        self.note_changes(inner, session);
+        let mut state = self.state();
+        let Some((events, open)) = state.session(session) else {
+            return Ok(());
+        };
+        let continuity = open.session.attached(attached);
+        open.resume = Some(match continuity {
+            Continuity::Kept if cursor.is_some() => Resume::Tail,
+            // A first attach, or one the daemon replayed whole.
+            Continuity::Kept | Continuity::Replaced { .. } => Resume::Reset,
+        });
+        note_changes(events, &self.id, session, open);
         Ok(())
     }
 
-    /// Follows the job list on `daemon`, with the saved sessions, and keeps
-    /// this machine's rows current, until the connection ends.
-    async fn follow_jobs(&self, inner: &Inner, daemon: &Daemon) {
-        let Ok(mut feed) = daemon.follow_jobs().await else {
+    /// Follows an open `session` again, from `cursor`, as the app asked
+    /// before. One the daemon won't follow is forgotten, and the app told
+    /// why; one whose connection closed first is attached again by the
+    /// next.
+    async fn reattach(&self, daemon: &Daemon, session: &str, cursor: Option<Cursor>) {
+        let Err(error) = self.attach(daemon, session, cursor).await else {
             return;
         };
-        let mut saved: Vec<SessionSummary> = daemon.list_sessions().await.unwrap_or_default();
-        let mut working: Option<BTreeSet<String>> = None;
-        loop {
-            if feed.refresh().await.is_err() {
-                return;
-            }
-            let jobs = feed.jobs();
-            let now: BTreeSet<String> = jobs
-                .active
-                .iter()
-                .map(|job| job.session().as_str().to_owned())
-                .collect();
-            // A turn that started or ended may have saved a session.
-            if working.as_ref().is_some_and(|was| *was != now) {
-                if let Ok(listed) = daemon.list_sessions().await {
-                    saved = listed;
-                }
-            }
-            working = Some(now);
-            let rows = session_list::rows(&self.id, &saved, &jobs);
-            let changed = {
-                let mut state = self.state();
-                let changed = state.rows != rows;
-                state.rows = rows;
-                changed
-            };
-            if changed {
-                inner.emit_rows();
-            }
-            if feed.changed().await.is_err() {
-                return;
-            }
+        if error != ClientError::Closed {
+            let message = error.to_string();
+            self.forget(&mut self.state(), session, DetachReason::Failed { message });
+        }
+    }
+
+    /// Forgets open `session`, if it still is, and tells the app why.
+    fn forget(&self, state: &mut LinkState, session: &str, reason: DetachReason) {
+        if state.sessions.remove(session).is_some() {
+            state.events.send(ClientEvent::SessionDetached {
+                machine: self.id.clone(),
+                session: session.to_owned(),
+                reason,
+            });
         }
     }
 
     /// Routes one of the daemon's events to the session it is for.
-    pub(crate) fn route(self: &Arc<Self>, inner: &Arc<Inner>, daemon: &Daemon, event: DaemonEvent) {
+    pub(crate) fn route(self: &Arc<Self>, inner: &Inner, daemon: &Daemon, event: DaemonEvent) {
         match event {
             DaemonEvent::Update { session, update } => {
                 let id = session.as_str();
-                let applied = {
-                    let mut state = self.state();
-                    let Some(open) = state.sessions.get_mut(id) else {
-                        return;
-                    };
-                    let index = open.session.apply(update);
-                    let removed = open.session.take_removed();
-                    if removed.is_some() {
-                        // Shown again whole, as after a reattach.
-                        open.replaced = true;
-                    }
-                    index
+                let mut state = self.state();
+                let Some((events, open)) = state.session(id) else {
+                    return;
                 };
-                self.note_entry(inner, id, applied);
+                let index = open.session.apply(update);
+                if open.session.take_removed().is_some() {
+                    // Shown again whole, as after a reattach.
+                    open.replaced = true;
+                }
+                note_entry(events, &self.id, id, open, index);
             }
             DaemonEvent::Detached { session, reason } => match reason {
                 Detached::Behind => {
@@ -728,16 +855,13 @@ impl MachineLink {
                         };
                         open.session.reattach()
                     };
-                    let (shared, machine, daemon) =
-                        (Arc::clone(inner), Arc::clone(self), daemon.clone());
+                    let (machine, daemon) = (Arc::clone(self), daemon.clone());
                     inner.spawn(async move {
-                        let _ = machine
-                            .attach(&shared, &daemon, session.as_str(), cursor)
-                            .await;
+                        machine.reattach(&daemon, session.as_str(), cursor).await;
                     });
                 }
                 Detached::Deleted => {
-                    self.state().sessions.remove(session.as_str());
+                    self.forget(&mut self.state(), session.as_str(), DetachReason::Deleted);
                 }
                 // The connection closes next, and a redial attaches it
                 // again; or nothing more follows an observed session.
@@ -748,94 +872,84 @@ impl MachineLink {
             _ => {}
         }
     }
+}
 
-    /// Tells the app what applying an event to `session` changed: entry
-    /// `index`, if any, and its turn and requests.
-    fn note_entry(&self, inner: &Inner, session: &str, index: Option<usize>) {
-        let entry = {
-            let mut state = self.state();
-            let Some(open) = state.sessions.get_mut(session) else {
-                return;
-            };
-            if open.resume.is_some() || open.replaced || open.session.is_replaying() {
-                None
-            } else {
-                index.and_then(|index| {
-                    let entry = open.session.entries().get(index)?;
-                    Some((index, TranscriptEntry::of(entry)))
-                })
-            }
-        };
-        if let Some((index, entry)) = entry {
-            inner.emit(ClientEvent::EntryChanged {
-                machine: self.id.clone(),
+/// Tells the app what applying an event to open `session` of `machine`
+/// changed: entry `index`, if any, and its turn and requests. Under the
+/// machine's state lock, which holds `open`.
+fn note_entry(
+    events: &Events,
+    machine: &str,
+    session: &str,
+    open: &mut Open,
+    index: Option<usize>,
+) {
+    let live = open.resume.is_none() && !open.replaced && !open.session.is_replaying();
+    let entry = index.filter(|_| live).and_then(|index| {
+        Some((
+            index,
+            TranscriptEntry::of(open.session.entries().get(index)?),
+        ))
+    });
+    if let Some((index, entry)) = entry {
+        events.send(ClientEvent::EntryChanged {
+            machine: machine.to_owned(),
+            session: session.to_owned(),
+            index: u64::try_from(index).unwrap_or(u64::MAX),
+            entry,
+        });
+    }
+    note_changes(events, machine, session, open);
+}
+
+/// Tells the app what changed in open `session` of `machine` beside its
+/// entries: its whole transcript once a replay caught up, its turn's state,
+/// and its requests. Under the machine's state lock, which holds `open`.
+fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) {
+    if open.session.is_attaching() || open.session.is_replaying() {
+        return;
+    }
+    let whole = open.resume.take();
+    if whole.is_some() || std::mem::take(&mut open.replaced) {
+        let transcript = open.transcript();
+        open.shown_state = Some(transcript.state.clone());
+        open.shown_inputs = transcript.inputs.iter().map(|input| input.id).collect();
+        events.send(ClientEvent::TranscriptReplaced {
+            machine: machine.to_owned(),
+            session: session.to_owned(),
+            resume: whole.unwrap_or(Resume::Reset),
+            transcript,
+        });
+        return;
+    }
+    let turn = TurnState::of(open.session.state());
+    if open.shown_state.as_ref() != Some(&turn) {
+        open.shown_state = Some(turn.clone());
+        events.send(ClientEvent::TurnChanged {
+            machine: machine.to_owned(),
+            session: session.to_owned(),
+            state: turn,
+        });
+    }
+    let inputs = open.inputs();
+    let now: BTreeSet<u64> = inputs.iter().map(|input| input.id).collect();
+    for input in inputs {
+        if !open.shown_inputs.contains(&input.id) {
+            events.send(ClientEvent::InputAsked {
+                machine: machine.to_owned(),
                 session: session.to_owned(),
-                index: u64::try_from(index).unwrap_or(u64::MAX),
-                entry,
+                input,
             });
         }
-        self.note_changes(inner, session);
     }
-
-    /// Tells the app what changed in `session` beside its entries: its
-    /// whole transcript once a replay caught up, its turn's state, and its
-    /// requests.
-    fn note_changes(&self, inner: &Inner, session: &str) {
-        let mut events = Vec::new();
-        {
-            let mut state = self.state();
-            let Some(open) = state.sessions.get_mut(session) else {
-                return;
-            };
-            if open.session.is_attaching() || open.session.is_replaying() {
-                return;
-            }
-            let whole = open.resume.take();
-            if whole.is_some() || std::mem::take(&mut open.replaced) {
-                let transcript = open.transcript();
-                open.shown_state = Some(transcript.state.clone());
-                open.shown_inputs = transcript.inputs.iter().map(|input| input.id).collect();
-                events.push(ClientEvent::TranscriptReplaced {
-                    machine: self.id.clone(),
-                    session: session.to_owned(),
-                    resume: whole.unwrap_or(Resume::Reset),
-                    transcript,
-                });
-            } else {
-                let turn = TurnState::of(open.session.state());
-                if open.shown_state.as_ref() != Some(&turn) {
-                    open.shown_state = Some(turn.clone());
-                    events.push(ClientEvent::TurnChanged {
-                        machine: self.id.clone(),
-                        session: session.to_owned(),
-                        state: turn,
-                    });
-                }
-                let inputs = open.inputs();
-                let now: BTreeSet<u64> = inputs.iter().map(|input| input.id).collect();
-                for input in inputs {
-                    if !open.shown_inputs.contains(&input.id) {
-                        events.push(ClientEvent::InputAsked {
-                            machine: self.id.clone(),
-                            session: session.to_owned(),
-                            input,
-                        });
-                    }
-                }
-                for gone in open.shown_inputs.difference(&now) {
-                    events.push(ClientEvent::InputResolved {
-                        machine: self.id.clone(),
-                        session: session.to_owned(),
-                        input: *gone,
-                    });
-                }
-                open.shown_inputs = now;
-            }
-        }
-        for event in events {
-            inner.emit(event);
-        }
+    for gone in open.shown_inputs.difference(&now) {
+        events.send(ClientEvent::InputResolved {
+            machine: machine.to_owned(),
+            session: session.to_owned(),
+            input: *gone,
+        });
     }
+    open.shown_inputs = now;
 }
 
 /// A session the app follows.

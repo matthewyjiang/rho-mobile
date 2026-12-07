@@ -17,12 +17,13 @@ use std::{
 
 use rho_mobile_core::{
     Activity, BridgeRefusal, Client, ClientError, ClientEvent, ConnectionFailure, ConnectionState,
-    InputForm, InputReply, Machine, OptionKind, PromptKey, Resume, TranscriptEntry, TurnState,
+    DetachReason, InputForm, InputReply, Machine, OptionKind, PromptKey, Resume, TranscriptEntry,
+    TurnState,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
-    fake_daemon::{FakeDaemon, Script, TuiJob, TUI_SESSION},
-    BridgeTarget,
+    fake_daemon::{Answers, FakeDaemon, JobLists, Script, TuiJob, TUI_SESSION},
+    BridgeTarget, Daemon, DaemonTarget, SessionId,
 };
 use smol::block_on;
 
@@ -48,6 +49,16 @@ impl Machine1 {
             address: self.bridge.address().to_string(),
             token: token.to_owned(),
         }
+    }
+
+    /// Another client of the daemon, as rho's terminal UI is.
+    async fn other_client(&self) -> Daemon {
+        let target =
+            BridgeTarget::with_token(self.bridge.address(), TOKEN.parse().expect("a token"));
+        let (daemon, _events) = Daemon::connect_running(DaemonTarget::Bridge(target))
+            .await
+            .expect("the other client connects");
+        daemon
     }
 }
 
@@ -718,5 +729,318 @@ fn several_machines_share_one_list() {
         );
     });
     client.remove("laptop");
+    assert!(client.sessions().iter().all(|row| row.machine == "devbox"));
+}
+
+/// A first connect whose deadline passes while a try's handshake is under
+/// way lets that try finish: the deadline bounds starting tries, not one
+/// that is getting through. Here it passes before any handshake could.
+#[test]
+fn a_handshake_under_way_at_the_deadline_connects() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    client.set_timing(Duration::from_millis(100), Duration::ZERO);
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        let state = until(&client, "the first connect's end", |event| match event {
+            ClientEvent::Connection {
+                state: state @ (ConnectionState::Connected | ConnectionState::Failed { .. }),
+                ..
+            } => Some(state),
+            _ => None,
+        })
+        .await;
+        assert_eq!(state, ConnectionState::Connected);
+    });
+}
+
+/// A daemon from before rho 3.10 pushes nothing of its jobs: the list is
+/// read again on a timer, so a turn that starts shows.
+#[test]
+fn a_daemon_that_pushes_nothing_is_listed_again() {
+    let machine = Machine1::start(Script {
+        jobs: JobLists::Polled,
+        ..Script::default()
+    });
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        until(&client, "the first list", |event| {
+            matches!(event, ClientEvent::SessionsChanged { .. }).then_some(())
+        })
+        .await;
+        client.attach("devbox", "s1").await.expect("s1 attaches");
+        client
+            .prompt("devbox", "s1", "list files", &PromptKey::new())
+            .await
+            .expect("the prompt starts a turn");
+        until(&client, "s1 needs you", |event| match event {
+            ClientEvent::SessionsChanged { rows }
+                if rows
+                    .iter()
+                    .any(|row| row.id == "s1" && row.activity == Activity::NeedsYou) =>
+            {
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
+    });
+}
+
+/// A session that fell behind is attached again; when the daemon refuses
+/// that, as for a session deleted meanwhile, the app is told, and the
+/// session is no longer attached.
+#[test]
+fn a_failed_reattach_says_so() {
+    let machine = Machine1::start(Script {
+        replay_turns: 1,
+        ..Script::default()
+    });
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        until(&client, "the replay", |event| {
+            matches!(event, ClientEvent::TranscriptReplaced { .. }).then_some(())
+        })
+        .await;
+
+        machine.fake.hold(Answers::Attaches);
+        machine.fake.fall_behind(&SessionId::from("old"));
+        within("the reattach", async {
+            while machine.fake.waiting(Answers::Attaches) == 0 {
+                smol::Timer::after(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        let other = machine.other_client().await;
+        other
+            .delete_session(&SessionId::from("old"))
+            .await
+            .expect("nothing follows old now");
+        machine.fake.release(Answers::Attaches);
+
+        let reason = until(&client, "old detached", |event| match event {
+            ClientEvent::SessionDetached {
+                machine,
+                session,
+                reason,
+            } if machine == "devbox" && session == "old" => Some(reason),
+            _ => None,
+        })
+        .await;
+        assert!(
+            matches!(&reason, DetachReason::Failed { message } if !message.is_empty()),
+            "{reason:?}"
+        );
+        assert_eq!(
+            client.transcript("devbox", "old"),
+            Err(ClientError::NotAttached {
+                session: "old".to_owned()
+            })
+        );
+    });
+}
+
+/// A session deleted while attached, here a fork whose session another
+/// client deleted, tells the app so.
+#[test]
+fn a_deleted_session_says_so() {
+    let machine = Machine1::start(Script {
+        replay_turns: 1,
+        ..Script::default()
+    });
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        let other = machine.other_client().await;
+        let fork = other
+            .fork_session(&SessionId::from("old"))
+            .await
+            .expect("old forks");
+        let fork = fork.id().as_str().to_owned();
+        client
+            .attach("devbox", &fork)
+            .await
+            .expect("the fork attaches");
+        until(&client, "the fork's replay", |event| match event {
+            ClientEvent::TranscriptReplaced { session, .. } if session == fork => Some(()),
+            _ => None,
+        })
+        .await;
+
+        other
+            .delete_session(&SessionId::from("old"))
+            .await
+            .expect("old, and with it its fork, is deleted");
+        let reason = until(&client, "the fork detached", |event| match event {
+            ClientEvent::SessionDetached {
+                session, reason, ..
+            } if session == fork => Some(reason),
+            _ => None,
+        })
+        .await;
+        assert_eq!(reason, DetachReason::Deleted);
+        assert!(client.transcript("devbox", &fork).is_err());
+    });
+}
+
+/// Applies `event` to `shown`, the transcript of `session` as the events
+/// built it.
+fn rebuild(shown: &mut Option<Vec<TranscriptEntry>>, session: &str, event: ClientEvent) {
+    match event {
+        ClientEvent::TranscriptReplaced {
+            session: id,
+            transcript,
+            ..
+        } if id == session => *shown = Some(transcript.entries),
+        ClientEvent::EntryChanged {
+            session: id,
+            index,
+            entry,
+            ..
+        } if id == session => {
+            let entries = shown.as_mut().expect("the transcript before its entries");
+            let index = usize::try_from(index).expect("an index");
+            assert!(index <= entries.len(), "entry {index} of {}", entries.len());
+            if index == entries.len() {
+                entries.push(entry);
+            } else {
+                entries[index] = entry;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The events rebuild the transcript the client holds, though the app
+/// attaches from its own thread while the daemon streams the session on
+/// the client's: each event goes out in the order of the change it tells.
+#[test]
+fn events_rebuild_the_transcript_while_it_streams() {
+    let machine = Arc::new(Machine1::start(Script {
+        replay_turns: 1,
+        ..Script::default()
+    }));
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(connected(&client));
+    for _ in 0..3 {
+        let streaming = Arc::clone(&machine);
+        let stream = std::thread::spawn(move || {
+            for _ in 0..50 {
+                streaming.fake.work("old", 1);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
+        block_on(async {
+            client.attach("devbox", "old").await.expect("old attaches");
+            let mut shown: Option<Vec<TranscriptEntry>> = None;
+            // Until the stream ended and the events caught up with it.
+            within("the events catching up", async {
+                loop {
+                    let next = async { Some(client.next_event().await) };
+                    let tick = async {
+                        smol::Timer::after(Duration::from_millis(20)).await;
+                        None
+                    };
+                    if let Some(event) = smol::future::or(next, tick).await {
+                        rebuild(&mut shown, "old", event);
+                    }
+                    let held = client.transcript("devbox", "old").expect("attached");
+                    if stream.is_finished() && shown.as_ref() == Some(&held.entries) {
+                        break;
+                    }
+                }
+            })
+            .await;
+            client.detach("devbox", "old").await.expect("old detaches");
+            // What the attach routed before it detached is queued by now.
+            while smol::future::poll_once(client.next_event()).await.is_some() {}
+        });
+        stream.join().expect("the stream ends");
+    }
+}
+
+/// A machine removed takes its rows with it for good: its list, read on a
+/// timer, writes none after.
+#[test]
+fn a_removed_machine_lists_nothing_more() {
+    let first = Machine1::start(Script::default());
+    let second = Machine1::start(Script {
+        jobs: JobLists::Polled,
+        tui_job: TuiJob::Running,
+        ..Script::default()
+    });
+    let client = Client::new();
+    client
+        .connect(&first.machine(TOKEN))
+        .expect("a valid machine");
+    client
+        .connect(&Machine {
+            id: "laptop".to_owned(),
+            ..second.machine(TOKEN)
+        })
+        .expect("a valid machine");
+    block_on(async {
+        until(&client, "the laptop's rows", |event| match event {
+            ClientEvent::SessionsChanged { rows }
+                if rows.iter().any(|row| row.machine == "laptop") =>
+            {
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
+        client.remove("laptop");
+        // The list remove sends, after any sent before it with the laptop's.
+        until(
+            &client,
+            "the list without the laptop",
+            |event| match event {
+                ClientEvent::SessionsChanged { rows }
+                    if rows.iter().all(|row| row.machine != "laptop") =>
+                {
+                    Some(())
+                }
+                _ => None,
+            },
+        )
+        .await;
+        // A read already sent may still land.
+        smol::Timer::after(Duration::from_millis(200)).await;
+        let lists = second.fake.job_lists();
+        // Past a few of the laptop's polls.
+        let after = async {
+            smol::Timer::after(Duration::from_secs(3)).await;
+            None
+        };
+        let listed = async {
+            loop {
+                if let ClientEvent::SessionsChanged { rows } = client.next_event().await {
+                    if rows.iter().any(|row| row.machine == "laptop") {
+                        return Some(rows);
+                    }
+                }
+            }
+        };
+        let listed = smol::future::or(listed, after).await;
+        assert_eq!(listed, None, "rows of a removed machine");
+        assert_eq!(second.fake.job_lists(), lists, "it isn't read any more");
+    });
     assert!(client.sessions().iter().all(|row| row.machine == "devbox"));
 }

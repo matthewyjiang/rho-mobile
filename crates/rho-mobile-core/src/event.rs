@@ -27,6 +27,16 @@ pub enum ClientEvent {
         /// All of them, in order.
         rows: Vec<SessionRow>,
     },
+    /// Whether a machine's rows in the session list are as its daemon has
+    /// them: told when that changes. A read that failed keeps the rows
+    /// last read. A machine added starts current, and one removed
+    /// while stale is told current.
+    SessionListState {
+        /// The machine.
+        machine: String,
+        /// Whether its rows are current.
+        state: ListState,
+    },
     /// An attached session's whole transcript, after a reconnect attached it
     /// again, or after the daemon rewrote what it had shown, as when a
     /// provider's response was discarded.
@@ -77,6 +87,44 @@ pub enum ClientEvent {
         session: String,
         /// The request, as [`InputPrompt::id`] named it.
         input: u64,
+    },
+    /// An attached session isn't followed any more, though the app didn't
+    /// detach it: its transcript stands as last told, and
+    /// [`crate::Client::transcript`] no longer has it.
+    SessionDetached {
+        /// The machine.
+        machine: String,
+        /// The session.
+        session: String,
+        /// Why.
+        reason: DetachReason,
+    },
+}
+
+/// Whether a machine's rows in the session list are current.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ListState {
+    /// They are as the daemon last said, and follow what it says.
+    Current,
+    /// Reading the list failed: the rows stand as last read, and it is read
+    /// again shortly.
+    Stale {
+        /// Why, in rho's words.
+        message: String,
+    },
+}
+
+/// Why an attached session stopped being followed
+/// ([`ClientEvent::SessionDetached`]).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum DetachReason {
+    /// It was deleted, as from rho's terminal UI.
+    Deleted,
+    /// Attaching it again, after it fell behind or a reconnect, failed;
+    /// [`crate::Client::attach`] may try once more.
+    Failed {
+        /// Why, in rho's words.
+        message: String,
     },
 }
 

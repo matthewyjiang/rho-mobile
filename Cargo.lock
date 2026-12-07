@@ -1905,9 +1905,9 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rho-a2ui"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a36ec76d0a9a87ea54223aca1269de8cd6cb041cc4099c7beacb76e07aac6997"
+checksum = "0ae1065c10640e0ed550c5e51a8a65fab9ca9c4582464ad616b04393627ad214"
 dependencies = [
  "chrono",
  "fancy-regex 0.16.2",
@@ -1935,9 +1935,9 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.13.0"
+version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "21d02c73ed5982fb155de95c29871c2f1242dca2a39c4c853e95ef29c2b62a7d"
+checksum = "9efeb34548b353a57887e501038f909aeb93cea6dde629c28d9cb5782db6577b"
 dependencies = [
  "base64 0.23.1",
  "schemars",
@@ -1953,8 +1953,8 @@ dependencies = [
 
 [[package]]
 name = "rho-ui-core"
-version = "0.10.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#b7d92fbf7c8930c979eb56f731f147eda4fa7b8a"
+version = "0.11.0"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#e1f0000eef4fbd3d0ccd3bfea193a3af5badce79"
 dependencies = [
  "base64 0.22.1",
  "bytes",
