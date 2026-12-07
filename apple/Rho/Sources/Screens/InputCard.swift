@@ -9,8 +9,9 @@ struct InputCard: View {
     /// The text box's text: a denial's reason, or the secret.
     @State var text = ""
     @State var questionsOpen = false
-    /// Whether Deny waits for its confirm, where the reason opens from it.
-    @State var denying = false
+    /// The answer whose reason is being typed, where the reason opens
+    /// from it.
+    @State var denying: String?
     let answer: (InputReply) -> Void
 
     var body: some View {
@@ -21,7 +22,7 @@ struct InputCard: View {
                 Image(systemName: icon).foregroundStyle(Color.rhoNeedsYou)
             }
             if let description = input.description, !description.isEmpty {
-                Text(description)
+                Markdown(text: description)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -43,13 +44,14 @@ struct InputCard: View {
     @ViewBuilder private var form: some View {
         switch input.form {
         case let .choices(choices, textHint):
-            Choices(choices: choices, textHint: textHint, text: $text, denying: $denying) { id in
+            Choices(choices: choices, textHint: textHint, enter: input.textEnter, text: $text, denying: $denying) { id in
                 answer(.choice(id: id, text: text))
             }
         case let .questions(reason, questions):
             HStack {
                 Button("Decline", role: .destructive) { answer(.decline) }
                     .buttonStyle(.glass)
+                    .tint(Color.rhoDanger)
                 Spacer()
                 Button("Answer") {
                     questionsOpen = true
@@ -71,6 +73,7 @@ struct InputCard: View {
             HStack {
                 Button("Decline", role: .destructive) { answer(.decline) }
                     .buttonStyle(.glass)
+                    .tint(Color.rhoDanger)
                 Spacer()
                 // Spaces may be part of a secret; a pasted newline isn't.
                 Button("Send") { answer(.secret(value: text.trimmingCharacters(in: .newlines))) }
@@ -99,69 +102,76 @@ extension EnvironmentValues {
     @Entry var approvalLayout = ApprovalLayout.reasonOnDeny
 }
 
-/// An approval's answers, one per row at full width so none is cut short
-/// at any text size: those that let the turn go on, the prominent one
-/// first, then Deny, and the reason to deny as a field of its own.
+/// A request's answers, one per row at full width so none is cut short at
+/// any text size, the prominent one first. Its text box is a field of its
+/// own: where the text is a reason for one answer, such as an approval's
+/// Deny, it opens from that answer (or shows above it); where it goes with
+/// any answer, such as a plan's feedback, it shows above them all.
 private struct Choices: View {
     let choices: [InputOption]
     let textHint: String?
+    /// The answer the text is a reason for, if it goes with one alone.
+    let enter: String?
     @Binding var text: String
-    /// Whether Deny was tapped and waits for its confirm.
-    @Binding var denying: Bool
+    /// The answer whose reason is being typed, waiting for its confirm.
+    @Binding var denying: String?
     let pick: (String) -> Void
     @Environment(\.approvalLayout) private var layout
+    @FocusState private var typing: Bool
 
     var body: some View {
         VStack(spacing: 8) {
-            if denying, let reject = turnDown.first {
+            if let id = denying, let reason = choices.first(where: { $0.id == id }) {
                 field
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { confirm(reject) }
-                    VStack(spacing: 8) { confirm(reject) }
+                    HStack(spacing: 8) { confirm(reason) }
+                    VStack(spacing: 8) { confirm(reason) }
                 }
             } else {
-                ForEach(goOn, id: \.id) { choice in
-                    if choice.kind == .accept {
+                if enter == nil { field }
+                ForEach(choices, id: \.id) { choice in
+                    if choice.id == enter {
+                        if layout == .reasonShown { field }
+                        wide(choice.label, role: .destructive) {
+                            if layout == .reasonOnDeny, textHint != nil {
+                                denying = choice.id
+                                typing = true
+                            } else {
+                                pick(choice.id)
+                            }
+                        }
+                        .buttonStyle(.glass)
+                        .tint(Color.rhoDanger)
+                    } else if choice.kind == .accept {
                         wide(choice.label) { pick(choice.id) }.buttonStyle(.glassProminent)
                     } else {
                         wide(choice.label) { pick(choice.id) }.buttonStyle(.glass)
                     }
-                }
-                if layout == .reasonShown { field }
-                ForEach(turnDown, id: \.id) { choice in
-                    wide(choice.label, role: .destructive) {
-                        if layout == .reasonOnDeny, textHint != nil { denying = true } else { pick(choice.id) }
-                    }
-                    .buttonStyle(.glass)
-                    .tint(Color.rhoDanger)
                 }
             }
         }
         .controlSize(.large)
     }
 
-    private var goOn: [InputOption] { choices.filter { $0.kind != .reject } }
-    private var turnDown: [InputOption] { choices.filter { $0.kind == .reject } }
-
-    /// Cancel and the Deny that sends the reason.
-    @ViewBuilder private func confirm(_ reject: InputOption) -> some View {
+    /// Cancel, and the answer that sends the reason.
+    @ViewBuilder private func confirm(_ reason: InputOption) -> some View {
         wide("Cancel") {
             text = ""
-            denying = false
+            denying = nil
         }
         .buttonStyle(.glass)
-        wide(reject.label, role: .destructive) { pick(reject.id) }
+        wide(reason.label, role: .destructive) { pick(reason.id) }
             .buttonStyle(.glassProminent)
             .tint(Color.rhoDanger)
     }
 
-    /// A text field that reads as one: left-aligned in a bordered box,
-    /// not a capsule like the buttons.
+    /// A text field that reads as one: left-aligned in a bordered box, not
+    /// a capsule like the buttons, and focused by a tap anywhere in it.
     @ViewBuilder private var field: some View {
         if let textHint {
-            // iOS cuts a field's own hint to one line, so at large text
-            // sizes it ends in "…"; this one wraps, as typed text does, and
-            // the field grows to hold it.
+            // A vertical field's own hint stays on one line: at AX2,
+            // "Reason to deny (optional)" read "Reason to deny (opti…". This
+            // one wraps, as typed text does, and the box grows to hold it.
             ZStack(alignment: .topLeading) {
                 if text.isEmpty {
                     Text(textHint)
@@ -170,13 +180,16 @@ private struct Choices: View {
                 }
                 TextField(textHint, text: $text, prompt: Text(""), axis: .vertical)
                     .lineLimit(1 ... 4)
+                    .focused($typing)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            // As tall as the buttons, and taller rather than cut short when
-            // the card is short of room.
-            .frame(minHeight: touchTarget + 6)
+            // Taller rather than cut short when the card is short of room.
+            .frame(minHeight: fieldHeight)
             .fixedSize(horizontal: false, vertical: true)
+            .contentShape(.rect)
+            .onTapGesture { typing = true }
             .background(.background, in: .rect(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.secondary.opacity(0.5)))
         }

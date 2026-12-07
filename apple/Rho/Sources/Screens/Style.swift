@@ -158,3 +158,6 @@ extension BridgeRefusal {
 
 /// A row's or control's minimum, as the user asked: 44 pt.
 let touchTarget: CGFloat = 44
+
+/// A text field's minimum, as tall as a large glass button beside it.
+let fieldHeight: CGFloat = touchTarget + 6

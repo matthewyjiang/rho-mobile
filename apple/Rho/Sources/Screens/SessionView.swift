@@ -70,7 +70,7 @@ struct SessionView: View {
                     let seed = card?.input == input.id ? card : nil
                     InputCard(
                         input: input, text: seed?.text ?? "", questionsOpen: seed?.questionsOpen ?? false,
-                        denying: seed?.denying ?? false
+                        denying: seed?.denying
                     ) { reply in
                         store.answer(key, input: input.id, reply)
                     }
@@ -125,7 +125,7 @@ struct SessionView: View {
                 .focused($composing)
                 .padding(.leading, 18)
                 .padding(.vertical, 12)
-                .frame(minHeight: touchTarget + 6)
+                .frame(minHeight: fieldHeight)
             if running {
                 Button("Stop", systemImage: "stop.fill") { store.stop(key) }
                     .labelStyle(.iconOnly)

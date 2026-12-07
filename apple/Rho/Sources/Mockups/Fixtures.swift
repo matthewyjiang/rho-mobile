@@ -134,6 +134,23 @@ enum Fixtures {
         forPerson: true
     )
 
+    /// A plan approval, as rho-ui-core makes one: an answer per mode, Keep
+    /// planning, and feedback that goes with either.
+    static let planApproval = InputPrompt(
+        id: 8,
+        title: "Carry out this plan?",
+        description: "Wait on the `Stalled` event instead of a fixed 5 s, then run `redials_after_a_stall` 50 times.",
+        form: .choices(
+            choices: [
+                InputOption(id: "approve-auto", label: "Approve in Auto", kind: .other),
+                InputOption(id: "approve-allow-edits", label: "Approve in Allow edits", kind: .other),
+                InputOption(id: "keep-planning", label: "Keep planning", kind: .reject),
+            ],
+            textHint: "Feedback (optional)"
+        ),
+        forPerson: true
+    )
+
     static let flakyAsking = timeline(
         [
             .user(id: "u-flaky", text: "`redials_after_a_stall` fails about one run in ten on CI. Find out why and fix it."),

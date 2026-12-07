@@ -68,3 +68,18 @@ enum PairRefusal: Hashable {
         }
     }
 }
+
+extension InputPrompt {
+    /// The answer a choices form's text is a reason for, if it goes with
+    /// that one alone: rho-ui-core's `TextBox.enter` (an approval's Deny;
+    /// none for a plan's feedback, which goes with any answer). The core
+    /// doesn't carry it yet, so until M4 adds it to `InputForm.choices`
+    /// this reads it from the forms rho-ui-core makes: an approval is the
+    /// one with an accepting answer.
+    var textEnter: String? {
+        guard case let .choices(choices, textHint) = form, textHint != nil,
+              choices.contains(where: { $0.kind == .accept })
+        else { return nil }
+        return choices.first { $0.kind == .reject }?.id
+    }
+}

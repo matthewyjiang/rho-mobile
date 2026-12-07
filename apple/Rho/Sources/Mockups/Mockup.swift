@@ -99,15 +99,20 @@ struct Mockup: Identifiable {
     static let flaky = Route.session(Fixtures.flaky)
 
     /// A reason typed to deny with.
-    static func denyReason(denying: Bool) -> CardSeed {
+    static func denyReason(denying: String?) -> CardSeed {
         CardSeed(input: Fixtures.approval.id, text: "Run it 50 times, not once", denying: denying)
     }
 
+    /// The flaky session asking to carry out its plan instead.
+    static let planning: @MainActor (Store) -> Void = { $0.timelines[Fixtures.flaky]?.inputs = [Fixtures.planApproval] }
+
     static let approval = [
         Mockup(id: "05-approval-a", path: [flaky]),
-        Mockup(id: "05-approval-a-deny-reason", path: [flaky], seed: Seed(card: denyReason(denying: true))),
+        Mockup(id: "05-approval-a-deny-reason", path: [flaky], seed: Seed(card: denyReason(denying: "deny"))),
         Mockup(id: "05-approval-b", path: [flaky], approval: .reasonShown),
-        Mockup(id: "05-approval-b-deny-reason", path: [flaky], seed: Seed(card: denyReason(denying: false)), approval: .reasonShown),
+        Mockup(id: "05-approval-b-deny-reason", path: [flaky], seed: Seed(card: denyReason(denying: nil)), approval: .reasonShown),
+        Mockup(id: "05-plan-a", path: [flaky], change: planning),
+        Mockup(id: "05-plan-b", path: [flaky], approval: .reasonShown, change: planning),
     ]
 
     // MARK: 6. Questions
