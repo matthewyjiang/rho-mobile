@@ -7,8 +7,8 @@ edition = "2021"
 license = "MIT"
 repository = "https://github.com/matthewyjiang/rho-mobile"
 publish = false
-# rho-ui-core's: rho-ui's workspace needs 1.98 (Option::map_or_default).
-rust-version = "1.98"
+# rho-ui-core's: rho-ui's workspace's rust-version.
+rust-version = "1.100"
 
 [workspace.dependencies]
 # rho-ui's GUI-free core, the bridge transport alone: no ssh, no daemon on
@@ -89,9 +89,3 @@ enum_glob_use = "allow"
 [profile.release]
 lto = "fat"
 codegen-units = 1
-
-# rho-protocol as rho-ui patches it at the commit Cargo.lock
-# resolves rho-ui-core to, or two rho-protocols collide; gone when rho-ui
-# has none. Don't edit it by hand: scripts/track-rho-ui.sh copies it.
-[patch.crates-io]
-rho-protocol = { git = "https://github.com/matthewyjiang/rho", rev = "1ed1ddc5e9deb513098508507af74867cc988bb6" }

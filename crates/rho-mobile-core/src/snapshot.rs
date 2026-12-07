@@ -327,8 +327,7 @@ impl QuestionPrompt {
             suggested: question
                 .suggestion
                 .as_ref()
-                .map(|suggestion| suggestion.choices.clone())
-                .unwrap_or_default(),
+                .map_or_default(|suggestion| suggestion.choices.clone()),
         }
     }
 }

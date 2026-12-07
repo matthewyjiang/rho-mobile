@@ -20,7 +20,7 @@ use std::{sync::Arc, time::Duration};
 
 use rho_ui_core::{
     Circumstances, ConnectionFailure, Daemon, DaemonError, DaemonEvent, DaemonEvents, DaemonTarget,
-    CONNECT_TIMEOUT, REDIAL_WAIT,
+    Redial, CONNECT_TIMEOUT, REDIAL_WAIT,
 };
 use tokio::{sync::mpsc, time::Instant};
 
@@ -32,8 +32,8 @@ use crate::{
 /// How long a first connect, or one the app asked for on resuming, keeps
 /// dialing a machine the network can't reach before it says so: rho-ui-core's
 /// [`CONNECT_TIMEOUT`] for one try, as the plan's 15 s, here for all of
-/// them. A redial after a connection dropped keeps on until it gets
-/// through.
+/// them. A redial after a connection dropped keeps on while the network
+/// fails it.
 pub(crate) const FIRST_CONNECT_DEADLINE: Duration = CONNECT_TIMEOUT;
 
 /// How a machine is dialed: rho-ui-core's [`REDIAL_WAIT`] and
@@ -158,9 +158,8 @@ async fn suspended(
 }
 
 /// Connects to `target`, trying again as each try ends, at most every
-/// `wait`, while the network fails it (rho-ui-core's
-/// [`DaemonError::is_network_failure`]), until `deadline`, if any. Any
-/// other failure ends it.
+/// `wait`, while the network fails it (rho-ui-core's [`Redial::Again`]),
+/// until `deadline`, if any. Any other failure ends it.
 async fn dial(
     target: &DaemonTarget,
     wait: Duration,
@@ -172,11 +171,16 @@ async fn dial(
             // Counts from now, while the try runs.
             let pause = tokio::time::sleep(wait);
             match Daemon::connect_running(target.clone()).await {
-                Err(error) if error.is_network_failure() => {
-                    last = Some(error);
-                    pause.await;
-                }
-                done => return done,
+                Err(error) => match error.redial() {
+                    Redial::Again => {
+                        last = Some(error);
+                        pause.await;
+                    }
+                    // No stalled link is kept beside a fresh one, so there
+                    // is none to cut.
+                    Redial::Stop | Redial::Cut => return Err(error),
+                },
+                connected => return connected,
             }
         }
     };
@@ -257,7 +261,9 @@ mod tests {
         let started = Instant::now();
         let dialed = dial(&target, REDIAL_WAIT, Some(started + FIRST_CONNECT_DEADLINE)).await;
         assert!(
-            dialed.as_ref().is_err_and(DaemonError::is_network_failure),
+            dialed
+                .as_ref()
+                .is_err_and(|error| error.redial() == Redial::Again),
             "{:?}",
             dialed.map(|(daemon, _)| daemon)
         );

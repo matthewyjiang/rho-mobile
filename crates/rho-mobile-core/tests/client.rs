@@ -2,8 +2,18 @@
 //! as the app reaches a machine: `rho daemon serve --http` in front of a
 //! daemon, a token handed in, and no model behind it. The client's calls
 //! run on smol's executor, not Tokio, as Swift's drives them in the app.
+//! A bridge whose certificate the OS refuses is a bare TLS server instead.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    io::Read,
+    net::TcpListener,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 use rho_mobile_core::{
     Activity, BridgeRefusal, Client, ClientError, ClientEvent, ConnectionFailure, ConnectionState,
@@ -38,6 +48,52 @@ impl Machine1 {
             address: self.bridge.address().to_string(),
             token: token.to_owned(),
         }
+    }
+}
+
+/// A TLS server on 127.0.0.1 whose certificate signs itself, so no CA the
+/// OS trusts vouches for it. It counts the connections it takes, and runs
+/// until the test ends.
+struct SelfSigned {
+    port: u16,
+    accepted: Arc<AtomicUsize>,
+}
+
+impl SelfSigned {
+    #[expect(deprecated, reason = "ring, as rho-ui-core's TLS is")]
+    fn start() -> Self {
+        use rustls::{
+            crypto::ring,
+            pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer},
+            ServerConfig, ServerConnection, StreamOwned,
+        };
+
+        let rcgen::CertifiedKey { cert, signing_key } =
+            rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()])
+                .expect("a certificate");
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(signing_key.serialize_der()));
+        let config = Arc::new(
+            ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+                .with_safe_default_protocol_versions()
+                .expect("TLS versions")
+                .with_no_client_auth()
+                .with_single_cert(vec![cert.der().clone()], key)
+                .expect("a server configuration"),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&accepted);
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                counted.fetch_add(1, Ordering::SeqCst);
+                let connection =
+                    ServerConnection::new(Arc::clone(&config)).expect("a TLS connection");
+                // Runs the handshake until the client refuses it.
+                let _ = StreamOwned::new(connection, stream).read(&mut [0; 1]);
+            }
+        });
+        Self { port, accepted }
     }
 }
 
@@ -542,6 +598,43 @@ fn a_refused_token_says_so() {
     assert!(client.connect(&malformed).is_err(), "not a bridge token");
 }
 
+/// A `wss://` bridge whose certificate the OS refuses is the user's to
+/// fix: the first try says so, and isn't dialed again until the app asks.
+#[test]
+fn a_refused_certificate_says_so() {
+    let server = SelfSigned::start();
+    let client = Client::new();
+    client.set_timing(Duration::from_millis(100), Duration::from_secs(5));
+    client
+        .connect(&Machine {
+            id: "devbox".to_owned(),
+            address: format!("wss://127.0.0.1:{}/ws", server.port),
+            token: TOKEN.to_owned(),
+        })
+        .expect("a valid machine");
+    block_on(async {
+        let failure = until(&client, "a refusal", |event| match event {
+            ClientEvent::Connection {
+                state: ConnectionState::Failed { failure },
+                ..
+            } => Some(failure),
+            _ => None,
+        })
+        .await;
+        assert!(
+            matches!(
+                &failure,
+                ConnectionFailure::Refused(BridgeRefusal::Certificate { host, .. })
+                    if host == "127.0.0.1"
+            ),
+            "{failure:?}"
+        );
+        // A redial would have dialed again by now.
+        smol::Timer::after(Duration::from_millis(300)).await;
+    });
+    assert_eq!(server.accepted.load(Ordering::SeqCst), 1);
+}
+
 /// A machine the network can't reach is dialed again as each try ends
 /// until the first connect's deadline, then said to be unreachable.
 /// Shortened from 15 s: tokio's paused clock would jump to the deadline
@@ -550,7 +643,7 @@ fn a_refused_token_says_so() {
 #[test]
 fn a_first_connect_gives_up_at_its_deadline() {
     // A port nothing listens on: each try fails at once.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let closed = TcpListener::bind("127.0.0.1:0").expect("a port");
     let port = closed.local_addr().expect("an address").port();
     drop(closed);
     let client = Client::new();
