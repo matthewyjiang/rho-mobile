@@ -122,6 +122,7 @@ private struct TurnHeader: View {
         HStack(spacing: 8) {
             Text(label)
                 .monospacedDigit()
+                .layoutPriority(1)
             if let open { Chevron(open: open) }
             VStack { Divider() }
         }
@@ -140,6 +141,7 @@ private struct WorkRowView: View {
     let index: Int
     let live: Bool
     @Binding var folds: Folds
+    @ScaledMetric(relativeTo: .subheadline) private var iconColumn = WorkLayout.iconColumn
 
     var body: some View {
         if row.steps.count == 1, let only = row.steps.first {
@@ -161,7 +163,7 @@ private struct WorkRowView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(row.steps.indices, id: \.self) { step(row.steps[$0], at: $0) }
                     }
-                    .padding(.leading, WorkLayout.iconColumn + WorkLayout.gap)
+                    .padding(.leading, iconColumn + WorkLayout.gap)
                 }
             }
         }
@@ -169,7 +171,7 @@ private struct WorkRowView: View {
 
     private func step(_ step: WorkStep, at position: Int) -> some View {
         let id = StepID(row: index, step: position)
-        return StepView(step: step, newest: live && position == row.steps.count - 1, open: Binding {
+        return StepView(step: step, open: Binding {
             folds.steps.contains(id)
         } set: { open in
             if open { folds.steps.insert(id) } else { folds.steps.remove(id) }
@@ -189,9 +191,8 @@ private struct WorkRowView: View {
 /// One step: its line, which opens into its details.
 private struct StepView: View {
     let step: WorkStep
-    /// Whether it is the newest step of a running turn.
-    let newest: Bool
     @Binding var open: Bool
+    @ScaledMetric(relativeTo: .subheadline) private var iconColumn = WorkLayout.iconColumn
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -211,9 +212,9 @@ private struct StepView: View {
             .disabled(!hasDetails)
             if open, hasDetails {
                 StepDetails(step: step)
-                    .padding(.leading, WorkLayout.iconColumn / 2 + WorkLayout.gap)
+                    .padding(.leading, iconColumn / 2 + WorkLayout.gap)
                     .overlay(alignment: .leading) {
-                        Rectangle().fill(.separator).frame(width: 1).padding(.leading, WorkLayout.iconColumn / 2)
+                        Rectangle().fill(.separator).frame(width: 1).padding(.leading, iconColumn / 2)
                     }
                     .padding(.bottom, 8)
             }
@@ -260,6 +261,7 @@ private func stepLabel(_ step: WorkStep) -> String {
 /// Where a work line's parts go: its icon column, which the steps and
 /// details under it line up with, and the gap after it.
 private enum WorkLayout {
+    /// At the default text size; it grows with the text.
     static let iconColumn: CGFloat = 22
     static let gap: CGFloat = 8
 }
@@ -267,6 +269,7 @@ private enum WorkLayout {
 /// A work row's or a step's line: an icon column, so labels line up, the
 /// label, facts that never truncate, and a chevron when it opens.
 private struct WorkLine<Icon: View, Label: View, Facts: View>: View {
+    @ScaledMetric(relativeTo: .subheadline) private var iconColumn = WorkLayout.iconColumn
 
     /// Whether what it opens shows; nil when it opens nothing.
     let open: Bool?
@@ -277,7 +280,7 @@ private struct WorkLine<Icon: View, Label: View, Facts: View>: View {
     var body: some View {
         HStack(spacing: WorkLayout.gap) {
             icon
-                .frame(width: WorkLayout.iconColumn)
+                .frame(width: iconColumn)
             label
                 .lineLimit(1)
                 .truncationMode(.tail)
