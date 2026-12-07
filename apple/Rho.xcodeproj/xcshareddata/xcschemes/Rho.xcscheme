@@ -5,6 +5,7 @@
    <BuildAction
       parallelizeBuildables = "YES"
       buildImplicitDependencies = "YES"
+      buildArchitectures = "Automatic"
       runPostActionsOnFailure = "NO">
       <BuildActionEntries>
          <BuildActionEntry
@@ -35,6 +36,20 @@
                ReferencedContainer = "container:Rho.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "385201C0D1121F40F705DC11"
+               BuildableName = "RhoUITests.xctest"
+               BlueprintName = "RhoUITests"
+               ReferencedContainer = "container:Rho.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -61,6 +76,17 @@
                BlueprintIdentifier = "1D2656105603C9C9B98D9E5C"
                BuildableName = "RhoTests.xctest"
                BlueprintName = "RhoTests"
+               ReferencedContainer = "container:Rho.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "385201C0D1121F40F705DC11"
+               BuildableName = "RhoUITests.xctest"
+               BlueprintName = "RhoUITests"
                ReferencedContainer = "container:Rho.xcodeproj">
             </BuildableReference>
          </TestableReference>

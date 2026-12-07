@@ -42,33 +42,56 @@ targets:
       base:
         PRODUCT_NAME: rho
         PRODUCT_BUNDLE_IDENTIFIER: com.matthewyjiang.rho
+        # A Simulator build signs to run locally, which needs no team:
+        # unsigned, the app's Keychain calls fail, and pairing keeps the
+        # token there.
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
         INFOPLIST_KEY_CFBundleDisplayName: rho
         # The pairing screen scans a machine's QR code.
         INFOPLIST_KEY_NSCameraUsageDescription: Scan a machine's pairing code.
+        # A bridge on a VPN's address (Tailscale's or NetBird's 100.64/10)
+        # may count as the local network, which iOS asks before the app
+        # reaches.
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Reach the rho bridges on your machines.
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         TARGETED_DEVICE_FAMILY: "1"
         CURRENT_PROJECT_VERSION: "1"
         MARKETING_VERSION: "0.1.0"
+  # The core through its Swift bindings, without the app: no host app, so
+  # the app never launches for them.
   RhoTests:
     type: bundle.unit-test
     platform: iOS
     sources: [RhoTests]
     dependencies:
-      - target: Rho
       - package: RhoMobileCore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.matthewyjiang.rho.tests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/rho.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/rho"
-        BUNDLE_LOADER: "$(TEST_HOST)"
+  # The ordinary app, driven as the user drives it. The runner starts the
+  # fake machine (FakeMachine, a --test-support core) on 127.0.0.1, and the
+  # app reaches it over a real socket.
+  RhoUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [RhoUITests]
+    dependencies:
+      - target: Rho
+      - package: RhoMobileCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.matthewyjiang.rho.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Rho
 schemes:
   Rho:
     build:
       targets:
         Rho: all
         RhoTests: [test]
+        RhoUITests: [test]
     test:
-      targets: [RhoTests]
+      targets: [RhoTests, RhoUITests]

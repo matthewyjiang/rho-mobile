@@ -1,7 +1,8 @@
 //! A machine for the app's own tests: rho-ui-core's fake daemon behind its
 //! fake bridge, in the app's process, so an XCTest in the Simulator can
-//! drive the real [`crate::Client`] through the Swift bindings. Only a
-//! `test-support` build has it, which the app never ships.
+//! drive the real [`crate::Client`] through the Swift bindings, or in the
+//! UI tests' runner, beside the app it drives. Only a `test-support` build
+//! has it, which the app never ships.
 
 use std::path::PathBuf;
 
@@ -51,6 +52,43 @@ impl FakeMachine {
     pub fn prompts(&self, session: &str) -> u64 {
         u64::try_from(self.daemon.prompts(session)).unwrap_or(u64::MAX)
     }
+
+    /// Its version-1 pairing string, on the machine `name`: the token it
+    /// takes, as `rho daemon bridge pair` prints it.
+    pub fn pairing(&self, name: &str) -> String {
+        FakeBridge::pairing(&self.bridge.address().to_string(), TOKEN, name)
+    }
+
+    /// A version-2 pairing string, on the machine `name`, with a one-time
+    /// code it mints now.
+    pub fn pairing_code(&self, name: &str) -> String {
+        self.bridge
+            .pairing_code(&self.bridge.address().to_string(), name)
+    }
+
+    /// Lets every code minted so far and not yet redeemed expire.
+    pub fn expire_codes(&self) {
+        self.bridge.expire_codes();
+    }
+
+    /// Each device that redeemed a code, in order.
+    pub fn paired(&self) -> Vec<FakeDevice> {
+        self.bridge
+            .paired()
+            .into_iter()
+            .map(|(name, platform)| FakeDevice { name, platform })
+            .collect()
+    }
+}
+
+/// A device that redeemed one of a [`FakeMachine`]'s codes, as it named
+/// itself.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct FakeDevice {
+    /// The name it gave.
+    pub name: String,
+    /// The platform it gave, such as `ios`.
+    pub platform: Option<String>,
 }
 
 /// Points temporary files at `/tmp`. The fake daemon's socket goes under

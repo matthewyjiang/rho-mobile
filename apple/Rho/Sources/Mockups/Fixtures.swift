@@ -272,7 +272,8 @@ enum Fixtures {
             turnTimes: tallyTimes,
             devices: devices(),
             pairings: [workstation: pairing()],
-            now: now
+            now: now,
+            offersDevices: true
         )
     }
 }

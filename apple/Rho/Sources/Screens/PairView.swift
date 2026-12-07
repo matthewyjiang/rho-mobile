@@ -1,44 +1,53 @@
+import RhoMobileCore
 import SwiftUI
 import VisionKit
 
 /// Pairs this phone with a machine: scan the QR code another paired client
-/// shows, or paste its string. Redeeming it is one `POST /pair`.
+/// shows, or paste its string. The core reads it: a version-1 string
+/// carries the bridge's token; a version-2 one's code is redeemed with one
+/// `POST /pair`. A scanned code pairs at once, as Pair does a pasted one.
 struct PairView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(Store.self) private var store
     @State private var code: String
-    /// Why the last code paired nothing.
-    @State private var refusal: PairRefusal?
+    /// Why the last code kept no machine.
+    @State private var problem: PairProblem?
+    /// Whether a code is being paired.
+    @State private var pairing: Bool
 
     /// What the sheet opens with.
     struct Start: Identifiable {
         let id = UUID()
         var code = ""
-        var refusal: PairRefusal?
+        var problem: PairProblem?
+        var pairing = false
     }
 
     init(start: Start = Start()) {
         _code = State(initialValue: start.code)
-        _refusal = State(initialValue: start.refusal)
+        _problem = State(initialValue: start.problem)
+        _pairing = State(initialValue: start.pairing)
     }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Scanner { code = $0 }
+                    Scanner { pair($0) }
                         .aspectRatio(1, contentMode: .fit)
                         .clipShape(.rect(cornerRadius: 22))
                         .listRowInsets(EdgeInsets())
                 }
                 Section {
                     HStack {
-                        TextField("rho_pair_2_…", text: $code)
+                        TextField("rho_pair_…", text: $code)
+                            .accessibilityLabel("Pairing code")
                             .font(.body.monospaced())
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .lineLimit(1)
                             .truncationMode(.middle)
+                            .onSubmit { pair(code) }
                         PasteButton(payloadType: String.self) { strings in
                             code = strings.first ?? ""
                         }
@@ -46,9 +55,10 @@ struct PairView: View {
                         .buttonBorderShape(.circle)
                     }
                     .frame(minHeight: touchTarget)
+                    .disabled(pairing)
                 } footer: {
-                    if let refusal {
-                        Label(refusal.line, systemImage: "exclamationmark.triangle.fill")
+                    if let problem {
+                        Label(problem.line, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(Color.rhoDanger)
                             .font(.subheadline)
                     }
@@ -61,10 +71,60 @@ struct PairView: View {
                     Button("Cancel", systemImage: "xmark") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Pair", systemImage: "checkmark") { store.pair(code) }
-                        .disabled(code.isEmpty)
+                    if pairing {
+                        ProgressView()
+                    } else {
+                        Button("Pair", systemImage: "checkmark") { pair(code) }
+                            .disabled(code.isEmpty)
+                    }
                 }
             }
+        }
+    }
+
+    /// Pairs `text`, typed, pasted or scanned: the sheet closes once the
+    /// machine is kept, or says why it isn't.
+    private func pair(_ text: String) {
+        guard !pairing, !text.isEmpty else { return }
+        code = text
+        problem = nil
+        pairing = true
+        Task {
+            defer { pairing = false }
+            do throws(PairProblem) {
+                try await store.pair(text, deviceName: UIDevice.current.name)
+                dismiss()
+            } catch {
+                problem = error
+            }
+        }
+    }
+}
+
+extension PairProblem {
+    /// The one line the pairing sheet says.
+    var line: String {
+        switch self {
+        case let .refused(failure): failure.line
+        case let .notKept(why): "Couldn't save the machine: \(why)"
+        }
+    }
+}
+
+extension PairFailure {
+    /// What the pairing sheet says of it.
+    var line: String {
+        switch self {
+        case .NotPairing: "Not a pairing code."
+        case .Newer: "This code needs a newer app."
+        case .Damaged: "This code is damaged. Copy all of it."
+        case .TokenAlone: "This is a token. Paste the whole pairing code."
+        case .Expired: "This code expired. Make a new one."
+        case .Used: "This code was already used. Make a new one."
+        case .TooOld: "Rho there is too old to pair by code. Update it."
+        case let .Refused(refusal): refusal.line
+        // rho-ui-core's words, which say what failed.
+        case let .Failed(why): why.prefix(1).uppercased() + why.dropFirst()
         }
     }
 }

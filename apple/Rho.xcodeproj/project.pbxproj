@@ -13,7 +13,9 @@
 		19B836C2E9A7A3C98AD482FD /* Style.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10A899D0A5391839931E19E /* Style.swift */; };
 		1CF720673DF9EBD25DD18465 /* TranscriptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 503FAB53CFF39D0317106598 /* TranscriptView.swift */; };
 		22F0203B13FA3B7C32C2755E /* SessionRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A1C8008A6768681959DF41C /* SessionRowView.swift */; };
+		28A0C039997B3B0078458296 /* PairingUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 059C3BC0051018D2CC9D8C5B /* PairingUITests.swift */; };
 		31DBF9311DE91E0DAD7FD2E4 /* Route.swift in Sources */ = {isa = PBXBuildFile; fileRef = B993870259F03B11A2D0911A /* Route.swift */; };
+		3478E3C2984853F339BF28ED /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = B36C31BB77C1B820FF197762 /* Keychain.swift */; };
 		36BA74B17EB51FD0393E261B /* Markdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EBCBBFEE7EC7703C5CD46A5 /* Markdown.swift */; };
 		3C946D83ECC1BFA80200A428 /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9353C9CBA7E0F67302F9227 /* Store.swift */; };
 		5146C79730666AB0AD587A3B /* AppRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29198F6BCABAC31E0AC85D35 /* AppRoot.swift */; };
@@ -30,15 +32,17 @@
 		977B12F0395842E9B03EEF78 /* Fold.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BC5FF8EFF5BF433B5623E89 /* Fold.swift */; };
 		97F8504C108A786F681EB0FE /* ClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27479A70AC26979A0E28C713 /* ClientTests.swift */; };
 		9B614DA27F5C037F9ACC8691 /* Fixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 219041F53682C2DC1FB18D01 /* Fixtures.swift */; };
+		A6542F7557440EF8426B70B7 /* MachineBook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 390C960E763679950A215DDA /* MachineBook.swift */; };
 		B77EF892713AECCA16F78ECA /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE3C1A83B2E7CF783062A4EC /* DevicesView.swift */; };
 		BBF159EC4D0AF3BE82CABBEF /* Pending.swift in Sources */ = {isa = PBXBuildFile; fileRef = 759E41EC70E03F0EB80D2928 /* Pending.swift */; };
 		D7D2B0876CE4AAA9DACE4566 /* Timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67BFCBAFFC1BA6AB2B3AFB4B /* Timeline.swift */; };
+		E93B9059296E5E70F3D5AD30 /* RhoMobileCore in Frameworks */ = {isa = PBXBuildFile; productRef = B553BB682F9D575A48CA7C3E /* RhoMobileCore */; };
 		EC7D1A4989D9A7F12F940E35 /* MockupCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72C43186B268B3766259148E /* MockupCatalog.swift */; };
 		F9E77A8D3CF7910B370CBCBE /* Mockup.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4FD0FDAAEA2FFA5E07A0DD5 /* Mockup.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
-		B39945CDF4AC1DDC23102501 /* PBXContainerItemProxy */ = {
+		CE6EA3F644B7C8C6B035743F /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 806AFFE5D255DF0CE9AF4FE8 /* Project object */;
 			proxyType = 1;
@@ -48,12 +52,14 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		059C3BC0051018D2CC9D8C5B /* PairingUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingUITests.swift; sourceTree = "<group>"; };
 		0A1C8008A6768681959DF41C /* SessionRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRowView.swift; sourceTree = "<group>"; };
 		219041F53682C2DC1FB18D01 /* Fixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fixtures.swift; sourceTree = "<group>"; };
 		27479A70AC26979A0E28C713 /* ClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientTests.swift; sourceTree = "<group>"; };
 		29198F6BCABAC31E0AC85D35 /* AppRoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRoot.swift; sourceTree = "<group>"; };
 		2EA136B76CEA113E989209A1 /* NotificationMockups.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationMockups.swift; sourceTree = "<group>"; };
 		34E84FDAEA3A2DDE5FDA13C5 /* MachinesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MachinesView.swift; sourceTree = "<group>"; };
+		390C960E763679950A215DDA /* MachineBook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MachineBook.swift; sourceTree = "<group>"; };
 		4445C10C53BC0CA45AA95ABB /* StepDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StepDetails.swift; sourceTree = "<group>"; };
 		47548686C35CD20C1C9B7608 /* RhoMobileCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RhoMobileCore; path = RhoMobileCore; sourceTree = SOURCE_ROOT; };
 		481CAFA1ED2DE10B7C2427E3 /* PairView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairView.swift; sourceTree = "<group>"; };
@@ -68,7 +74,9 @@
 		8F0C44C67480F70B6B0A7D9A /* InputCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InputCard.swift; sourceTree = "<group>"; };
 		9BC5FF8EFF5BF433B5623E89 /* Fold.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fold.swift; sourceTree = "<group>"; };
 		A10A899D0A5391839931E19E /* Style.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Style.swift; sourceTree = "<group>"; };
+		A6E707E63CC7E0FD73FD442B /* RhoUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = RhoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AD9ED0623743A0E6F24E0E2A /* RhoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RhoApp.swift; sourceTree = "<group>"; };
+		B36C31BB77C1B820FF197762 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
 		B993870259F03B11A2D0911A /* Route.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Route.swift; sourceTree = "<group>"; };
 		D4FD0FDAAEA2FFA5E07A0DD5 /* Mockup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Mockup.swift; sourceTree = "<group>"; };
 		D9353C9CBA7E0F67302F9227 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
@@ -93,6 +101,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				88477D6460D04F4D44FAB49D /* RhoMobileCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AFD00C41E7E11D6F31C86274 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E93B9059296E5E70F3D5AD30 /* RhoMobileCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -143,6 +159,7 @@
 				83A0B8A6544986924306F04B /* Packages */,
 				E966C19E1C95ADBCDCAA1A69 /* Rho */,
 				F1A8EE1ECC99C1DB7A688C66 /* RhoTests */,
+				A5332D6727C1505F5168D611 /* RhoUITests */,
 				FBCD0C933855014C15C5704E /* Products */,
 			);
 			sourceTree = "<group>";
@@ -155,14 +172,32 @@
 			name = Packages;
 			sourceTree = "<group>";
 		};
+		A5332D6727C1505F5168D611 /* RhoUITests */ = {
+			isa = PBXGroup;
+			children = (
+				059C3BC0051018D2CC9D8C5B /* PairingUITests.swift */,
+			);
+			path = RhoUITests;
+			sourceTree = "<group>";
+		};
 		BAFCC5F836860F21E372254F /* Sources */ = {
 			isa = PBXGroup;
 			children = (
 				AD9ED0623743A0E6F24E0E2A /* RhoApp.swift */,
+				D8312EB9F101D6191A3FFB20 /* Live */,
 				092766E08D00B92C9319E1FF /* Mockups */,
 				145F681CA162017CE65F7391 /* Screens */,
 			);
 			path = Sources;
+			sourceTree = "<group>";
+		};
+		D8312EB9F101D6191A3FFB20 /* Live */ = {
+			isa = PBXGroup;
+			children = (
+				B36C31BB77C1B820FF197762 /* Keychain.swift */,
+				390C960E763679950A215DDA /* MachineBook.swift */,
+			);
+			path = Live;
 			sourceTree = "<group>";
 		};
 		E966C19E1C95ADBCDCAA1A69 /* Rho */ = {
@@ -186,6 +221,7 @@
 			children = (
 				70AE5ED1A42443745D5B1DFF /* Rho.app */,
 				8B3C69B81F68D8C8285CE654 /* RhoTests.xctest */,
+				A6E707E63CC7E0FD73FD442B /* RhoUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -203,7 +239,6 @@
 			buildRules = (
 			);
 			dependencies = (
-				9A5A7369E04E388693469590 /* PBXTargetDependency */,
 			);
 			name = RhoTests;
 			packageProductDependencies = (
@@ -212,6 +247,26 @@
 			productName = RhoTests;
 			productReference = 8B3C69B81F68D8C8285CE654 /* RhoTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		385201C0D1121F40F705DC11 /* RhoUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F6B881557DEBA9332B472839 /* Build configuration list for PBXNativeTarget "RhoUITests" */;
+			buildPhases = (
+				4D35B8D0669487E716508E31 /* Sources */,
+				AFD00C41E7E11D6F31C86274 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4B0DCC8E8834A6FD84783C4F /* PBXTargetDependency */,
+			);
+			name = RhoUITests;
+			packageProductDependencies = (
+				B553BB682F9D575A48CA7C3E /* RhoMobileCore */,
+			);
+			productName = RhoUITests;
+			productReference = A6E707E63CC7E0FD73FD442B /* RhoUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
 		};
 		F964505DF8BF2BAAC5E824FB /* Rho */ = {
 			isa = PBXNativeTarget;
@@ -246,6 +301,11 @@
 						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
+					385201C0D1121F40F705DC11 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+						TestTargetID = F964505DF8BF2BAAC5E824FB;
+					};
 					F964505DF8BF2BAAC5E824FB = {
 						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
@@ -271,6 +331,7 @@
 			targets = (
 				F964505DF8BF2BAAC5E824FB /* Rho */,
 				1D2656105603C9C9B98D9E5C /* RhoTests */,
+				385201C0D1121F40F705DC11 /* RhoUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -307,6 +368,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4D35B8D0669487E716508E31 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				28A0C039997B3B0078458296 /* PairingUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		666962A36F0F6F6F9493CBE7 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -316,6 +385,8 @@
 				9B614DA27F5C037F9ACC8691 /* Fixtures.swift in Sources */,
 				977B12F0395842E9B03EEF78 /* Fold.swift in Sources */,
 				683BDD37D4468D07950909A3 /* InputCard.swift in Sources */,
+				3478E3C2984853F339BF28ED /* Keychain.swift in Sources */,
+				A6542F7557440EF8426B70B7 /* MachineBook.swift in Sources */,
 				7BBD03312735B082614C2835 /* MachinesView.swift in Sources */,
 				36BA74B17EB51FD0393E261B /* Markdown.swift in Sources */,
 				F9E77A8D3CF7910B370CBCBE /* Mockup.swift in Sources */,
@@ -342,10 +413,10 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
-		9A5A7369E04E388693469590 /* PBXTargetDependency */ = {
+		4B0DCC8E8834A6FD84783C4F /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = F964505DF8BF2BAAC5E824FB /* Rho */;
-			targetProxy = B39945CDF4AC1DDC23102501 /* PBXContainerItemProxy */;
+			targetProxy = CE6EA3F644B7C8C6B035743F /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -363,7 +434,6 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.matthewyjiang.rho.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/rho.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/rho";
 			};
 			name = Debug;
 		};
@@ -426,15 +496,34 @@
 			};
 			name = Release;
 		};
+		40368C508C82034058B1B069 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.matthewyjiang.rho.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Rho;
+			};
+			name = Debug;
+		};
 		54979D4DC3EDA4FF6F4EFA97 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = rho;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Scan a machine's pairing code.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Reach the rho bridges on your machines.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -520,10 +609,12 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = rho;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Scan a machine's pairing code.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Reach the rho bridges on your machines.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -535,6 +626,23 @@
 				PRODUCT_NAME = rho;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		BD5DDF5D76494E32C15AADCF /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.matthewyjiang.rho.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Rho;
 			};
 			name = Release;
 		};
@@ -551,7 +659,6 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.matthewyjiang.rho.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/rho.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/rho";
 			};
 			name = Release;
 		};
@@ -572,6 +679,15 @@
 			buildConfigurations = (
 				86268C8ABDA3A43E7AE827CF /* Debug */,
 				13A461BAFC1C6B1A1917BD7F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F6B881557DEBA9332B472839 /* Build configuration list for PBXNativeTarget "RhoUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				40368C508C82034058B1B069 /* Debug */,
+				BD5DDF5D76494E32C15AADCF /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
@@ -600,6 +716,10 @@
 			productName = RhoMobileCore;
 		};
 		911365E16989905586516A48 /* RhoMobileCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = RhoMobileCore;
+		};
+		B553BB682F9D575A48CA7C3E /* RhoMobileCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RhoMobileCore;
 		};

@@ -152,23 +152,7 @@ extension BridgeRefusal {
         case .cleartext: "A public address needs wss://."
         case .noToken: "No token for this machine. Pair again."
         case .keychain: "Couldn't read the Keychain."
-        case let .certificate(_, problem): "The bridge's certificate \(problem.words)."
-        }
-    }
-}
-
-extension CertificateProblem {
-    /// The end of a sentence about the certificate, as rho-ui-core's
-    /// `Display` words it.
-    var words: String {
-        switch self {
-        case .unknownIssuer: "isn't signed by a CA this system trusts"
-        case .wrongName: "is for another name"
-        case .expired: "expired"
-        case .notYetValid: "isn't valid yet"
-        case .revoked: "was revoked"
-        case .missing: "wasn't sent"
-        case let .other(words): "was refused: \(words)"
+        case let .certificate(_, problem): "The bridge's certificate \(certificateWords(problem: problem))."
         }
     }
 }
