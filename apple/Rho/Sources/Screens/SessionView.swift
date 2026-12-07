@@ -32,7 +32,7 @@ struct SessionView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
                 TranscriptView(timeline: timeline, folds: $folds, took: { store.turnTimes[$0] }, now: store.now)
             }
             .padding(.horizontal)
@@ -40,6 +40,7 @@ struct SessionView: View {
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
+        .scrollEdgeEffectStyle(.hard, for: .top)
         .safeAreaBar(edge: .top) {
             if let machine, !machine.state.isConnected {
                 MachineStateLine(machine: machine)

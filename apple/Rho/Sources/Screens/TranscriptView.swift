@@ -106,22 +106,29 @@ private struct TurnHeader: View {
     let toggle: () -> Void
 
     var body: some View {
-        Button {
-            withAnimation(.snappy) { toggle() }
-        } label: {
-            HStack(spacing: 8) {
-                Text(label)
-                    .monospacedDigit()
-                if let open { Chevron(open: open) }
-                VStack { Divider() }
+        if let open {
+            Button {
+                withAnimation(.snappy) { toggle() }
+            } label: {
+                line(open: open)
             }
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .frame(minHeight: touchTarget)
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+        } else {
+            line(open: nil)
         }
-        .buttonStyle(.plain)
-        .disabled(open == nil)
+    }
+
+    private func line(open: Bool?) -> some View {
+        HStack(spacing: 8) {
+            Text(label)
+                .monospacedDigit()
+            if let open { Chevron(open: open) }
+            VStack { Divider() }
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .frame(minHeight: touchTarget)
+        .contentShape(.rect)
     }
 }
 

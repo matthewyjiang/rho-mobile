@@ -17,7 +17,8 @@ struct SessionListView: View {
         list
             .navigationTitle("Sessions")
             .toolbarTitleDisplayMode(.inlineLarge)
-            .searchable(text: $query, prompt: "Search")
+            // Under the title, not floating over the list's last rows.
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
             .toolbar { toolbar }
             .overlay { empty }
             .sheet(item: $pairing) { PairView(start: $0) }
