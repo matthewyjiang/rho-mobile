@@ -6,7 +6,7 @@
 
 ## Tests
 
-<!-- New or changed tests: the failure each one catches, and the layer that owns it (rho-ui-core, rho-mobile-core, or the app's XCTest). What you ran, what you checked by hand, and what you didn't check. -->
+<!-- New or changed tests: the failure each one catches, and the layer that owns it (rho-ui-core, rho-mobile-core, or the app's XCTest). What you ran, what you checked by hand, and what you didn't check. A screen that changes: its screenshots, light and dark, at the default and an accessibility text size. -->
 
 -
 
