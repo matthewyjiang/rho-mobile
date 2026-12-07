@@ -19,6 +19,8 @@ Each state is shot four ways: `-light`, `-dark`, `-light-ax`, `-dark-ax`. The `-
 
 All screens are approved. The approval card's answers are one per row at full width, in one button style and size, with nothing cut short at any text size. Deny is red, as the destructive choice. The user picked layout (a): the card shows three buttons (Allow once, Allow for this session, Deny), and tapping Deny opens the reason field, focused, with Cancel and a red Deny that sends it. Layout (b), the reason always shown, is gone.
 
+Since the approval, a card's title shows as written, backticks and all, as the desktop shows it: the title quotes the command or tool to approve, and Markdown in it could hide part of what runs.
+
 A plan approval uses the same card (`05-plan`). Its feedback goes with any answer, so the field sits above the answers. The first answer is the prominent one, as on the desktop, and Keep planning isn't red. At AX2 a long plan is cut short for lack of room; a plan needs its own design, likely a sheet like the questions form.
 
 ## Since the first round
@@ -37,7 +39,7 @@ A plan approval uses the same card (`05-plan`). Its feedback goes with any answe
 
 ### 2. Machines (from the list's machine button)
 - `02-machines`: the paired machines, each with its state dot and host.
-- `02-machines-states`: every connection state: connected, reconnecting, connecting, and `ConnectionFailure`'s cases: refused token, newer daemon, older daemon, `ws://` on an untrusted network, and a network failure.
+- `02-machines-states`: every connection state: connected, reconnecting, connecting, and `ConnectionFailure`'s cases: refused token, newer daemon, older daemon, `ws://` on an untrusted network, a certificate the OS refused (in the OS's words, as macOS gives them), and a network failure.
 - `02-machine`: one machine: address, status, Notifications, Devices, Remove.
 - `02-machine-refused`: the same with the bridge refusing the token.
 
@@ -60,6 +62,7 @@ A plan approval uses the same card (`05-plan`). Its feedback goes with any answe
 - `05-approval`: the card above the composer: Allow once, Allow for this session, Deny.
 - `05-approval-deny-reason`: Deny tapped: a reason typed, then Cancel or Deny.
 - `05-plan`: a plan approval: Feedback, an Approve per mode, Keep planning.
+- `05-secret`: a secret: where it goes, the agent's reason, the field, Decline and Send.
 - The same card reached from a notification: `08-opened`.
 
 ### 6. Questions
