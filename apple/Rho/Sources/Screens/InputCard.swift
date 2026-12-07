@@ -13,6 +13,7 @@ struct InputCard: View {
     /// Whether the reason for the answer it goes with is open, waiting for
     /// its confirm.
     @State var reasonOpen = false
+    @FocusState private var typingSecret: Bool
     let answer: (InputReply) -> Void
 
     var body: some View {
@@ -27,9 +28,9 @@ struct InputCard: View {
             }
             if let description = input.description, !description.isEmpty {
                 Group {
-                    // A secret's description says where it goes, which the
-                    // agent may have written: shown as is, with no link
-                    // text to hide a destination behind.
+                    // A secret's description says where it goes, from the
+                    // server's config, which the agent may have written:
+                    // shown as is, with no link text to hide it behind.
                     if case .secret = input.form { Text(description) } else { Markdown(text: description) }
                 }
                 .font(.subheadline)
@@ -79,7 +80,8 @@ struct InputCard: View {
             }
             SecureField(name, text: $text)
                 .textContentType(.password)
-                .fieldBox()
+                .focused($typingSecret)
+                .fieldBox(focus: $typingSecret)
             HStack {
                 Button("Decline", role: .destructive) { answer(.decline) }
                     .buttonStyle(.glass)
@@ -160,7 +162,6 @@ private struct Choices: View {
             .tint(Color.rhoDanger)
     }
 
-    /// A text field focused by a tap anywhere in its box.
     @ViewBuilder private var field: some View {
         if let textHint {
             // A vertical field's own hint stays on one line: at AX2,
@@ -176,9 +177,7 @@ private struct Choices: View {
                     .lineLimit(1 ... 4)
                     .focused($typing)
             }
-            .fieldBox()
-            .contentShape(.rect)
-            .onTapGesture { typing = true }
+            .fieldBox(focus: $typing)
         }
     }
 
