@@ -1,14 +1,15 @@
+import RhoMobileCore
 import SwiftUI
 
 /// What a step opens to: a thought's whole text, or a call's whole label,
-/// notes, output and diffs.
+/// notes, output, diffs, and the output the daemon left out for its size.
 struct StepDetails: View {
     let step: WorkStep
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             switch step {
-            case let .thought(_, text):
+            case let .thought(_, _, text):
                 Markdown(text: text)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -27,6 +28,11 @@ struct StepDetails: View {
                 }
                 ToolBodyView(content: tool.body)
                 ForEach(Array(tool.diffs.enumerated()), id: \.offset) { PatchView(diff: $1) }
+                ForEach(Array(tool.deferred.enumerated()), id: \.offset) { _, deferred in
+                    Label(deferred.words, systemImage: "doc.badge.ellipsis")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -47,14 +53,46 @@ private struct ToolBodyView: View {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                         switch line {
                         case let .file(path): Text(path).fontWeight(.semibold).foregroundStyle(.primary)
-                        case let .hit(number, text):
-                            Text("\(Text("\(number)").foregroundStyle(.tertiary))  \(text)")
+                        case let .hit(number, text, matches):
+                            Text("\(Text("\(number)").foregroundStyle(.tertiary))  \(Text(marked(text, matches)))")
                         case let .note(text): Text(text).foregroundStyle(.tertiary)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/// `text` with where a search matched it in bold, the accent's color:
+/// `matches` are UTF-8 byte ranges, as rho-ui-core gives them.
+private func marked(_ text: String, _ matches: [TextRange]) -> AttributedString {
+    let bytes = Array(text.utf8)
+    var marked = AttributedString()
+    var at = 0
+    for match in matches {
+        let (start, end) = (Int(match.start), Int(match.end))
+        guard at <= start, start <= end, end <= bytes.count else { continue }
+        marked += AttributedString(String(decoding: bytes[at ..< start], as: UTF8.self))
+        var hit = AttributedString(String(decoding: bytes[start ..< end], as: UTF8.self))
+        hit.inlinePresentationIntent = .stronglyEmphasized
+        hit.foregroundColor = Color.rhoAccent
+        marked += hit
+        at = end
+    }
+    marked += AttributedString(String(decoding: bytes[at...], as: UTF8.self))
+    return marked
+}
+
+private extension DeferredOutput {
+    /// What it is and how big: "Image · 2.1 MB".
+    var words: String {
+        let what = switch kind {
+        case .text: "Output"
+        case .image: "Image"
+        case .diff: "Diff"
+        }
+        return "\(what) · \(Int64(bytes).formatted(.byteCount(style: .file)))"
     }
 }
 

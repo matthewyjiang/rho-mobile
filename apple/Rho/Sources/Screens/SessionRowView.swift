@@ -7,7 +7,8 @@ struct SessionRowView: View {
     let row: SessionRow
     /// The machine's label, shown when the list spans more than one.
     let machine: String?
-    let age: String
+    /// The time the mockups' clock stands at; nil follows the real one.
+    let clock: Date?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -47,9 +48,12 @@ struct SessionRowView: View {
                 .controlSize(.small)
                 .accessibilityLabel("Working")
         case .idle:
-            Text(age)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
+            // Counts from the real clock, a minute at a time.
+            TimelineView(.everyMinute) { context in
+                Text(shortAge(row.updated, now: clock ?? context.date))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
         }
     }
 }

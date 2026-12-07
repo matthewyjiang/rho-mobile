@@ -3,5 +3,7 @@
 [bindings.swift]
 module_name = "RhoMobileCore"
 ffi_module_name = "RhoMobileCoreFFI"
-# Records the app reads, never builds: `let` fields.
-generate_immutable_records = true
+# `var` fields: the app keeps a session's timeline and applies the core's
+# changes to it (`TimelineChanged` replaces its rows from one on), and the
+# mockups build theirs.
+generate_immutable_records = false

@@ -5,6 +5,7 @@ struct RhoApp: App {
     /// The app's one store, which owns its one client; none while the
     /// mockups show instead.
     @State private var store: Store? = Self.openStore()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -16,6 +17,9 @@ struct RhoApp: App {
                 #endif
             }
         }
+        // To the background, the store closes the connections; back, it
+        // dials them again (plan §1.7).
+        .onChange(of: scenePhase) { _, phase in store?.sceneMoved(to: phase) }
     }
 
     /// The store this launch runs on: the app as the user has it, unless a

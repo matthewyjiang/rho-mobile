@@ -32,16 +32,29 @@ struct SessionListView: View {
         }
     }
 
-    /// The machines this list draws from that aren't connected.
-    private var troubled: [MachineSummary] {
-        store.troubled.filter { m in filter.map { m.id == $0 } ?? true }
+    /// The machines this list draws from.
+    private var listed: [MachineSummary] {
+        store.machines.filter { m in filter.map { m.id == $0 } ?? true }
+    }
+
+    /// Why some of the list may not be as the machines have it, by machine:
+    /// one that isn't connected, or whose list didn't read, which keeps the
+    /// rows it read last.
+    private var problems: [(machine: String, line: MachineStateLine)] {
+        listed.compactMap { machine in
+            if !machine.state.isConnected { return (machine.id, MachineStateLine(machine: machine)) }
+            return store.staleLists[machine.id].map {
+                (machine.id, MachineStateLine(label: machine.label, line: "Can't refresh: \($0)", failed: true))
+            }
+        }
     }
 
     private var list: some View {
         List {
-            if !troubled.isEmpty {
+            let problems = problems
+            if !problems.isEmpty {
                 Section {
-                    ForEach(troubled) { MachineStateLine(machine: $0) }
+                    ForEach(problems, id: \.machine) { $0.line }
                 }
             }
             section("Needs you", shown.filter { $0.activity == .needsYou })
@@ -56,7 +69,7 @@ struct SessionListView: View {
             Section {
                 ForEach(rows, id: \.key) { row in
                     NavigationLink(value: Route.session(row.key)) {
-                        SessionRowView(row: row, machine: machineLabel(row), age: store.ago(row.updated))
+                        SessionRowView(row: row, machine: machineLabel(row), clock: store.clock)
                     }
                 }
             } header: {
@@ -105,28 +118,40 @@ struct SessionListView: View {
             }
         } else if shown.isEmpty && !query.isEmpty {
             ContentUnavailableView.search(text: query)
-        } else if shown.isEmpty && troubled.isEmpty {
+        } else if shown.isEmpty && problems.isEmpty {
             ContentUnavailableView("No sessions", systemImage: "bubble.left.and.bubble.right")
         }
     }
 }
 
-/// One line saying why a machine isn't connected: the list's and a
-/// session's offline state.
+/// One line saying why a machine or a session doesn't follow along, as a
+/// machine that isn't connected: the list's and a session's offline state.
 struct MachineStateLine: View {
-    let machine: MachineSummary
+    /// What it is about, such as the machine.
+    let label: String
+    /// What is wrong, after it.
+    var line: String?
+    /// Whether it stays so until something changes, rather than being on
+    /// its way back: a warning rather than a spinner.
+    let failed: Bool
 
     var body: some View {
         HStack(spacing: 10) {
-            if machine.state.isFailed {
+            if failed {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(Color.rhoDanger)
             } else {
                 ProgressView()
             }
-            Text("\(Text(machine.label).fontWeight(.medium))  \(Text(machine.state.line ?? "").foregroundStyle(.secondary))")
+            Text("\(Text(label).fontWeight(.medium))  \(Text(line ?? "").foregroundStyle(.secondary))")
         }
         .font(.subheadline)
         .frame(minHeight: touchTarget)
+    }
+}
+
+extension MachineStateLine {
+    init(machine: MachineSummary) {
+        self.init(label: machine.label, line: machine.state.line, failed: machine.state.isFailed)
     }
 }

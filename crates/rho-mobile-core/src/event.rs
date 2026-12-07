@@ -313,8 +313,10 @@ pub enum Resume {
     Reset,
 }
 
-/// Why a [`crate::Client`] call failed.
+/// Why a [`crate::Client`] call failed. Its `Display`, in rho's words, is
+/// Swift's `description`, which the app shows.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+#[uniffi::export(Display)]
 pub enum ClientError {
     /// The machine's address isn't a bridge's.
     #[error("{message}")]

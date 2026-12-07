@@ -12,14 +12,16 @@ struct Folds: Hashable {
     }
 }
 
-/// Something in a transcript that opens: rho-ui's `Fold`, with turns.
+/// Something in a transcript that opens: rho-ui's `Fold`, with turns. Each
+/// is keyed by the entry it starts at, which stays as rows stream in, older
+/// history changes, or a reattach replays the session.
 enum Fold: Hashable {
-    /// A finished turn's working, by turn index.
-    case turn(Int)
-    /// A work row's steps, by row index.
-    case row(Int)
-    /// A step's details, by its row's index and its place in the row.
-    case step(row: Int, step: Int)
+    /// A finished turn's working, by its prompt's entry.
+    case turn(UInt32)
+    /// A work row's steps, by the entry it starts at.
+    case row(UInt32)
+    /// A step's details, by its entry.
+    case step(UInt32)
 }
 
 /// What opens or folds something in a transcript, by tapping its line.
