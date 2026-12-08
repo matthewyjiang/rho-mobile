@@ -18,5 +18,5 @@ Shot with `scripts/shoot-mockups.sh` in the iOS 26.5 Simulator on an iPhone 17, 
   - At AX2 the hint wraps ("Ask Rho to / do something") instead of cutting short (all `-ax` shots).
 - `sheet-09-connection.png`: connection lost and resumed.
   - `09-session-reconnecting`, `09-session-failed`, `09-resume-connecting`: the machine's line on top; Stop is disabled while it isn't connected.
-  - `09-resume-caught-up`: the turn ended while the app was away, so it says "Worked" without a time.
+  - `09-resume-caught-up`: the turn that ended while the app was away has the daemon's time (#8).
   - `09-session-cant-follow` (new): attaching again after a reconnect failed, in rho's words.
