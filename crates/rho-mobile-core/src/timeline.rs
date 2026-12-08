@@ -130,9 +130,10 @@ pub struct Turn {
     /// children's cards and surfaces do: those
     /// `Timeline::folds_in_working` keeps out.
     pub pinned: Vec<u32>,
-    /// How long it took, if the app watched it end, here or in an earlier
-    /// run; None for one it didn't, as one that ended while the app was
-    /// away, which says "Worked" without a time.
+    /// How long it worked, by the daemon's times, once it ended
+    /// (`Timeline::worked`): live and replayed alike. None while it runs,
+    /// and for a turn the daemon kept no start time for, as one from
+    /// before it timed its events, which says "Worked" without a time.
     pub took: Option<Duration>,
 }
 

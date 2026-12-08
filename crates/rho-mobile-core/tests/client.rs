@@ -201,14 +201,15 @@ fn byte(offset: u32) -> usize {
     usize::try_from(offset).expect("an offset in memory")
 }
 
-/// A turn of rows `rows` whose working is `working`, untimed.
-fn turn(rows: (u32, u32), working: Option<(u32, u32)>) -> Turn {
+/// A turn of rows `rows` whose working is `working`, which worked for
+/// `secs` seconds.
+fn turn(rows: (u32, u32), working: Option<(u32, u32)>, secs: u64) -> Turn {
     let span = |(start, end)| RowSpan { start, end };
     Turn {
         rows: span(rows),
         working: working.map(span),
         pinned: Vec::new(),
-        took: None,
+        took: Some(Duration::from_secs(secs)),
     }
 }
 
@@ -273,7 +274,8 @@ fn connects_and_lists_needs_you_first() {
 /// Attaching replays a saved session whole, as rho-ui-core's `Timeline`
 /// groups it: a row per message, and each turn's thought and tool calls in
 /// one work row, which folds once the turn ends, under a summary. Each
-/// step shows as the desktop shows it. A replayed turn has no time.
+/// step shows as the desktop shows it. A replayed turn has the daemon's
+/// time.
 #[test]
 fn replays_a_saved_session_as_rows_and_turns() {
     let machine = Machine1::start(Script {
@@ -303,10 +305,15 @@ fn replays_a_saved_session_as_rows_and_turns() {
                 ("agent", 16)
             ]
         );
+        // The fake's replayed events are 10 s apart from each prompt to
+        // its turn's last reply.
         assert_eq!(
             timeline.turns,
-            [turn((1, 4), Some((2, 3))), turn((4, 7), Some((5, 6)))],
-            "the answer stays out of the working, and replayed turns have no time"
+            [
+                turn((1, 4), Some((2, 3)), 10),
+                turn((4, 7), Some((5, 6)), 10)
+            ],
+            "the answer stays out of the working; the times are the daemon's"
         );
         assert_eq!(timeline.state, TurnState::Idle);
 
@@ -381,7 +388,7 @@ fn replays_a_saved_session_as_rows_and_turns() {
 /// A prompt runs a turn through an approval: the request comes with Allow
 /// once first, the answer lets the tool run, the request resolves, and the
 /// reply streams in. The turn runs, then needs you, as its prompt's turn,
-/// and the app times it.
+/// and once it ends it has the daemon's time.
 #[test]
 fn prompts_and_answers_an_approval() {
     let machine = Machine1::start(Script::default());
@@ -446,8 +453,14 @@ fn prompts_and_answers_an_approval() {
         let timeline = client.timeline("devbox", "s1").expect("attached");
         let took = timeline.turns[prompt]
             .took
-            .expect("a turn the app watched has a time");
-        assert!(took > Duration::ZERO && took < WAIT, "{took:?}");
+            .expect("an ended turn has the daemon's time");
+        // The fake's events are seconds apart by its clock, not the
+        // test's: a turn of a few takes seconds, where a wrong start, as
+        // another turn's or none, would read as hours.
+        assert!(
+            took > Duration::ZERO && took < Duration::from_secs(60),
+            "{took:?}"
+        );
     });
 }
 
@@ -478,42 +491,39 @@ async fn run_a_turn(client: &Client, machine: &Machine1, session: &str) -> Sessi
     client.timeline("devbox", session).expect("attached")
 }
 
-/// The app times the turns it watches, and keeps the times in the file it
-/// names: a client started later, as after the app was quit, shows them as
-/// the session replays. One that keeps no file shows the replayed turn
-/// without a time, as it didn't watch it.
+/// A turn's time is the daemon's, so a client that didn't watch the turn,
+/// as one started after the app was quit, shows it as the session
+/// replays: the same, to the second the daemon's replay keeps.
 #[test]
-fn a_watched_turns_time_outlasts_the_app() {
+fn a_turns_time_replays_in_another_client() {
     let machine = Machine1::start(Script::default());
-    let folder = tempfile::tempdir().expect("a folder");
-    let path = folder.path().join("Application Support/turn-times");
-    let path = path.to_str().expect("a UTF-8 path");
     let took = block_on(async {
-        let client = Client::with_turn_times(path);
+        let client = Client::new();
         let timeline = run_a_turn(&client, &machine, "s1").await;
         timeline
             .turns
             .last()
             .and_then(|turn| turn.took)
-            .expect("a turn the app watched has a time")
+            .expect("an ended turn has the daemon's time")
     });
 
-    let again = Client::with_turn_times(path);
-    again
-        .connect(&machine.machine(TOKEN))
-        .expect("a valid machine");
-    let forgetful = Client::new();
-    forgetful
+    let later = Client::new();
+    later
         .connect(&machine.machine(TOKEN))
         .expect("a valid machine");
     block_on(async {
-        for (client, kept) in [(&again, Some(took.as_millis())), (&forgetful, None)] {
-            connected(client).await;
-            client.attach("devbox", "s1").await.expect("s1 attaches");
-            let (_, timeline) = replaced(client, "s1").await;
-            let turn = timeline.turns.last().expect("the turn, replayed");
-            assert_eq!(turn.took.map(|took| took.as_millis()), kept);
-        }
+        connected(&later).await;
+        later.attach("devbox", "s1").await.expect("s1 attaches");
+        let (_, timeline) = replaced(&later, "s1").await;
+        let replayed = timeline
+            .turns
+            .last()
+            .and_then(|turn| turn.took)
+            .expect("the replayed turn has the daemon's time");
+        assert!(
+            replayed.abs_diff(took) < Duration::from_secs(1),
+            "watched {took:?}, replayed {replayed:?}"
+        );
     });
 }
 
@@ -543,6 +553,7 @@ fn a_turn_under_way_at_the_attach_runs_from_its_start() {
         };
         let newest = timeline.turns.len().checked_sub(1).expect("a turn");
         assert_eq!(turn.index, Some(u32::try_from(newest).expect("a turn")));
+        assert_eq!(timeline.turns[newest].took, None, "it runs on: no time yet");
         let before = arrived
             .duration_since(turn.since)
             .expect("it began before the timeline arrived");
@@ -580,10 +591,9 @@ fn a_restarted_daemon_rebuilds_the_rows() {
 }
 
 /// A turn the daemon began itself, as to deliver background work's result,
-/// opens with a wake, and the app times it as it watches. It has no prompt
-/// to keep its time under, so only the rows the restarted daemon's replay
-/// leaves standing keep it: here, all of them, as the fake resumes after
-/// the last saved entry.
+/// opens with a wake, and has the daemon's time once it ends, as a
+/// prompt's turn does. A restarted daemon's replay leaves it as it was:
+/// the fake resumes after the last saved entry.
 #[test]
 fn a_wake_turns_time_outlasts_a_restart() {
     let machine = Machine1::start(Script {
@@ -610,7 +620,7 @@ fn a_wake_turns_time_outlasts_a_restart() {
             "{:?}",
             before.rows
         );
-        assert!(woken.took.is_some(), "the app watched it: {woken:?}");
+        assert!(woken.took.is_some(), "the daemon timed it: {woken:?}");
 
         machine.fake.restart();
         let (resume, after) = replaced(&client, "old").await;

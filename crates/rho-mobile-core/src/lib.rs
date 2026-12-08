@@ -20,7 +20,6 @@ mod snapshot;
 mod testing;
 mod timeline;
 mod transcript;
-mod turn_times;
 mod words;
 
 pub use client::{Client, InputReply, Machine, PromptKey};

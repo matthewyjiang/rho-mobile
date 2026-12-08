@@ -68,7 +68,7 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(reply, "you chose allow_once")
         XCTAssertGreaterThan(streamed, 0, "rows streamed in as they changed")
         guard let turn = timeline.turns.last, let took = turn.took else {
-            return XCTFail("the turn the app watched has a time: \(timeline.turns)")
+            return XCTFail("the turn has the daemon's time: \(timeline.turns)")
         }
         XCTAssertNotNil(turn.working, "its command folds")
         XCTAssertFalse(tookText(took: took).isEmpty)

@@ -1,18 +1,15 @@
 //! What the client keeps of each session it follows to show it: the
 //! rho-ui-core [`Timeline`] over its entries, and the [`TurnClock`] that
-//! times the turns the app watches, whose times the device keeps
-//! ([`TurnTimes`]). It makes the records `timeline.rs` defines: the whole
-//! [`SessionTimeline`] after an attach, then a [`TimelineChange`] for the
-//! rows and turns that changed.
+//! says which turn runs, and since when. A finished turn's time is the
+//! daemon's ([`Timeline::worked`]). It makes the records `timeline.rs`
+//! defines: the whole [`SessionTimeline`] after an attach, then a
+//! [`TimelineChange`] for the rows and turns that changed.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant, SystemTime},
-};
+use std::time::Duration;
 
 use rho_ui_core::{
-    Continuity, Delay, Entry, Row, RunState, Session, Timed, Timeline, TurnChange, TurnClock,
-    TurnInstant, TurnState as Busy,
+    Continuity, Delay, Entry, Row, RunState, Session, Timeline, TurnChange, TurnClock, TurnInstant,
+    TurnState as Busy,
 };
 
 use crate::{
@@ -21,77 +18,22 @@ use crate::{
         index, span, RunningTurn, SessionTimeline, TimelineChange, TimelineRow, Turn, TurnDelay,
         TurnState,
     },
-    turn_times::TurnTimes,
 };
 
 /// A followed session's timeline and turn clock. Both follow the
 /// session's entries only once an attach's replay caught up
 /// ([`Self::sync`]), as rho-ui's desktop builds a saved session's rows only
 /// once its replay is all there.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct Transcript {
     timeline: Timeline,
     clock: TurnClock,
-    times: Arc<TurnTimes>,
     /// The first entry changed in place since [`Self::sync`] last ran.
     touched: Option<usize>,
     /// The entries the rows were built from, while the daemon replays the
     /// session over them ([`Continuity::Replaced`]), as rho-ui's desktop
     /// keeps them: the session's own were cut back for the replay.
     shown: Option<Vec<Entry>>,
-    /// When the running turn began, and when a retry it waits for goes,
-    /// on the wall clock too.
-    since: Option<Stamp>,
-    until: Option<Stamp>,
-}
-
-/// A moment, by its [`Instant`], and its wall-clock time, read once, as
-/// the moment is new, so the turn's state reads the same at each event.
-// rho-ui-core: `TurnInstant` keeps the running turn's wall-clock start but
-// doesn't expose it, and a retry's `until` is an `Instant`: asked for
-// `TurnInstant::wall` and a `TurnInstant` until, which would leave no
-// `Stamp` here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Stamp {
-    at: Instant,
-    wall: SystemTime,
-}
-
-impl Stamp {
-    /// The moment `at`, keeping `was` if it is the same one; `wall` reads
-    /// its wall-clock time.
-    fn of(
-        was: Option<Self>,
-        at: Option<Instant>,
-        wall: impl FnOnce(Instant) -> Option<SystemTime>,
-    ) -> Option<Self> {
-        let at = at?;
-        if let Some(was) = was.filter(|was| was.at == at) {
-            return Some(was);
-        }
-        Some(Self {
-            at,
-            wall: wall(at).unwrap_or_else(SystemTime::now),
-        })
-    }
-
-    /// The running turn's start, `since`.
-    fn since(was: Option<Self>, since: Option<TurnInstant>) -> Option<Self> {
-        Self::of(was, since.map(TurnInstant::monotonic), |_| {
-            SystemTime::now().checked_sub(since?.elapsed())
-        })
-    }
-
-    /// The moment a retry goes, `until`, ahead or not.
-    fn until(was: Option<Self>, until: Option<Instant>) -> Option<Self> {
-        Self::of(was, until, |at| {
-            let (now, wall) = (Instant::now(), SystemTime::now());
-            match at.checked_duration_since(now) {
-                Some(ahead) => wall.checked_add(ahead),
-                None => wall.checked_sub(now.duration_since(at)),
-            }
-        })
-    }
 }
 
 /// What [`Transcript::sync`] changed: the rows from `rows`, and the turns
@@ -103,19 +45,6 @@ pub(crate) struct Changed {
 }
 
 impl Transcript {
-    /// Nothing shown yet, keeping turn times in `times`.
-    pub(crate) fn new(times: Arc<TurnTimes>) -> Self {
-        Self {
-            timeline: Timeline::default(),
-            clock: TurnClock::default(),
-            times,
-            touched: None,
-            shown: None,
-            since: None,
-            until: None,
-        }
-    }
-
     /// Entry `index` was added or changed.
     pub(crate) fn touch(&mut self, index: usize) {
         self.touched = Some(self.touched.map_or(index, |touched| touched.min(index)));
@@ -123,9 +52,10 @@ impl Transcript {
 
     /// The session was attached at `now`, with a turn under way for
     /// `elapsed`, if one was: it is the newest, once the replay caught up.
-    /// The attach says anew whether a turn runs, and since when, so one
-    /// that ran before goes untimed. The rows stand on the entries they
-    /// were built from until the replay caught up.
+    /// The attach says anew whether a turn runs, and since when, so the
+    /// one that ran before stops running until the replay says it still
+    /// does. The rows stand on the entries they were built from until the
+    /// replay caught up.
     pub(crate) fn attached(
         &mut self,
         elapsed: Option<Duration>,
@@ -142,12 +72,11 @@ impl Transcript {
     }
 
     /// Brings the rows and turns up to date with `session`, caught up, at
-    /// `now`, and times the turns that ended. Returns what changed, if
+    /// `now`, and ends the turns that ended. Returns what changed, if
     /// anything did.
     pub(crate) fn sync(&mut self, session: &mut Session, now: TurnInstant) -> Option<Changed> {
         let rows = self.place_rows(session);
-        let turns = self.time_turns(session, now);
-        self.stamp(session);
+        let turns = self.follow_turns(session, now);
         if rows.is_none() && turns.is_none() {
             return None;
         }
@@ -173,8 +102,8 @@ impl Transcript {
     fn place_rows(&mut self, session: &mut Session) -> Option<usize> {
         let removed = session.take_removed();
         // After a replay over the entries shown, only those that differ
-        // from what they replaced are new, so the turns before keep their
-        // times, a wake's among them.
+        // from what they replaced are new, so the turns before stay as
+        // they were.
         let from = match self.shown.take() {
             Some(shown) => Some(session.keep_arrivals(&shown)),
             None => removed,
@@ -198,40 +127,26 @@ impl Transcript {
             .min()
     }
 
-    /// Reads the wall-clock times [`Self::state`] gives, of the running
-    /// turn's start and of when a retry goes, as each is first seen.
-    fn stamp(&mut self, session: &Session) {
-        self.since = Stamp::since(self.since, self.clock.running_since());
-        let until = match session.delay() {
-            Some(Delay::Retrying { until, .. }) => until,
-            _ => None,
-        };
-        self.until = Stamp::until(self.until, until);
-    }
-
-    /// Times the turns that began and ended, from `session`'s state at
+    /// Follows the turns that began and ended, from `session`'s state at
     /// `now`, as rho-ui's desktop does (its `transcript.rs` and
-    /// `session_view.rs`), and keeps their times. Returns the first turn
-    /// whose time changed, if any did.
-    // rho-ui-core: this glue between `Timeline` and `TurnClock` (saved
-    // times by prompt, and a split at each steer or wake) repeats rho-ui's
-    // desktop: asked to move to rho-ui-core as one timer both apps use.
-    fn time_turns(&mut self, session: &Session, now: TurnInstant) -> Option<usize> {
+    /// `session_view.rs`). Returns the first turn that ended, if any did:
+    /// it shows its time now.
+    // rho-ui-core: this glue between `Timeline` and `TurnClock` (a split
+    // at each steer or wake) repeats rho-ui's desktop: asked to move to
+    // rho-ui-core as one clock both apps use.
+    fn follow_turns(&mut self, session: &Session, now: TurnInstant) -> Option<usize> {
         let entries = session.entries();
-        let mut timed = Vec::new();
+        let mut ended = Vec::new();
         let known = self.clock.turns();
         let count = self.timeline.turns().len();
-        let saved: Vec<Option<Duration>> = (known..count)
-            .map(|turn| prompt_id(&self.timeline, turn, entries).and_then(|id| self.times.get(id)))
-            .collect();
-        self.clock.extend(saved);
+        self.clock.extend(count.saturating_sub(known));
         // The daemon's replay can't tell a steer from a prompt, so each
         // opens a turn of its own, as a wake does: the turn it joined ends.
         for turn in known..count {
             let opener = opener(&self.timeline, turn, entries);
             let steer = matches!(opener, Some(Entry::User(prompt)) if prompt.is_steer());
             if steer || matches!(opener, Some(Entry::Wake(_))) {
-                timed.extend(self.clock.split(turn, now));
+                ended.extend(self.clock.split(turn, now));
             }
         }
         let busy = if session.state().is_busy() {
@@ -239,18 +154,10 @@ impl Transcript {
         } else {
             Busy::Idle
         };
-        if let Some(TurnChange::Ended(ended)) = self.clock.caught_up(busy, now) {
-            timed.extend(ended);
+        if let Some(TurnChange::Ended(turn)) = self.clock.caught_up(busy, now) {
+            ended.extend(turn);
         }
-        timed
-            .into_iter()
-            .map(|Timed { turn, took }| {
-                if let Some(id) = prompt_id(&self.timeline, turn, entries) {
-                    self.times.record(id, took);
-                }
-                turn
-            })
-            .min()
+        ended.into_iter().min()
     }
 
     /// The whole timeline, with `inputs` and `state`.
@@ -290,19 +197,19 @@ impl Transcript {
     /// [`Self::sync`] last timed it. A busy session's turn is timed once
     /// synced; before, as while an attach replays, it reads as idle.
     pub(crate) fn state(&self, session: &Session) -> TurnState {
-        let running = self.since.map(|since| RunningTurn {
+        let running = self.clock.running_since().map(|since| RunningTurn {
             index: self
                 .clock
                 .running_turn()
                 .filter(|&turn| turn < self.timeline.turns().len())
                 .map(index),
-            since: since.wall,
+            since: since.wall(),
             delay: session.delay().map(|delay| match delay {
                 Delay::Queued => TurnDelay::Queued,
                 Delay::Compacting => TurnDelay::Compacting,
-                Delay::Retrying { reason, .. } => TurnDelay::Retrying {
+                Delay::Retrying { reason, until } => TurnDelay::Retrying {
                     reason,
-                    until: self.until.map(|until| until.wall),
+                    until: until.map(TurnInstant::wall),
                 },
             }),
         });
@@ -332,7 +239,11 @@ impl Transcript {
                 .map(index)
                 .collect(),
             working: working.map(span),
-            took: self.clock.took(turn),
+            took: self
+                .clock
+                .is_finished(turn)
+                .then(|| self.timeline.worked(turn, entries))
+                .flatten(),
         }
     }
 }
@@ -346,13 +257,4 @@ fn opener<'a>(timeline: &Timeline, turn: usize, entries: &'a [Entry]) -> Option<
         return None;
     };
     entries.get(*entry)
-}
-
-/// The message ID of `turn`'s prompt or steer, which keys its time; none
-/// for a turn the daemon began itself.
-fn prompt_id<'a>(timeline: &Timeline, turn: usize, entries: &'a [Entry]) -> Option<&'a str> {
-    match opener(timeline, turn, entries)? {
-        Entry::User(prompt) => Some(prompt.id()),
-        _ => None,
-    }
 }
