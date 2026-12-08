@@ -4,18 +4,23 @@
 # generated project is checked in, for opening without XcodeGen.
 name: Rho
 options:
-  bundleIdPrefix: com.matthewyjiang
   deploymentTarget:
     iOS: "26.0"
   xcodeVersion: "27.0"
   createIntermediateGroups: true
+# DEVELOPMENT_TEAM and RHO_BUNDLE_ID_PREFIX come from here, out of the
+# untracked Local.xcconfig, so a regenerated project keeps them: no settings
+# below may set them, since they override this file. The file sits in a
+# folder because XcodeGen 2.49, with createIntermediateGroups, leaves a file
+# at this spec's root out of the project's groups.
+configFiles:
+  Debug: Config/Signing.xcconfig
+  Release: Config/Signing.xcconfig
 settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
-    # Signing is automatic; the team comes later. The Simulator needs none.
     CODE_SIGN_STYLE: Automatic
-    DEVELOPMENT_TEAM: ""
 packages:
   RhoMobileCore:
     path: RhoMobileCore
@@ -41,7 +46,7 @@ targets:
     settings:
       base:
         PRODUCT_NAME: rho
-        PRODUCT_BUNDLE_IDENTIFIER: com.matthewyjiang.rho
+        PRODUCT_BUNDLE_IDENTIFIER: $(RHO_BUNDLE_ID_PREFIX).rho
         # A Simulator build signs to run locally, which needs no team:
         # unsigned, the app's Keychain calls fail, and pairing keeps the
         # token there.
@@ -69,7 +74,7 @@ targets:
       - package: RhoMobileCore
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.matthewyjiang.rho.tests
+        PRODUCT_BUNDLE_IDENTIFIER: $(RHO_BUNDLE_ID_PREFIX).rho.tests
         GENERATE_INFOPLIST_FILE: YES
   # The ordinary app, driven as the user drives it. The runner starts the
   # fake machine (FakeMachine, a --test-support core) on 127.0.0.1, and the
@@ -83,7 +88,7 @@ targets:
       - package: RhoMobileCore
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.matthewyjiang.rho.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: $(RHO_BUNDLE_ID_PREFIX).rho.uitests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Rho
 schemes:

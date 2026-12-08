@@ -87,6 +87,7 @@
 		B4B8C0FB0168E6B703639830 /* BackgroundHold.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundHold.swift; sourceTree = "<group>"; };
 		B993870259F03B11A2D0911A /* Route.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Route.swift; sourceTree = "<group>"; };
 		D4FD0FDAAEA2FFA5E07A0DD5 /* Mockup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Mockup.swift; sourceTree = "<group>"; };
+		D89E597256874EC5F1BFE042 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		D9353C9CBA7E0F67302F9227 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
 		DCC809285CB951995E071A50 /* SessionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionView.swift; sourceTree = "<group>"; };
 		DE3C1A83B2E7CF783062A4EC /* DevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesView.swift; sourceTree = "<group>"; };
@@ -164,6 +165,7 @@
 		80CEE3220C258B584A4BF49F = {
 			isa = PBXGroup;
 			children = (
+				E1451F1EDDF682F8F24A0B06 /* Config */,
 				83A0B8A6544986924306F04B /* Packages */,
 				E966C19E1C95ADBCDCAA1A69 /* Rho */,
 				F1A8EE1ECC99C1DB7A688C66 /* RhoTests */,
@@ -210,6 +212,14 @@
 				3C9A910D4E6699B44234A636 /* Reconnects.swift */,
 			);
 			path = Live;
+			sourceTree = "<group>";
+		};
+		E1451F1EDDF682F8F24A0B06 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				D89E597256874EC5F1BFE042 /* Signing.xcconfig */,
+			);
+			path = Config;
 			sourceTree = "<group>";
 		};
 		E966C19E1C95ADBCDCAA1A69 /* Rho */ = {
@@ -310,16 +320,13 @@
 				LastUpgradeCheck = 2700;
 				TargetAttributes = {
 					1D2656105603C9C9B98D9E5C = {
-						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
 					385201C0D1121F40F705DC11 = {
-						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 						TestTargetID = F964505DF8BF2BAAC5E824FB;
 					};
 					F964505DF8BF2BAAC5E824FB = {
-						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -447,7 +454,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.matthewyjiang.rho.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(RHO_BUNDLE_ID_PREFIX).rho.tests";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -455,6 +462,7 @@
 		};
 		13A461BAFC1C6B1A1917BD7F /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = D89E597256874EC5F1BFE042 /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -489,7 +497,6 @@
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -522,7 +529,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.matthewyjiang.rho.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(RHO_BUNDLE_ID_PREFIX).rho.uitests";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = Rho;
@@ -547,7 +554,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.matthewyjiang.rho;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(RHO_BUNDLE_ID_PREFIX).rho";
 				PRODUCT_NAME = rho;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -556,6 +563,7 @@
 		};
 		86268C8ABDA3A43E7AE827CF /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = D89E597256874EC5F1BFE042 /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -590,7 +598,6 @@
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -638,7 +645,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.matthewyjiang.rho;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(RHO_BUNDLE_ID_PREFIX).rho";
 				PRODUCT_NAME = rho;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = 1;
@@ -655,7 +662,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.matthewyjiang.rho.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(RHO_BUNDLE_ID_PREFIX).rho.uitests";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = Rho;
@@ -672,7 +679,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.matthewyjiang.rho.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(RHO_BUNDLE_ID_PREFIX).rho.tests";
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};

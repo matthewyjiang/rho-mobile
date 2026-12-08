@@ -22,7 +22,6 @@ cd "$(dirname "$0")/.."
 
 device=${DEVICE:-iPhone 17}
 os=${OS:-26.5}
-bundle=com.matthewyjiang.rho
 derived=${DERIVED:-$(mktemp -d)}
 log=$(mktemp)
 cleanup() {
@@ -56,6 +55,8 @@ xcodebuild build -project apple/Rho.xcodeproj -scheme Rho -configuration Debug \
   -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" >"$log" 2>&1 ||
   { grep -E 'error' "$log" | head -20; cp "$log" "$out/build.log"; echo "build failed: $out/build.log" >&2; exit 1; }
 app=$derived/Build/Products/Debug-iphonesimulator/rho.app
+# Local.xcconfig may set its prefix.
+bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
 # A fresh install, so notifications are undecided and iOS asks for them.
 reinstall() {
   xcrun simctl uninstall "$udid" "$bundle" 2>/dev/null || true
