@@ -1,0 +1,5 @@
+// Signing for a device build: apple/Local.xcconfig, which git ignores,
+// overrides the defaults here (see apple/Local.xcconfig.example), so they
+// stay above the include.
+RHO_BUNDLE_ID_PREFIX = com.matthewyjiang
+#include? "../Local.xcconfig"
