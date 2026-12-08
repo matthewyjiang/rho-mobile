@@ -198,3 +198,9 @@ extension View {
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.secondary.opacity(0.5)))
     }
 }
+
+extension String {
+    /// The text as a sentence starts, its first letter a capital: for rho's
+    /// messages, which start in lowercase.
+    var sentence: String { prefix(1).uppercased() + dropFirst() }
+}

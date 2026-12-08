@@ -3,6 +3,7 @@ import SwiftUI
 
 /// The app's top: one navigation stack from the session list.
 struct AppRoot: View {
+    @Environment(Store.self) private var store
     /// The state the screen the app opens on starts in.
     private let seed: Seed
     /// That screen: the top of the opening stack, or nil for its root.
@@ -22,6 +23,12 @@ struct AppRoot: View {
                 .navigationDestination(for: Route.self) { route in
                     screen(route, seed: route == seeded ? seed : Seed())
                 }
+        }
+        // A machine removed, or revoked here, takes its screens with it.
+        .onChange(of: store.machines.map(\.id)) { _, machines in
+            if let gone = path.firstIndex(where: { $0.machine.map { !machines.contains($0) } ?? false }) {
+                path.removeSubrange(gone...)
+            }
         }
         .tint(.rhoAccent)
     }

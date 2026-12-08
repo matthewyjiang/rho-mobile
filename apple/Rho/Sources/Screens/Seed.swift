@@ -9,7 +9,8 @@ struct Seed {
     enum Sheet {
         /// Pair, with the code it holds and why it paired nothing.
         case pairMachine(PairView.Start)
-        case pairDevice
+        /// Pair a device, with the code it shows or why it has none.
+        case pairDevice(PairDeviceSheet.Start)
     }
 
     var sheet: Sheet?
@@ -28,8 +29,8 @@ struct Seed {
     var sending = false
     var problem: String?
 
-    var pairDevice: Bool {
-        if case .pairDevice = sheet { true } else { false }
+    var pairDevice: PairDeviceSheet.Start? {
+        if case let .pairDevice(start) = sheet { start } else { nil }
     }
 
     var pairing: PairView.Start? {

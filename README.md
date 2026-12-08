@@ -31,7 +31,7 @@ xcodebuild test -project apple/Rho.xcodeproj -scheme Rho \
 xcodegen generate --spec apple/project.yml   # after editing project.yml
 ```
 
-The tests are the XCTest `RhoTests`, which drives the core through its Swift bindings, and the UI tests `RhoUITests`, which drive the ordinary app: the test runner starts rho-ui-core's fake daemon behind its fake bridge on 127.0.0.1, and the app pairs with it and connects over a real socket. They pair, open a session from the list, send a prompt and watch its reply stream in, go to the background and back, answer an approval (Allow once, and Deny with a reason), a plan with feedback and a questionnaire, and see a request answered elsewhere go.
+The tests are the XCTest `RhoTests`, which drives the core through its Swift bindings, and the UI tests `RhoUITests`, which drive the ordinary app: the test runner starts rho-ui-core's fake daemon behind its fake bridge on 127.0.0.1, and the app pairs with it and connects over a real socket. They pair, open a session from the list, send a prompt and watch its reply stream in, go to the background and back, answer an approval (Allow once, and Deny with a reason), a plan with feedback and a questionnaire, see a request answered elsewhere go, and pair another device from the phone and revoke it, or revoke the phone itself.
 
 The screens are in `apple/Rho/Sources/Screens`. Launched with `-mockup all`, a Debug build opens to a catalog of their states on fixture data (`apple/Rho/Sources/Mockups`), which Xcode previews too; `-mockup <name>` opens one. A pull request that changes a screen shows it in screenshots: to shoot every state in light and dark, at the default and an accessibility text size, in the iOS 26.5 Simulator:
 

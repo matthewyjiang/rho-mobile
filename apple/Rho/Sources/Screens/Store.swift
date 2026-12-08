@@ -50,18 +50,11 @@ final class Store {
     /// Why a session a screen shows stopped being followed, until it is
     /// again.
     var detached: [SessionKey: DetachReason]
-    /// Each machine's paired devices.
-    var devices: [String: [PairedDevice]]
-    /// The code each machine's "Pair a device" minted, while it shows.
-    var pairings: [String: PairingCode]
+    /// Each machine's paired devices, once a screen read them.
+    var devices: [String: DeviceList]
     /// The time the mockups' clock stands at, so every shot says the same;
     /// nil for the app, whose screens follow the real one.
     let clock: Date?
-    // B2 wires Devices to rho-ui-core's `Daemon::devices`, `pair_device`
-    // and `revoke_device` through the core.
-    /// Whether the machines offer their devices: the mockups' do; the live
-    /// app's don't yet.
-    let offersDevices: Bool
     /// The app's client; none for the mockups, whose fixtures stand still
     /// but for the answers to their requests (`answer`).
     @ObservationIgnored private var client: Client?
@@ -80,10 +73,8 @@ final class Store {
         staleLists: [String: String] = [:],
         timelines: [SessionKey: SessionTimeline] = [:],
         detached: [SessionKey: DetachReason] = [:],
-        devices: [String: [PairedDevice]] = [:],
-        pairings: [String: PairingCode] = [:],
-        clock: Date? = nil,
-        offersDevices: Bool
+        devices: [String: DeviceList] = [:],
+        clock: Date? = nil
     ) {
         self.machines = machines
         self.rows = rows
@@ -91,9 +82,7 @@ final class Store {
         self.timelines = timelines
         self.detached = detached
         self.devices = devices
-        self.pairings = pairings
         self.clock = clock
-        self.offersDevices = offersDevices
     }
 
     /// The app's store: the machines paired before, each connecting with
@@ -101,7 +90,7 @@ final class Store {
     /// client keeps the times of the turns it watches in Application
     /// Support, for "Worked for".
     static func live() -> Store {
-        let store = Store(offersDevices: false)
+        let store = Store()
         let times = URL.applicationSupportDirectory.appending(path: "turn-times.txt")
         let client = Client.withTurnTimes(path: times.path(percentEncoded: false))
         store.client = client
@@ -208,13 +197,6 @@ final class Store {
         rows.count { $0.activity == .needsYou && $0.key != except }
     }
 
-    /// The time now, as the screens show it.
-    var now: Date { clock ?? .now }
-
-    func ago(_ unixSeconds: Int64) -> String {
-        shortAge(unixSeconds, now: now)
-    }
-
     // MARK: Following sessions
 
     /// Follows session `key` while a screen shows it: attached whenever its
@@ -310,6 +292,8 @@ final class Store {
             throw .notKept(error.localizedDescription)
         }
         let summary = MachineSummary(saved, state: .connecting)
+        // Its devices are read afresh: this device may be another now.
+        devices[saved.id] = nil
         if let index = machines.firstIndex(where: { $0.id == saved.id }) {
             machines[index] = summary
         } else {
@@ -323,6 +307,7 @@ final class Store {
         machines.removeAll { $0.id == machine }
         rows.removeAll { $0.machine == machine }
         staleLists[machine] = nil
+        devices[machine] = nil
         timelines = timelines.filter { $0.key.machine != machine }
         detached = detached.filter { $0.key.machine != machine }
         following = following.filter { $0.machine != machine }
@@ -332,9 +317,60 @@ final class Store {
         MachineBook.forget(machine)
     }
 
-    func revoke(_ device: String, on machine: String) {
-        devices[machine]?.removeAll { $0.name == device }
+    // MARK: Devices
+
+    /// Reads `machine`'s paired devices afresh. A read that fails keeps the
+    /// devices last read, and says why.
+    func loadDevices(of machine: String) async {
+        guard let client else { return }
+        do {
+            let read = try await client.devices(machine: machine)
+            updateDevices(of: machine) { $0 = DeviceList(read) }
+        } catch {
+            updateDevices(of: machine) { $0.problem = words(of: error) }
+        }
     }
+
+    /// Mints a one-time pairing for a new device on `machine`, which names
+    /// itself when it redeems the code.
+    func pairDevice(on machine: String) async throws -> PairingCode {
+        guard let client else { throw ClientError.NotConnected(machine: machine) }
+        return try await client.pairDevice(machine: machine)
+    }
+
+    /// Revokes `device` of `machine`, then reads the devices afresh: one
+    /// revoked elsewhere meanwhile counts as revoked. Revoking this device
+    /// removes the machine here too, as its token no longer gets in. Why it
+    /// failed goes with the devices.
+    // Re-pairing a machine by code leaves its old device paired: the app
+    // can't name it (it learns its own name only over a connection on
+    // that token), so the user revokes it here.
+    func revoke(_ device: PairedDevice, on machine: String) async {
+        updateDevices(of: machine) { $0.problem = nil }
+        if let client, let hold {
+            do {
+                try await hold.onWire { try await client.revokeDevice(machine: machine, name: device.name) }
+            } catch {
+                updateDevices(of: machine) { $0.problem = words(of: error) }
+                return
+            }
+        } else {
+            updateDevices(of: machine) { list in list.devices.removeAll { $0.name == device.name } }
+        }
+        // On a rho before 3.14 the bridge may still take this device's token,
+        // as the screen says before the revoke; the token is forgotten here.
+        if device.thisDevice { return remove(machine: machine) }
+        await loadDevices(of: machine)
+    }
+
+    /// Changes `machine`'s devices as `change` does: nothing for a machine
+    /// no longer listed, as one removed while a call to it was on its way.
+    private func updateDevices(of machine: String, _ change: (inout DeviceList) -> Void) {
+        guard self.machine(machine) != nil else { return }
+        change(&devices[machine, default: DeviceList()])
+    }
+
+    // MARK: Sessions
 
     /// Sends `text` to session `key`: a steer while its turn runs, else a
     /// prompt, which returns once its turn began. A prompt the connection
@@ -392,10 +428,28 @@ final class Store {
     func words(of error: any Error) -> String {
         switch error as? ClientError {
         case let .NotConnected(machine)?: "\(self.machine(machine)?.label ?? machine) isn't connected"
-        case .UnknownMachine?: "The machine was removed"
+        // One kept without a token the client could connect with.
+        case let .UnknownMachine(machine)?: self.machine(machine).map { "\($0.label) isn't connected" } ?? "The machine was removed"
         case let error?: error.description
         case nil: error.localizedDescription
         }
+    }
+}
+
+/// A machine's paired devices as last read, and why the last read or
+/// revoke failed, until the next.
+struct DeviceList {
+    var devices: [PairedDevice] = []
+    /// Whether revoking one there shuts it out: not on a rho before 3.14
+    /// (`PairedDevices.revokesOnTheBridge`).
+    var revokesOnTheBridge = true
+    var problem: String?
+}
+
+extension DeviceList {
+    /// The devices a read gave.
+    init(_ read: PairedDevices) {
+        self.init(devices: read.devices, revokesOnTheBridge: read.revokesOnTheBridge)
     }
 }
 
