@@ -91,6 +91,8 @@ struct Mockup: Identifiable {
             store.machines[0].state = .reconnecting
             store.machines[1].state = .failed(failure: .failed("Network is unreachable (os error 51)"))
         },
+        // A move the daemon refused, over the list the row went back to.
+        Mockup(id: "03-list-move-refused") { $0.moveProblem = "this machine's rho is from before session marks" },
         // The devbox's list didn't read: its rows stand as last read.
         Mockup(id: "03-list-stale") { $0.staleLists[Fixtures.devbox] = "the daemon didn't answer in time" },
     ]

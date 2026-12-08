@@ -8,6 +8,7 @@ struct AppRoot: View {
     /// That screen: the top of the opening stack, or nil for its root.
     private let seeded: Route?
     @State private var path: [Route]
+    @Environment(Store.self) private var store
 
     init(path: [Route] = [], seed: Seed = Seed()) {
         self.seed = seed
@@ -22,6 +23,16 @@ struct AppRoot: View {
                 .navigationDestination(for: Route.self) { route in
                     screen(route, seed: route == seeded ? seed : Seed())
                 }
+        }
+        // Over the whole stack: the row that moved may be gone by then.
+        .alert(
+            "Couldn't move the session",
+            isPresented: Binding(get: { store.moveProblem != nil }, set: { if !$0 { store.moveProblem = nil } }),
+            presenting: store.moveProblem
+        ) { _ in
+            Button("OK") {}
+        } message: { problem in
+            Text(problem)
         }
         .tint(.rhoAccent)
     }

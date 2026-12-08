@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use rho_ui_core::{
     fake_bridge::FakeBridge,
-    fake_daemon::{FakeDaemon, Pose, Script, Started},
+    fake_daemon::{FakeDaemon, Pose, Script, SessionLists, Started},
     SessionId,
 };
 
@@ -34,10 +34,21 @@ impl FakeMachine {
     /// If the OS refuses a temporary directory, a socket or a thread.
     #[uniffi::constructor]
     pub fn start() -> Self {
-        short_temp_dir();
-        let daemon = FakeDaemon::start(Script::default());
-        let bridge = FakeBridge::start(daemon.socket(), TOKEN);
-        Self { bridge, daemon }
+        Self::with(Script::default())
+    }
+
+    /// Starts one as a daemon from before session marks, which refuses
+    /// them.
+    ///
+    /// # Panics
+    ///
+    /// If the OS refuses a temporary directory, a socket or a thread.
+    #[uniffi::constructor]
+    pub fn start_before_marks() -> Self {
+        Self::with(Script {
+            session_lists: SessionLists::Plain,
+            ..Script::default()
+        })
     }
 
     /// The machine to hand [`crate::Client::connect`], named `id`.
@@ -171,5 +182,15 @@ fn short_temp_dir() {
     let tmp = PathBuf::from("/tmp");
     if std::env::temp_dir().as_os_str().len() > 40 && tmp.is_dir() {
         let _ = tempfile::env::override_temp_dir(&tmp);
+    }
+}
+
+impl FakeMachine {
+    /// Starts one whose fake daemon runs `script`.
+    fn with(script: Script) -> Self {
+        short_temp_dir();
+        let daemon = FakeDaemon::start(script);
+        let bridge = FakeBridge::start(daemon.socket(), TOKEN);
+        Self { bridge, daemon }
     }
 }

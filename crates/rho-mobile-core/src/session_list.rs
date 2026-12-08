@@ -7,8 +7,8 @@
 //!
 //! Each connection follows its daemon's jobs ([`follow`]) as rho-ui-core's
 //! `JobFeed` asks: refresh, list the saved sessions again when the
-//! sessions at work changed, hand both over, then wait as
-//! [`JobFeed::next_wait`] says. A read that fails keeps the list as last
+//! sessions at work changed, or when a mark changed, hand both over, then
+//! wait as [`JobFeed::next_wait`] says. A read that fails keeps the list as last
 //! read, says it is stale ([`ListState::Stale`]), and is tried again.
 
 use std::{
@@ -20,11 +20,12 @@ use std::{
 
 use rho_ui_core::{
     session_list::{Filter, JobSession, Named, SavedSession, SessionList},
-    Kind, MachineId, SessionId, SessionKey, SessionSummary,
+    Kind, MachineId, NewSessionMark, SessionId, SessionKey, SessionMark, SessionSummary,
 };
 
 mod follow;
 mod listing;
+mod moves;
 
 pub(crate) use follow::{follow, Freshness, Read};
 use listing::listing;
@@ -32,6 +33,7 @@ pub use listing::{
     ListFold, ListItem, ListLine, ListRow, ListSection, ListToggle, Mark, MarkKind, SectionHeader,
     SessionListing,
 };
+pub use moves::{SessionMove, Snooze};
 
 /// Every machine's sessions in rho-ui-core's [`SessionList`], with what
 /// the app last saw of it.
@@ -140,6 +142,29 @@ impl Sessions {
             ListToggle::Shelf { shelf } => self.list.toggle(*shelf),
             ListToggle::More { shelf } => self.list.show_more(*shelf),
         }
+    }
+
+    /// The marks that make `step` of session `id` of `machine` now, each
+    /// for a session of its machine ([`moves::marks`]), which the list
+    /// shows at once, until the daemon's next listing says what it saved.
+    pub(crate) fn mark(
+        &mut self,
+        machine: &str,
+        id: &str,
+        step: SessionMove,
+    ) -> Vec<(SessionId, NewSessionMark)> {
+        let now = u64::try_from(now_unix()).unwrap_or(0);
+        let key = SessionKey::new(MachineId::from(machine), SessionId::from(id));
+        let marks = moves::marks(&self.list, &key, step, now);
+        for (id, mark) in &marks {
+            if let Some(shown) = SessionMark::stamped(mark, now) {
+                self.list.set_mark(id, shown);
+            }
+        }
+        marks
+            .into_iter()
+            .map(|(key, mark)| (key.id, mark))
+            .collect()
     }
 
     /// Searches for `query` from the next rebuild: titles, and the names

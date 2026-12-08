@@ -3,11 +3,12 @@
 //! rho-ui-core's `JobFeed` says, refreshed when it pushes a change or its
 //! timer runs out ([`JobFeed::next_wait`]), and its saved sessions again
 //! whenever the sessions at work change, as a turn that started or ended
-//! may have saved one.
+//! may have saved one, or when asked, as after a mark changed.
 
 use std::{collections::BTreeSet, time::Duration};
 
 use rho_ui_core::{Daemon, DaemonError, FeedWait, JobFeed, Jobs, SessionId, SessionSummary};
+use tokio::sync::Notify;
 
 use crate::event::ListState;
 
@@ -44,8 +45,14 @@ impl Freshness {
 }
 
 /// Follows the job list on `daemon`, with the saved sessions, and gives
-/// `report` each read, or why it failed, until the connection ends.
-pub(crate) async fn follow(daemon: &Daemon, report: impl Fn(Result<Read, String>)) {
+/// `report` each read, or why it failed, until the connection ends. Each
+/// note on `relist` lists the saved sessions again at once, as after a
+/// mark changed, however many came meanwhile.
+pub(crate) async fn follow(
+    daemon: &Daemon,
+    relist: &Notify,
+    report: impl Fn(Result<Read, String>),
+) {
     let mut feed = loop {
         match daemon.follow_jobs().await {
             Ok(feed) => break feed,
@@ -69,30 +76,46 @@ pub(crate) async fn follow(daemon: &Daemon, report: impl Fn(Result<Read, String>
             Err(error) => report(Err(error.to_string())),
         }
         let woke = match wait {
-            FeedWait::Timer(wait) => {
-                tokio::time::sleep(wait).await;
-                None
-            }
+            FeedWait::Timer(wait) => tokio::select! {
+                () = tokio::time::sleep(wait) => Woke::Timer,
+                () = relist.notified() => Woke::Relist,
+            },
             FeedWait::Changed(timer) => tokio::select! {
-                changed = feed.changed() => Some(changed),
-                () = sleep(timer) => None,
+                changed = feed.changed() => if changed.is_ok() { Woke::Changed } else { Woke::Closed },
+                () = sleep(timer) => Woke::Timer,
+                () = relist.notified() => Woke::Relist,
             },
         };
         match woke {
-            Some(Err(_)) => return,
-            Some(Ok(())) => {}
-            None => feed.elapsed(),
+            Woke::Closed => return,
+            Woke::Changed => {}
+            Woke::Timer => feed.elapsed(),
+            // A relist restarts the wait, so what its timer would have
+            // made due is due now too.
+            Woke::Relist => {
+                feed.elapsed();
+                working = None;
+            }
         }
     }
 }
 
+/// What ended a wait between reads.
+enum Woke {
+    /// The daemon pushed a change.
+    Changed,
+    /// The feed closed with the connection.
+    Closed,
+    /// The feed's timer ran out.
+    Timer,
+    /// The saved sessions are to be listed again.
+    Relist,
+}
+
 /// Reads what is due of `feed`, and the saved sessions when the sessions
 /// at work changed since `working`, as a turn that started or ended may
-/// have saved one. What failed stays due.
-// rho-ui-core: a mark changed on another client, with no turn starting or
-// ending, waits for the next change at work: rho-ui lists again when a
-// session it follows says its mark changed (`app.rs`), which the phone's
-// marks will take up.
+/// have saved one. What failed stays due. A mark changed on a session the
+/// phone doesn't follow waits for the next of these, as on the desktop.
 async fn read(
     daemon: &Daemon,
     feed: &mut JobFeed,

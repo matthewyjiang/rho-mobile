@@ -105,6 +105,7 @@ struct SessionListView: View {
             NavigationLink(value: Route.session(row.key)) {
                 SessionRowView(row: row, machine: machineLabel(row), clock: store.clock)
             }
+            .sessionMoves(row)
         case let .ask(ix, _, question):
             let row = listing.row(ix)
             NavigationLink(value: Route.session(row.key)) {
@@ -115,6 +116,7 @@ struct SessionListView: View {
             NavigationLink(value: Route.session(row.key)) {
                 StreamRowView(row: row, kind: kind, mark: mark)
             }
+            .sessionMoves(row)
         case let .leadDone(count, fold, toggle):
             FoldLine(fold: fold, toggle: { store.toggle(toggle) }) {
                 Text("\(count) done")
@@ -134,12 +136,14 @@ struct SessionListView: View {
                 LineRowView(row: row, clock: store.clock, muted: row.away)
                     .padding(.leading, nest)
             }
+            .sessionMoves(row)
         case let .shelved(ix, nested):
             let row = listing.row(ix)
             NavigationLink(value: Route.session(row.key)) {
                 LineRowView(row: row, clock: store.clock, muted: false)
                     .padding(.leading, nested ? nest : 0)
             }
+            .sessionMoves(row)
         case let .more(count, toggle):
             Button("Show \(count) more") { store.toggle(toggle) }
                 .frame(minHeight: touchTarget)

@@ -110,8 +110,26 @@ extension Fixtures {
     ) -> ListRow {
         ListRow(
             machine: key.machine, id: key.id, title: title, plainTitle: title, projects: projects,
-            status: status, pinned: pinned, wakes: wakes, away: false, finished: false, updated: t - minutes * 60
+            status: status, pinned: pinned, wakes: wakes, away: false, finished: false, updated: t - minutes * 60,
+            moves: []
         )
+    }
+
+    /// The moves `row` offers on `shelf`, near enough to the core's rule
+    /// for the mockups: at the top of its family or under a starter.
+    static func moves(of row: ListRow, top: Bool, shelf: Shelf) -> [SessionMove] {
+        let busy: Set<MarkKind> = [.working, .needsYou, .asking, .waiting, .queued]
+        let pin: [SessionMove] = top ? [row.pinned ? .unpin : .pin] : []
+        if row.pinned || row.status.map({ busy.contains($0.kind) }) == true { return pin }
+        let snoozes: [SessionMove] = [.snooze(snooze: .hour), .snooze(snooze: .fourHours), .snooze(snooze: .day)]
+        let shelved: [SessionMove] = switch (top, shelf) {
+        case (false, .active): [.settle]
+        case (false, _): []
+        case (true, .active): snoozes + [.settle]
+        case (true, .snoozed): [.restore, .settle]
+        case (true, .settled): [.restore]
+        }
+        return pin + shelved
     }
 
     private static let settledTitles = [
@@ -149,8 +167,12 @@ private struct Listing {
         var fold: ListToggle { .fold(machine: row.machine, session: row.id) }
     }
 
-    mutating func place(_ row: ListRow) -> Placed {
+    /// `row`'s index, added with the moves it offers if new: at the top
+    /// of its family or under a starter, on `shelf`.
+    mutating func place(_ row: ListRow, top: Bool = false, shelf: Shelf = .active) -> Placed {
         if let known = rows.firstIndex(where: { $0.key == row.key }) { return Placed(index: UInt32(known), row: row) }
+        var row = row
+        row.moves = Fixtures.moves(of: row, top: top, shelf: shelf)
         rows.append(row)
         return Placed(index: UInt32(rows.count - 1), row: row)
     }
@@ -171,7 +193,7 @@ private struct Listing {
     /// `body` puts under it.
     mutating func card(_ lead: ListRow, _ body: (inout Listing, Placed) -> Void) {
         guard shows(lead) else { return }
-        let placed = place(lead)
+        let placed = place(lead, top: true)
         let id = "lead-\(placed.key)"
         if !(open && sections.last.map { $0.id == "leads" && $0.lines.isEmpty } == true) { section(id) }
         line(id, .lead(row: placed.index))
@@ -192,7 +214,7 @@ private struct Listing {
 
     mutating func session(_ row: ListRow, _ under: (inout Listing, Placed) -> Void = { _, _ in }) {
         guard shows(row) else { return }
-        let placed = place(row)
+        let placed = place(row, top: true)
         line("session-\(placed.key)", .session(row: placed.index))
         under(&self, placed)
     }
@@ -217,7 +239,7 @@ private struct Listing {
         ))
         guard isOpen else { return }
         for row in shown {
-            let placed = place(row)
+            let placed = place(row, top: true, shelf: shelf)
             line("shelved-\(placed.key)", .shelved(row: placed.index, nested: false))
         }
         if more > 0 { line("more-\(name)", .more(count: more, toggle: .more(shelf: shelf))) }

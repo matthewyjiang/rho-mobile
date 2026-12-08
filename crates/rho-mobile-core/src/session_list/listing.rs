@@ -13,6 +13,8 @@ use rho_ui_core::{
     Kind, RunEnd, SessionKey,
 };
 
+use super::moves::{self, SessionMove};
+
 /// The session list as the app draws it: its sections, in order, and the
 /// sessions their lines point at.
 #[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
@@ -116,6 +118,11 @@ pub struct ListRow {
     pub finished: bool,
     /// When it last changed, in Unix seconds.
     pub updated: i64,
+    /// The moves its row offers, as rho-ui's sidebar offers them: a pin or
+    /// an unpin, the snoozes, then Settle or Restore. No snooze, Settle or
+    /// Restore while it, or its family, is busy or pinned, and nothing for
+    /// one its daemon saved nothing of.
+    pub moves: Vec<SessionMove>,
 }
 
 /// What a row or a workstream says it is doing: a kind for its icon and
@@ -455,6 +462,7 @@ fn list_row<'a>(row: &Row, named: &impl Fn(Kind, Option<usize>, &[usize]) -> Nam
         away: row.away(),
         finished: row.finished(),
         updated: row.updated,
+        moves: moves::moves(row),
     }
 }
 

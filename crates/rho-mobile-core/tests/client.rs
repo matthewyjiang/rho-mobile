@@ -19,14 +19,16 @@ use std::{
 use rho_mobile_core::{
     BridgeRefusal, Client, ClientError, ClientEvent, ConnectionFailure, ConnectionState,
     DetachReason, InputForm, InputReply, Lead, ListFold, ListItem, ListToggle, Machine, MarkKind,
-    OptionKind, PromptKey, Resume, RowSpan, SearchLine, SectionHeader, SessionListing,
-    SessionTimeline, Shelf, StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn, TurnState,
-    WorkStep,
+    OptionKind, PromptKey, Resume, RowSpan, SearchLine, SectionHeader, SessionListing, SessionMove,
+    SessionTimeline, Shelf, Snooze, StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn,
+    TurnState, WorkStep,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
-    fake_daemon::{Answers, FakeDaemon, JobLists, Pose, Script, Started, TuiJob, TUI_SESSION},
-    BridgeTarget, Daemon, DaemonTarget, SessionId,
+    fake_daemon::{
+        Answers, FakeDaemon, JobLists, Pose, Script, SessionLists, Started, TuiJob, TUI_SESSION,
+    },
+    BridgeTarget, Daemon, DaemonTarget, NewSessionMark, SessionId, SessionMark,
 };
 use smol::block_on;
 
@@ -1741,5 +1743,141 @@ fn folds_open_and_shelves_page_as_toggled() {
         })
         .await;
         assert!(!items(&list).any(|item| matches!(item, ListItem::More { .. })));
+    });
+}
+
+/// A snooze from the phone moves the session to the Snoozed shelf, and its
+/// daemon keeps the mark, so every client shows the same; Restore brings
+/// it back. Each row offers the moves rho-ui's sidebar offers it.
+#[test]
+fn a_snooze_shelves_a_session_and_restore_brings_it_back() {
+    use SessionMove::{Pin, Restore, Settle};
+    let machine = Machine1::start(Script::default());
+    machine
+        .fake
+        .save_session("fresh", Path::new("/w/tally"), "Sort tally ties");
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    let moves = |list: &SessionListing| {
+        let row = list.rows.iter().find(|row| row.id == "fresh");
+        row.expect("listed").moves.clone()
+    };
+    let snooze = |snooze| SessionMove::Snooze { snooze };
+    block_on(async {
+        let list = listed(&client, "the first list", |list| top(list) == ["fresh"]).await;
+        assert_eq!(
+            moves(&list),
+            [
+                Pin,
+                snooze(Snooze::Hour),
+                snooze(Snooze::FourHours),
+                snooze(Snooze::Day),
+                Settle
+            ]
+        );
+
+        client
+            .move_session("devbox", "fresh", snooze(Snooze::Hour))
+            .await
+            .expect("the daemon keeps the snooze");
+        let mark = machine.fake.mark("fresh");
+        assert!(
+            matches!(mark, Some(SessionMark::Snoozed { .. })),
+            "{mark:?}"
+        );
+        let list = client.sessions();
+        assert!(top(&list).is_empty(), "{list:#?}");
+        assert!(matches!(
+            header(&list, "shelf-snoozed"),
+            Some(SectionHeader::Shelf {
+                count: 1,
+                fold: ListFold::Closed,
+                ..
+            })
+        ));
+        assert_eq!(moves(&list), [Pin, Restore, Settle]);
+        let row = list.rows.iter().find(|row| row.id == "fresh");
+        assert!(row.is_some_and(|row| row.wakes.is_some()));
+
+        client
+            .move_session("devbox", "fresh", Restore)
+            .await
+            .expect("the daemon keeps the restore");
+        let mark = machine.fake.mark("fresh");
+        assert!(matches!(mark, Some(SessionMark::Kept { .. })), "{mark:?}");
+        listed(&client, "fresh back", |list| top(list) == ["fresh"]).await;
+    });
+}
+
+/// A session settled on the desktop while the phone follows it settles on
+/// the phone too, though nothing starts or ends a turn: its daemon says
+/// its mark changed, and the phone lists the sessions again.
+#[test]
+fn a_session_settled_elsewhere_settles_here() {
+    let machine = Machine1::start(Script::default());
+    machine
+        .fake
+        .save_session("fresh", Path::new("/w/tally"), "Sort tally ties");
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        listed(&client, "the first list", |list| top(list) == ["fresh"]).await;
+        client
+            .attach("devbox", "fresh")
+            .await
+            .expect("fresh attaches");
+        machine.fake.set_mark("fresh", &NewSessionMark::Done);
+        let list = listed(&client, "fresh settled", |list| top(list).is_empty()).await;
+        // With "s1" and "old", which settled on their own.
+        assert!(
+            matches!(
+                header(&list, "shelf-settled"),
+                Some(SectionHeader::Shelf { count: 3, .. })
+            ),
+            "{list:#?}"
+        );
+    });
+}
+
+/// A daemon from before session marks refuses a move: the phone says so,
+/// and the session goes back where the daemon has it, as its sessions are
+/// listed again.
+#[test]
+fn a_refused_move_puts_the_session_back() {
+    let machine = Machine1::start(Script {
+        session_lists: SessionLists::Plain,
+        ..Script::default()
+    });
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    let settled = |list: &SessionListing| lines(list, "shelf-settled").len();
+    block_on(async {
+        listed(&client, "s1 settled", |list| {
+            matches!(
+                header(list, "shelf-settled"),
+                Some(SectionHeader::Shelf { count: 2, .. })
+            )
+        })
+        .await;
+        client.toggle(&ListToggle::Shelf {
+            shelf: Shelf::Settled,
+        });
+        listed(&client, "the shelf open", |list| settled(list) == 2).await;
+
+        let refused = client
+            .move_session("devbox", "s1", SessionMove::Restore)
+            .await;
+        assert!(refused.is_err(), "{refused:?}");
+        listed(&client, "s1 restored at once", |list| top(list) == ["s1"]).await;
+        listed(&client, "s1 back on the shelf", |list| {
+            settled(list) == 2 && top(list).is_empty()
+        })
+        .await;
     });
 }
