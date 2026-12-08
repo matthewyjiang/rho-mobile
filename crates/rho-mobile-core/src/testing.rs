@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use rho_ui_core::{
     fake_bridge::FakeBridge,
     fake_daemon::{FakeDaemon, Script},
+    SessionId,
 };
 
 use crate::client::Machine;
@@ -51,6 +52,31 @@ impl FakeMachine {
     /// How many prompts started a turn in session `session`.
     pub fn prompts(&self, session: &str) -> u64 {
         u64::try_from(self.daemon.prompts(session)).unwrap_or(u64::MAX)
+    }
+
+    /// How many clients follow session `session` now: one that closed its
+    /// connection, as the app does in the background, no longer does.
+    pub fn followers(&self, session: &str) -> u64 {
+        u64::try_from(self.daemon.followers(session)).unwrap_or(u64::MAX)
+    }
+
+    /// How many times a client following session `session` again got only
+    /// the events after its cursor in the daemon's stream
+    /// ([`crate::Resume::Tail`]), not the session replayed.
+    pub fn tails(&self, session: &str) -> u64 {
+        u64::try_from(self.daemon.tails(session)).unwrap_or(u64::MAX)
+    }
+
+    /// Runs a turn of the daemon's own in idle session `session`, as when
+    /// background work it waited on finished: a card, a read, and the reply
+    /// `reply`.
+    ///
+    /// # Panics
+    ///
+    /// If the daemon has no session `session`, or it runs a turn: the test
+    /// has a bug.
+    pub fn deliver(&self, session: &str, reply: &str) {
+        self.daemon.deliver(&SessionId::from(session), reply);
     }
 
     /// Its version-1 pairing string, on the machine `name`: the token it

@@ -1,4 +1,5 @@
 #if DEBUG
+import Foundation
 import RhoMobileCore
 import SwiftUI
 
@@ -82,6 +83,8 @@ struct Mockup: Identifiable {
             store.machines[0].state = .reconnecting
             store.machines[1].state = .failed(failure: .failed("Network is unreachable (os error 51)"))
         },
+        // The devbox's list didn't read: its rows stand as last read.
+        Mockup(id: "03-list-stale") { $0.staleLists[Fixtures.devbox] = "the daemon didn't answer in time" },
     ]
 
     // MARK: 4. Session
@@ -90,11 +93,13 @@ struct Mockup: Identifiable {
 
     static let done: @MainActor (Store) -> Void = { $0.timelines[Fixtures.tally] = Fixtures.tallyDone }
     /// The finished turn's working, open.
-    static let worked = Folds(open: [.turn(Fixtures.tallyDone.turns.count - 1)])
+    static let worked = Folds(open: [Fixtures.tallyDone.fold(of: Fixtures.tallyDone.turns.last!)])
     /// Its last work row: the edits and the tests.
-    static let edits = Fixtures.tallyDone.rows.lastIndex { if case .work = $0 { true } else { false } }!
+    static let edits = Fixtures.tallyDone.rows.compactMap { row -> WorkRow? in if case let .work(work) = row { work } else { nil } }.last!
     /// That row's steps listed.
-    static let steps = Folds(open: worked.open.union([.row(edits)]))
+    static let steps = Folds(open: worked.open.union([.row(edits.entry)]))
+    /// A draft on its way.
+    static let jsonFlag = "Now add a --json flag"
 
     static let session = [
         Mockup(id: "04-session-streaming", path: [tally]),
@@ -103,9 +108,21 @@ struct Mockup: Identifiable {
         Mockup(id: "04-session-worked", path: [tally], seed: Seed(folds: worked), change: done),
         Mockup(id: "04-session-steps", path: [tally], seed: Seed(folds: steps), change: done),
         Mockup(id: "04-session-step", path: [tally], seed: Seed(folds: Folds(
-            open: steps.open.union([.step(row: edits, step: 0)])
+            open: steps.open.union([.step(edits.steps[0].entry)])
         )), change: done),
-        Mockup(id: "04-session-keyboard", path: [tally], seed: Seed(draft: "Now add a --json flag", focusComposer: true), change: done),
+        Mockup(id: "04-session-keyboard", path: [tally], seed: Seed(draft: jsonFlag, focusComposer: true), change: done),
+        // Opened, before the attach's replay is in.
+        Mockup(id: "04-session-attaching", path: [tally]) { $0.timelines[Fixtures.tally] = nil },
+        Mockup(id: "04-session-sending", path: [tally], seed: Seed(draft: jsonFlag, sending: true), change: done),
+        Mockup(id: "04-session-send-failed", path: [tally], seed: Seed(
+            draft: jsonFlag, problem: "session already has a turn in progress"
+        ), change: done),
+        // The running turn waits to ask the provider again.
+        Mockup(id: "04-session-retrying", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.tallyRetrying },
+        Mockup(id: "04-session-deleted", path: [tally]) { store in
+            done(store)
+            store.detached[Fixtures.tally] = .deleted
+        },
     ]
 
     // MARK: 5. Approval
@@ -176,10 +193,13 @@ struct Mockup: Identifiable {
             $0.machines[0].state = .failed(failure: .failed("Network is unreachable (os error 51)"))
         },
         Mockup(id: "09-resume-connecting", path: [tally]) { $0.machines[0].state = .connecting },
-        // The turn ended while the app was away, so it wasn't timed.
-        Mockup(id: "09-resume-caught-up", path: [tally]) { store in
+        // Caught up after a resume: the turn that ended while the app was
+        // away has the daemon's time.
+        Mockup(id: "09-resume-caught-up", path: [tally], change: done),
+        // Attaching it again after the reconnect failed.
+        Mockup(id: "09-session-cant-follow", path: [tally]) { store in
             done(store)
-            store.turnTimes[Fixtures.tallyFix] = nil
+            store.detached[Fixtures.tally] = .failed(message: "session s-tally not found")
         },
     ]
 }

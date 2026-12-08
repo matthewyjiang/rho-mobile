@@ -8,7 +8,6 @@ import SwiftUI
 /// that step's line.
 struct WorkRowView: View {
     let row: WorkRow
-    let index: Int
     /// Whether it is the newest row of a running turn.
     let live: Bool
     @Binding var folds: Folds
@@ -16,11 +15,11 @@ struct WorkRowView: View {
 
     var body: some View {
         if row.steps.count == 1, let only = row.steps.first {
-            step(only, at: 0)
+            step(only)
         } else {
-            let listed = folds[.row(index)]
-            DisclosureGroup(isExpanded: $folds[.row(index)]) {
-                ForEach(row.steps.indices, id: \.self) { step(row.steps[$0], at: $0) }
+            let listed = folds[.row(row.entry)]
+            DisclosureGroup(isExpanded: $folds[.row(row.entry)]) {
+                ForEach(row.steps, id: \.entry) { step($0) }
                     .padding(.leading, iconColumn + WorkLayout.gap)
             } label: {
                 WorkLine(open: listed) {
@@ -35,8 +34,8 @@ struct WorkRowView: View {
         }
     }
 
-    private func step(_ step: WorkStep, at position: Int) -> some View {
-        StepView(step: step, open: $folds[.step(row: index, step: position)])
+    private func step(_ step: WorkStep) -> some View {
+        StepView(step: step, open: $folds[.step(step.entry)])
     }
 
     /// How the worst call ended, if badly, else what the row mostly did.
@@ -56,7 +55,7 @@ private struct StepView: View {
     @ScaledMetric(relativeTo: .subheadline) private var iconColumn = WorkLayout.iconColumn
 
     var body: some View {
-        if hasDetails {
+        if step.hasDetails {
             DisclosureGroup(isExpanded: $open) {
                 StepDetails(step: step)
                     .padding(.leading, iconColumn / 2 + WorkLayout.gap)
@@ -96,35 +95,6 @@ private struct StepView: View {
             case .cancelled: EndedIcon(ending: .cancelled)
             }
         }
-    }
-
-    private var hasDetails: Bool {
-        switch step {
-        case let .thought(_, text):
-            return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case let .tool(tool):
-            let hasNotes = tool.facts.contains { fact in
-                switch fact {
-                case .note, .error: true
-                case .changed, .stat: false
-                }
-            }
-            return tool.body != .none || !tool.diffs.isEmpty || tool.title != nil || hasNotes
-        }
-    }
-}
-
-private extension WorkStep {
-    /// The step in one line.
-    var line: String {
-        switch self {
-        case let .thought(line, _): line
-        case let .tool(tool): tool.line
-        }
-    }
-
-    var isThought: Bool {
-        if case .thought = self { true } else { false }
     }
 }
 
@@ -214,7 +184,7 @@ private struct LineFacts: View {
 
 /// What a kind of action looks like, as the desktop's icons say it.
 private struct LeadIcon: View {
-    let lead: WorkLead
+    let lead: Lead
 
     var body: some View {
         Image(systemName: symbol)

@@ -21,6 +21,10 @@ struct Seed {
     var machineFilter: String?
     /// What the session's transcript has open.
     var folds = Folds()
+    /// Whether the session's draft is on its way, and why the last send
+    /// failed.
+    var sending = false
+    var problem: String?
 
     var pairDevice: Bool {
         if case .pairDevice = sheet { true } else { false }

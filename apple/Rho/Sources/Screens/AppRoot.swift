@@ -29,7 +29,7 @@ struct AppRoot: View {
     @ViewBuilder private func screen(_ route: Route, seed: Seed) -> some View {
         switch route {
         case let .session(key):
-            SessionView(key: key, draft: seed.draft, focusComposer: seed.focusComposer, card: seed.card, folds: seed.folds)
+            SessionView(key: key, seed: seed)
         case .machines: MachinesView(pairing: seed.pairing)
         case let .machine(id): MachineView(id: id)
         case let .devices(machine):
