@@ -8,7 +8,8 @@ use rho_ui_core::{
 
 use crate::{
     session_list::SessionRow,
-    snapshot::{InputPrompt, Transcript, TranscriptEntry, TurnState},
+    snapshot::InputPrompt,
+    timeline::{SessionTimeline, TimelineChange, TurnState},
 };
 
 /// Something that changed, for the app to show.
@@ -37,31 +38,31 @@ pub enum ClientEvent {
         /// Whether its rows are current.
         state: ListState,
     },
-    /// An attached session's whole transcript, after a reconnect attached it
-    /// again, or after the daemon rewrote what it had shown, as when a
-    /// provider's response was discarded.
-    TranscriptReplaced {
+    /// An attached session's whole timeline, once an attach's replay
+    /// caught up: the first attach, or one after a reconnect.
+    TimelineReplaced {
         /// The machine.
         machine: String,
         /// The session.
         session: String,
         /// What the daemon sent again.
         resume: Resume,
-        /// The transcript as it stands.
-        transcript: Transcript,
+        /// The timeline as it stands.
+        timeline: SessionTimeline,
     },
-    /// One entry of an attached session's transcript was added or changed.
-    EntryChanged {
+    /// Rows or turns of an attached session's timeline were added,
+    /// changed, or went, as when a reply streams, a tool call ends, or a
+    /// turn ends with its time.
+    TimelineChanged {
         /// The machine.
         machine: String,
         /// The session.
         session: String,
-        /// Its index in the transcript; one past the last adds it.
-        index: u64,
-        /// The entry as it stands.
-        entry: TranscriptEntry,
+        /// What changed.
+        change: TimelineChange,
     },
-    /// An attached session's turn started, ended, or waits for a person.
+    /// An attached session's turn started, ended, waits for a person, or
+    /// changed as it runs: its prompt's row came, or something holds it up.
     TurnChanged {
         /// The machine.
         machine: String,
@@ -89,8 +90,8 @@ pub enum ClientEvent {
         input: u64,
     },
     /// An attached session isn't followed any more, though the app didn't
-    /// detach it: its transcript stands as last told, and
-    /// [`crate::Client::transcript`] no longer has it.
+    /// detach it: its timeline stands as last told, and
+    /// [`crate::Client::timeline`] no longer has it.
     SessionDetached {
         /// The machine.
         machine: String,
@@ -304,11 +305,11 @@ uniffi::custom_type!(LocalNetwork, String, {
 /// What the daemon sent again when a session was attached again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum Resume {
-    /// Only what came after the session's cursor: the transcript stands,
+    /// Only what came after the session's cursor: the timeline stands,
     /// and grows.
     Tail,
     /// The whole session, or all of it after its last saved entry: the
-    /// transcript was rebuilt.
+    /// timeline was rebuilt.
     Reset,
 }
 

@@ -17,8 +17,9 @@ use std::{
 
 use rho_mobile_core::{
     Activity, BridgeRefusal, Client, ClientError, ClientEvent, ConnectionFailure, ConnectionState,
-    DetachReason, InputForm, InputReply, Machine, OptionKind, PromptKey, Resume, TranscriptEntry,
-    TurnState,
+    DetachReason, InputForm, InputReply, Lead, Machine, OptionKind, PromptKey, Resume, RowSpan,
+    SearchLine, SessionTimeline, TimelineRow, ToolBody, ToolFact, ToolKind, Turn, TurnState,
+    WorkStep,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -145,7 +146,7 @@ async fn connected(client: &Client) {
     .await;
 }
 
-/// The last agent reply of `session`'s transcript, once its turn is idle.
+/// The last agent reply of `session`'s timeline, once its turn is idle.
 async fn idle_reply(client: &Client, session: &str) -> String {
     until(client, "the turn's end", |event| match event {
         ClientEvent::TurnChanged {
@@ -156,10 +157,58 @@ async fn idle_reply(client: &Client, session: &str) -> String {
         _ => None,
     })
     .await;
-    let transcript = client.transcript("devbox", session).expect("attached");
-    match transcript.entries.last() {
-        Some(TranscriptEntry::Agent { text }) => text.clone(),
-        other => panic!("the transcript ends in {other:?}"),
+    let timeline = client.timeline("devbox", session).expect("attached");
+    match timeline.rows.last() {
+        Some(TimelineRow::Agent { text, .. }) => text.clone(),
+        other => panic!("the timeline ends in {other:?}"),
+    }
+}
+
+/// The whole timeline of `session` once an attach's replay caught up, with
+/// what the daemon sent again.
+async fn replaced(client: &Client, session: &str) -> (Resume, SessionTimeline) {
+    until(client, "the replay", |event| match event {
+        ClientEvent::TimelineReplaced {
+            session: id,
+            resume,
+            timeline,
+            ..
+        } if id == session => Some((resume, timeline)),
+        _ => None,
+    })
+    .await
+}
+
+/// Each row's kind and the entry it starts at, to compare with the rows
+/// rho-ui-core's `Timeline` makes of the same entries.
+fn shape(rows: &[TimelineRow]) -> Vec<(&'static str, u32)> {
+    rows.iter()
+        .map(|row| match row {
+            TimelineRow::User { entry, .. } => ("user", *entry),
+            TimelineRow::Agent { entry, .. } => ("agent", *entry),
+            TimelineRow::Notice { entry, .. } => ("notice", *entry),
+            TimelineRow::Compaction { entry, .. } => ("compaction", *entry),
+            TimelineRow::Child { entry, .. } => ("child", *entry),
+            TimelineRow::Wake { entry, .. } => ("wake", *entry),
+            TimelineRow::Surface { entry } => ("surface", *entry),
+            TimelineRow::Work(work) => ("work", work.entry),
+        })
+        .collect()
+}
+
+/// A byte offset the app reads.
+fn byte(offset: u32) -> usize {
+    usize::try_from(offset).expect("an offset in memory")
+}
+
+/// A turn of rows `rows` whose working is `working`, untimed.
+fn turn(rows: (u32, u32), working: Option<(u32, u32)>) -> Turn {
+    let span = |(start, end)| RowSpan { start, end };
+    Turn {
+        rows: span(rows),
+        working: working.map(span),
+        pinned: Vec::new(),
+        took: None,
     }
 }
 
@@ -221,11 +270,12 @@ fn connects_and_lists_needs_you_first() {
     });
 }
 
-/// Attaching replays a saved session whole, each part as the phone shows
-/// it: user and agent messages, thoughts, and tool calls in one line with
-/// their output folded.
+/// Attaching replays a saved session whole, as rho-ui-core's `Timeline`
+/// groups it: a row per message, and each turn's thought and tool calls in
+/// one work row, which folds once the turn ends, under a summary. Each
+/// step shows as the desktop shows it. A replayed turn has no time.
 #[test]
-fn streams_a_saved_transcript() {
+fn replays_a_saved_session_as_rows_and_turns() {
     let machine = Machine1::start(Script {
         replay_turns: 2,
         ..Script::default()
@@ -237,56 +287,101 @@ fn streams_a_saved_transcript() {
     block_on(async {
         connected(&client).await;
         client.attach("devbox", "old").await.expect("old attaches");
-        let (resume, transcript) = until(&client, "the replay", |event| match event {
-            ClientEvent::TranscriptReplaced {
-                session,
-                resume,
-                transcript,
-                ..
-            } if session == "old" => Some((resume, transcript)),
-            _ => None,
-        })
-        .await;
+        let (resume, timeline) = replaced(&client, "old").await;
         assert_eq!(resume, Resume::Reset, "a first attach replays it all");
-        let entries = &transcript.entries;
+        // "replayed", then two turns: a question, a thought and five tool
+        // calls, and the answer.
         assert_eq!(
-            entries[0],
-            TranscriptEntry::Agent {
-                text: "replayed".to_owned()
-            }
+            shape(&timeline.rows),
+            [
+                ("agent", 0),
+                ("user", 1),
+                ("work", 2),
+                ("agent", 8),
+                ("user", 9),
+                ("work", 10),
+                ("agent", 16)
+            ]
         );
-        let has = |kind: fn(&TranscriptEntry) -> bool| entries.iter().filter(|e| kind(e)).count();
         assert_eq!(
-            has(|e| matches!(e, TranscriptEntry::User { .. })),
-            2,
-            "{entries:#?}"
+            timeline.turns,
+            [turn((1, 4), Some((2, 3))), turn((4, 7), Some((5, 6)))],
+            "the answer stays out of the working, and replayed turns have no time"
         );
-        assert!(
-            has(|e| matches!(e, TranscriptEntry::Thought { .. })) >= 2,
-            "{entries:#?}"
+        assert_eq!(timeline.state, TurnState::Idle);
+
+        let TimelineRow::Work(work) = &timeline.rows[2] else {
+            panic!("a work row: {:?}", timeline.rows[2]);
+        };
+        assert_eq!(
+            work.summary.text,
+            "Made 1 edit, ran 1 command, and performed 3 other actions"
         );
+        assert_eq!(work.summary.lead, Some(Lead::Tool(ToolKind::Edit)));
+        assert_eq!(work.worst_ending, None);
+        let WorkStep::Thought { entry, line, .. } = &work.steps[0] else {
+            panic!("a thought first: {:?}", work.steps[0]);
+        };
+        assert_eq!((*entry, line.as_str()), (2, "Finding the walker"));
+        let tools: Vec<_> = work
+            .steps
+            .iter()
+            .filter_map(|step| match step {
+                WorkStep::Tool(tool) => Some(tool),
+                WorkStep::Thought { .. } => None,
+            })
+            .collect();
+        let entries: Vec<u32> = tools.iter().map(|tool| tool.entry).collect();
+        assert_eq!(entries, [3, 4, 5, 6, 7], "each step keeps its entry");
+        let (read, search, command, edit) = (tools[0], tools[1], tools[2], tools[3]);
+        assert_eq!(read.line, "read_file(src/0.rs)");
+        assert_eq!(read.lead, Lead::Tool(ToolKind::Read));
+        assert_eq!(read.facts, [ToolFact::Stat("60 lines".to_owned())]);
+        assert_eq!(read.title, None, "a read's line holds it all");
+        let ToolBody::Search { lines } = &search.body else {
+            panic!("a search's hits: {:?}", search.body);
+        };
         assert!(
-            has(|e| matches!(e, TranscriptEntry::Tool { .. })) >= 6,
-            "{entries:#?}"
-        );
-        assert!(
-            entries.iter().any(|entry| matches!(
-                entry,
-                TranscriptEntry::Tool { line, output, .. } if !line.is_empty() && !output.is_empty()
+            lines.iter().any(|line| matches!(
+                line,
+                SearchLine::Hit { text, matches, .. }
+                    if matches.iter().any(|m| text.get(byte(m.start)..byte(m.end)) == Some("pattern"))
             )),
-            "a tool call with its output folded: {entries:#?}"
+            "a hit marks where the pattern matched: {lines:?}"
         );
-        assert_eq!(transcript.state, TurnState::Idle);
         assert_eq!(
-            client.transcript("devbox", "old").expect("attached"),
-            transcript
+            command.line, "python3 - <<'EOF'…",
+            "a heredoc's line is cut at its first break"
+        );
+        assert_eq!(
+            command.title.as_deref(),
+            Some("python3 - <<'EOF'\nprint(walk(0))\nEOF")
+        );
+        assert!(command.has_details);
+        assert_eq!(
+            edit.facts,
+            [ToolFact::Changed {
+                added: 2,
+                removed: 1
+            }]
+        );
+        assert_eq!(edit.diffs.len(), 1, "{:?}", edit.diffs);
+        assert!(edit.diffs[0].path.ends_with("src/0.rs"));
+        assert!(edit.diffs[0]
+            .patch
+            .contains("+    out.extend(tree.roots());"));
+
+        assert_eq!(
+            client.timeline("devbox", "old").expect("attached"),
+            timeline
         );
     });
 }
 
 /// A prompt runs a turn through an approval: the request comes with Allow
 /// once first, the answer lets the tool run, the request resolves, and the
-/// reply streams in entry by entry.
+/// reply streams in. The turn runs, then needs you, as its prompt's turn,
+/// and the app times it.
 #[test]
 fn prompts_and_answers_an_approval() {
     let machine = Machine1::start(Script::default());
@@ -317,8 +412,18 @@ fn prompts_and_answers_an_approval() {
         };
         assert_eq!(choices[0].id, "allow-once");
         assert_eq!(choices[0].kind, OptionKind::Accept);
-        let transcript = client.transcript("devbox", "s1").expect("attached");
-        assert_eq!(transcript.inputs, vec![request.clone()]);
+        let timeline = client.timeline("devbox", "s1").expect("attached");
+        assert_eq!(timeline.inputs, vec![request.clone()]);
+        let prompt = timeline.turns.len() - 1;
+        assert!(
+            matches!(&timeline.rows[byte(timeline.turns[prompt].rows.start)], TimelineRow::User { text, .. } if text == "list files"),
+            "{timeline:?}"
+        );
+        let TurnState::NeedsYou { turn } = &timeline.state else {
+            panic!("the turn waits on the approval: {:?}", timeline.state);
+        };
+        assert_eq!(turn.index, Some(u32::try_from(prompt).expect("a turn")));
+        assert!(turn.since <= std::time::SystemTime::now());
 
         client
             .answer(
@@ -338,6 +443,180 @@ fn prompts_and_answers_an_approval() {
         })
         .await;
         assert_eq!(idle_reply(&client, "s1").await, "you chose allow_once");
+        let timeline = client.timeline("devbox", "s1").expect("attached");
+        let took = timeline.turns[prompt]
+            .took
+            .expect("a turn the app watched has a time");
+        assert!(took > Duration::ZERO && took < WAIT, "{took:?}");
+    });
+}
+
+/// Connects `client` to `machine`, attaches `session`, and runs the
+/// prompt "list files" to its end, allowing its command. Returns the
+/// timeline then.
+async fn run_a_turn(client: &Client, machine: &Machine1, session: &str) -> SessionTimeline {
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    connected(client).await;
+    client.attach("devbox", session).await.expect("it attaches");
+    replaced(client, session).await;
+    client
+        .prompt("devbox", session, "list files", &PromptKey::new())
+        .await
+        .expect("the prompt starts a turn");
+    let request = asked(client).await;
+    let allow = InputReply::Choice {
+        id: "allow-once".to_owned(),
+        text: String::new(),
+    };
+    client
+        .answer("devbox", session, request.id, allow)
+        .await
+        .expect("the answer lands");
+    idle_reply(client, session).await;
+    client.timeline("devbox", session).expect("attached")
+}
+
+/// The app times the turns it watches, and keeps the times in the file it
+/// names: a client started later, as after the app was quit, shows them as
+/// the session replays. One that keeps no file shows the replayed turn
+/// without a time, as it didn't watch it.
+#[test]
+fn a_watched_turns_time_outlasts_the_app() {
+    let machine = Machine1::start(Script::default());
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = folder.path().join("Application Support/turn-times");
+    let path = path.to_str().expect("a UTF-8 path");
+    let took = block_on(async {
+        let client = Client::with_turn_times(path);
+        let timeline = run_a_turn(&client, &machine, "s1").await;
+        timeline
+            .turns
+            .last()
+            .and_then(|turn| turn.took)
+            .expect("a turn the app watched has a time")
+    });
+
+    let again = Client::with_turn_times(path);
+    again
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    let forgetful = Client::new();
+    forgetful
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        for (client, kept) in [(&again, Some(took.as_millis())), (&forgetful, None)] {
+            connected(client).await;
+            client.attach("devbox", "s1").await.expect("s1 attaches");
+            let (_, timeline) = replaced(client, "s1").await;
+            let turn = timeline.turns.last().expect("the turn, replayed");
+            assert_eq!(turn.took.map(|took| took.as_millis()), kept);
+        }
+    });
+}
+
+/// A session attached while a turn runs shows that turn running, as its
+/// newest, timed from when the attach says it began: the fake's turn began
+/// 90 s before the attach answered, which is before the timeline arrives.
+#[test]
+fn a_turn_under_way_at_the_attach_runs_from_its_start() {
+    let machine = Machine1::start(Script {
+        tui_job: TuiJob::Running,
+        ..Script::default()
+    });
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client
+            .attach("devbox", TUI_SESSION)
+            .await
+            .expect("the session attaches");
+        let (_, timeline) = replaced(&client, TUI_SESSION).await;
+        let arrived = std::time::SystemTime::now();
+        let TurnState::Running { turn } = &timeline.state else {
+            panic!("its turn runs: {:?}", timeline.state);
+        };
+        let newest = timeline.turns.len().checked_sub(1).expect("a turn");
+        assert_eq!(turn.index, Some(u32::try_from(newest).expect("a turn")));
+        let before = arrived
+            .duration_since(turn.since)
+            .expect("it began before the timeline arrived");
+        assert!(
+            before >= Duration::from_secs(90) && before < WAIT + Duration::from_secs(90),
+            "the fake's turn began 90 s before the attach answered: {before:?}"
+        );
+    });
+}
+
+/// A daemon that restarted replays the session after its last saved
+/// entry (`Reset`): the rows are rebuilt from what it sent again, as they
+/// were.
+#[test]
+fn a_restarted_daemon_rebuilds_the_rows() {
+    let machine = Machine1::start(Script {
+        replay_turns: 2,
+        ..Script::default()
+    });
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        let (_, before) = replaced(&client, "old").await;
+
+        machine.fake.restart();
+        let (resume, after) = replaced(&client, "old").await;
+        assert_eq!(resume, Resume::Reset);
+        assert_eq!(after.rows, before.rows);
+        assert_eq!(after.turns, before.turns);
+    });
+}
+
+/// A turn the daemon began itself, as to deliver background work's result,
+/// opens with a wake, and the app times it as it watches. It has no prompt
+/// to keep its time under, so only the rows the restarted daemon's replay
+/// leaves standing keep it: here, all of them, as the fake resumes after
+/// the last saved entry.
+#[test]
+fn a_wake_turns_time_outlasts_a_restart() {
+    let machine = Machine1::start(Script {
+        replay_turns: 1,
+        ..Script::default()
+    });
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        replaced(&client, "old").await;
+        machine.fake.deliver(&SessionId::from("old"), "Delivered.");
+        assert_eq!(idle_reply(&client, "old").await, "Delivered.");
+        let before = client.timeline("devbox", "old").expect("attached");
+        let woken = before.turns.last().expect("the daemon's turn");
+        assert!(
+            matches!(
+                before.rows[byte(woken.rows.start)],
+                TimelineRow::Wake { .. }
+            ),
+            "{:?}",
+            before.rows
+        );
+        assert!(woken.took.is_some(), "the app watched it: {woken:?}");
+
+        machine.fake.restart();
+        let (resume, after) = replaced(&client, "old").await;
+        assert_eq!(resume, Resume::Reset);
+        assert_eq!(after.rows, before.rows);
+        assert_eq!(after.turns, before.turns, "the wake's turn keeps its time");
     });
 }
 
@@ -449,7 +728,8 @@ fn answers_a_questions_form() {
 
 /// A WebSocket that goes dark stalls on the heartbeat: the client cuts it,
 /// dials again, and attaches the open session from its cursor, so the
-/// daemon sends only what it missed (`Tail`), and the session carries on.
+/// daemon sends only what it missed (`Tail`): its rows stand, and grow as
+/// the session carries on.
 #[test]
 fn a_stalled_socket_redials_and_resumes_with_tail() {
     let machine = Machine1::start(Script {
@@ -464,11 +744,7 @@ fn a_stalled_socket_redials_and_resumes_with_tail() {
     block_on(async {
         connected(&client).await;
         client.attach("devbox", "old").await.expect("old attaches");
-        until(&client, "the first replay", |event| {
-            matches!(event, ClientEvent::TranscriptReplaced { .. }).then_some(())
-        })
-        .await;
-        let before = client.transcript("devbox", "old").expect("attached");
+        let (_, before) = replaced(&client, "old").await;
 
         machine.bridge.stall();
         until(&client, "a stall", |event| match event {
@@ -488,18 +764,9 @@ fn a_stalled_socket_redials_and_resumes_with_tail() {
         })
         .await;
         connected(&client).await;
-        let (resume, transcript) = until(&client, "the reattach", |event| match event {
-            ClientEvent::TranscriptReplaced {
-                resume, transcript, ..
-            } => Some((resume, transcript)),
-            _ => None,
-        })
-        .await;
+        let (resume, timeline) = replaced(&client, "old").await;
         assert_eq!(resume, Resume::Tail);
-        assert_eq!(
-            transcript.entries, before.entries,
-            "nothing was replayed again"
-        );
+        assert_eq!(timeline, before, "nothing was replayed again");
         assert_eq!(
             machine.fake.tails("old"),
             1,
@@ -525,6 +792,15 @@ fn a_stalled_socket_redials_and_resumes_with_tail() {
             .await
             .expect("the answer lands");
         assert_eq!(idle_reply(&client, "old").await, "you chose deny: not now");
+        let grown = client.timeline("devbox", "old").expect("attached");
+        let rows = before.rows.len();
+        assert_eq!(grown.rows[..rows], before.rows, "the rows before stand");
+        assert_eq!(
+            shape(&grown.rows[rows..]),
+            [("user", 9), ("work", 10), ("agent", 11)],
+            "the prompt, its denied command, and the reply"
+        );
+        assert_eq!(grown.turns.len(), before.turns.len() + 1);
     });
 }
 
@@ -544,10 +820,7 @@ fn resume_now_redials_and_reattaches() {
     block_on(async {
         connected(&client).await;
         client.attach("devbox", "old").await.expect("old attaches");
-        until(&client, "the first replay", |event| {
-            matches!(event, ClientEvent::TranscriptReplaced { .. }).then_some(())
-        })
-        .await;
+        replaced(&client, "old").await;
         let lists = machine.fake.job_lists();
 
         client.suspend();
@@ -561,11 +834,7 @@ fn resume_now_redials_and_reattaches() {
         .await;
         client.resume_now();
         connected(&client).await;
-        let resume = until(&client, "the reattach", |event| match event {
-            ClientEvent::TranscriptReplaced { resume, .. } => Some(resume),
-            _ => None,
-        })
-        .await;
+        let (resume, _) = replaced(&client, "old").await;
         assert_eq!(resume, Resume::Tail);
         until(&client, "a fresh list", |event| {
             matches!(event, ClientEvent::SessionsChanged { .. }).then_some(())
@@ -809,10 +1078,7 @@ fn a_failed_reattach_says_so() {
     block_on(async {
         connected(&client).await;
         client.attach("devbox", "old").await.expect("old attaches");
-        until(&client, "the replay", |event| {
-            matches!(event, ClientEvent::TranscriptReplaced { .. }).then_some(())
-        })
-        .await;
+        replaced(&client, "old").await;
 
         machine.fake.hold(Answers::Attaches);
         machine.fake.fall_behind(&SessionId::from("old"));
@@ -843,7 +1109,7 @@ fn a_failed_reattach_says_so() {
             "{reason:?}"
         );
         assert_eq!(
-            client.transcript("devbox", "old"),
+            client.timeline("devbox", "old"),
             Err(ClientError::NotAttached {
                 session: "old".to_owned()
             })
@@ -875,11 +1141,7 @@ fn a_deleted_session_says_so() {
             .attach("devbox", &fork)
             .await
             .expect("the fork attaches");
-        until(&client, "the fork's replay", |event| match event {
-            ClientEvent::TranscriptReplaced { session, .. } if session == fork => Some(()),
-            _ => None,
-        })
-        .await;
+        replaced(&client, &fork).await;
 
         other
             .delete_session(&SessionId::from("old"))
@@ -893,43 +1155,49 @@ fn a_deleted_session_says_so() {
         })
         .await;
         assert_eq!(reason, DetachReason::Deleted);
-        assert!(client.transcript("devbox", &fork).is_err());
+        assert!(client.timeline("devbox", &fork).is_err());
     });
 }
 
-/// Applies `event` to `shown`, the transcript of `session` as the events
+/// A timeline's rows and turns, as the app keeps them.
+type Shown = (Vec<TimelineRow>, Vec<Turn>);
+
+/// Applies `event` to `shown`, the timeline of `session` as the events
 /// built it.
-fn rebuild(shown: &mut Option<Vec<TranscriptEntry>>, session: &str, event: ClientEvent) {
+fn rebuild(shown: &mut Option<Shown>, session: &str, event: ClientEvent) {
     match event {
-        ClientEvent::TranscriptReplaced {
+        ClientEvent::TimelineReplaced {
             session: id,
-            transcript,
+            timeline,
             ..
-        } if id == session => *shown = Some(transcript.entries),
-        ClientEvent::EntryChanged {
+        } if id == session => *shown = Some((timeline.rows, timeline.turns)),
+        ClientEvent::TimelineChanged {
             session: id,
-            index,
-            entry,
+            change,
             ..
         } if id == session => {
-            let entries = shown.as_mut().expect("the transcript before its entries");
-            let index = usize::try_from(index).expect("an index");
-            assert!(index <= entries.len(), "entry {index} of {}", entries.len());
-            if index == entries.len() {
-                entries.push(entry);
-            } else {
-                entries[index] = entry;
-            }
+            let (rows, turns) = shown.as_mut().expect("the timeline before its changes");
+            let (rows_from, turns_from) = (byte(change.rows_from), byte(change.turns_from));
+            assert!(rows_from <= rows.len(), "row {rows_from} of {}", rows.len());
+            assert!(
+                turns_from <= turns.len(),
+                "turn {turns_from} of {}",
+                turns.len()
+            );
+            rows.truncate(rows_from);
+            rows.extend(change.rows);
+            turns.truncate(turns_from);
+            turns.extend(change.turns);
         }
         _ => {}
     }
 }
 
-/// The events rebuild the transcript the client holds, though the app
+/// The events rebuild the timeline the client holds, though the app
 /// attaches from its own thread while the daemon streams the session on
 /// the client's: each event goes out in the order of the change it tells.
 #[test]
-fn events_rebuild_the_transcript_while_it_streams() {
+fn events_rebuild_the_timeline_while_it_streams() {
     let machine = Arc::new(Machine1::start(Script {
         replay_turns: 1,
         ..Script::default()
@@ -949,7 +1217,7 @@ fn events_rebuild_the_transcript_while_it_streams() {
         });
         block_on(async {
             client.attach("devbox", "old").await.expect("old attaches");
-            let mut shown: Option<Vec<TranscriptEntry>> = None;
+            let mut shown: Option<Shown> = None;
             // Until the stream ended and the events caught up with it.
             within("the events catching up", async {
                 loop {
@@ -961,8 +1229,8 @@ fn events_rebuild_the_transcript_while_it_streams() {
                     if let Some(event) = smol::future::or(next, tick).await {
                         rebuild(&mut shown, "old", event);
                     }
-                    let held = client.transcript("devbox", "old").expect("attached");
-                    if stream.is_finished() && shown.as_ref() == Some(&held.entries) {
+                    let held = client.timeline("devbox", "old").expect("attached");
+                    if stream.is_finished() && shown == Some((held.rows, held.turns)) {
                         break;
                     }
                 }

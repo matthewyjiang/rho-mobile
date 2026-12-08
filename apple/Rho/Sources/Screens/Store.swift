@@ -119,7 +119,7 @@ final class Store {
         case .sessionListState:
             // Whether a machine's rows are current: the list shows it in M5.
             break
-        case .transcriptReplaced, .entryChanged, .turnChanged, .inputAsked, .inputResolved, .sessionDetached:
+        case .timelineReplaced, .timelineChanged, .turnChanged, .inputAsked, .inputResolved, .sessionDetached:
             // An attached session's: the app attaches none yet (M5).
             break
         }

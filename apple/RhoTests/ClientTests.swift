@@ -12,7 +12,7 @@ final class ClientTests: XCTestCase {
     }
 
     /// Connect, get the session list, attach, prompt, answer the approval,
-    /// and see the transcript stream to the reply.
+    /// and see the timeline stream to the reply, under a timed turn.
     func testConnectListPromptAndStream() async throws {
         let fake = FakeMachine.start()
         let client = Client()
@@ -26,7 +26,7 @@ final class ClientTests: XCTestCase {
 
         try await client.attach(machine: "devbox", session: "s1")
         let resume = await until(client, "the replay") { event -> Resume? in
-            guard case let .transcriptReplaced(_, session, resume, _) = event, session == "s1" else {
+            guard case let .timelineReplaced(_, session, resume, _) = event, session == "s1" else {
                 return nil
             }
             return resume
@@ -51,20 +51,27 @@ final class ClientTests: XCTestCase {
         )
 
         var streamed = 0
-        var reply: String?
-        while reply == nil {
+        var timeline: SessionTimeline?
+        while timeline == nil {
             switch await client.nextEvent() {
-            case .entryChanged:
+            case .timelineChanged:
                 streamed += 1
             case .turnChanged(_, _, .idle):
-                let transcript = try client.transcript(machine: "devbox", session: "s1")
-                if case let .agent(text) = transcript.entries.last { reply = text }
+                timeline = try client.timeline(machine: "devbox", session: "s1")
             default:
                 break
             }
         }
+        guard let timeline, case let .agent(_, reply) = timeline.rows.last else {
+            return XCTFail("the timeline ends in the reply: \(String(describing: timeline))")
+        }
         XCTAssertEqual(reply, "you chose allow_once")
-        XCTAssertGreaterThan(streamed, 0, "entries streamed one by one")
+        XCTAssertGreaterThan(streamed, 0, "rows streamed in as they changed")
+        guard let turn = timeline.turns.last, let took = turn.took else {
+            return XCTFail("the turn the app watched has a time: \(timeline.turns)")
+        }
+        XCTAssertNotNil(turn.working, "its command folds")
+        XCTAssertFalse(tookText(took: took).isEmpty)
     }
 
     /// A token the bridge doesn't know is refused, and says why.

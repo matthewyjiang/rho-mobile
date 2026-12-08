@@ -8,6 +8,8 @@
 //! and binds to Swift through UniFFI's proc macros: the [`Client`] and
 //! [`PromptKey`] as objects, the rest as records and enums.
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 mod client;
 mod event;
 mod link;
@@ -16,22 +18,37 @@ pub mod session_list;
 mod snapshot;
 #[cfg(feature = "test-support")]
 mod testing;
+mod timeline;
+mod transcript;
+mod turn_times;
 mod words;
 
 pub use client::{Client, InputReply, Machine, PromptKey};
 pub use event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume};
 pub use pairing::{pair, PairFailure, PairedMachine};
-/// rho-ui-core's own, which the app sees as they are (`event.rs`).
+/// rho-ui-core's own, which the app sees as they are (`event.rs`,
+/// `timeline.rs`).
 pub use rho_ui_core::{
-    BridgeRefusal, CertificateProblem, ConnectionFailure, KeychainError, RestartCost,
+    BridgeRefusal, CertificateProblem, ConnectionFailure, KeychainError, Lead, OutputKind,
+    RestartCost, RetryReason, Summary, ToolFact, ToolKind,
 };
 pub use session_list::{Activity, SessionRow};
 pub use snapshot::{
-    InputForm, InputOption, InputPrompt, OptionKind, QuestionOption, QuestionPrompt, ToolState,
-    Transcript, TranscriptEntry, TurnState,
+    InputForm, InputOption, InputPrompt, OptionKind, QuestionOption, QuestionPrompt,
 };
 #[cfg(feature = "test-support")]
 pub use testing::{FakeDevice, FakeMachine};
+pub use timeline::{
+    running_text, took_text, BadEnding, DeferredOutput, FileDiff, RowSpan, RunningTurn, SearchLine,
+    SessionTimeline, TextRange, TimelineChange, TimelineRow, ToolBody, ToolState, ToolStep, Turn,
+    TurnDelay, TurnState, WorkRow, WorkStep,
+};
 pub use words::certificate_words;
+
+/// `mutex`'s value, even after a panic elsewhere left it poisoned: each
+/// holder leaves it whole.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 uniffi::setup_scaffolding!();
