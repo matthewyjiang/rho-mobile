@@ -1,45 +1,107 @@
 import RhoMobileCore
 import SwiftUI
 
-/// What a session's turn asks a person, above the composer: an approval's
-/// buttons, a questionnaire's opener, a secret's field, or one line for a
-/// request only the desktop answers.
-struct InputCard: View {
-    let input: InputPrompt
+/// One request's card as it stands. The session screen keeps it, so it
+/// outlasts the card while the keyboard hides it, and an answer on its
+/// way still lands in it.
+struct CardState {
     /// The text box's text: a denial's reason, a plan's feedback, or the
     /// secret.
-    @State var text = ""
-    @State var questionsOpen = false
+    var text = ""
+    /// Whether the questionnaire's or the plan's sheet is up.
+    var sheetOpen = false
     /// Whether the reason for the answer it goes with is open, waiting for
     /// its confirm.
-    @State var reasonOpen = false
+    var reasonOpen = false
+    /// Whether an answer is on its way.
+    var sending = false
+    /// Why the last answer didn't land, in rho's words, until the next.
+    var problem: String?
+}
+
+/// What a session's turn asks a person, above the composer: an approval's
+/// buttons, a plan's or a questionnaire's opener, a secret's field, or one
+/// line for a request only the desktop answers. An answer goes to the
+/// client (`Store.answer`), and the card goes once the request closes,
+/// answered here or elsewhere.
+struct InputCard: View {
+    let key: SessionKey
+    let input: InputPrompt
+    @Binding var state: CardState
+    /// The most the title and the detail take before they scroll.
+    let headerHeight: CGFloat
     @FocusState private var typingSecret: Bool
-    let answer: (InputReply) -> Void
+    @Environment(Store.self) private var store
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // As tall as it is, up to `headerHeight`, where it scrolls: a
+            // long command stays readable, and the answers stay on screen.
+            ViewThatFits(in: .vertical) {
+                header
+                ScrollView { header }.scrollBounceBehavior(.basedOnSize)
+            }
+            .frame(maxHeight: headerHeight)
+            // Not the sheets, presented from the card itself: their Close
+            // stays enabled while an answer is on its way.
+            form.disabled(state.sending)
+            if let problem = state.problem { ProblemLabel(problem) }
+        }
+        .padding(14)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .sheet(isPresented: $state.sheetOpen) { sheet }
+    }
+
+    /// The title, and the detail.
+    private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label {
                 // As is, as the desktop shows it: the title quotes the
                 // command or tool to approve, and Markdown in it could hide
-                // part of what runs.
-                Text(input.title).fontWeight(.semibold)
+                // part of what runs. Whole, for the same reason: the header
+                // scrolls instead, when it is too tall.
+                Text(input.title)
+                    .fontWeight(.semibold)
+                    .fixedSize(horizontal: false, vertical: true)
             } icon: {
                 Image(systemName: icon).foregroundStyle(Color.rhoNeedsYou)
             }
             if let description = input.description, !description.isEmpty {
                 Group {
-                    // A secret's description says where it goes, from the
-                    // server's config, which the agent may have written:
-                    // shown as is, with no link text to hide it behind.
-                    if case .secret = input.form { Text(description) } else { Markdown(text: description) }
+                    if case .secret = input.form {
+                        // A secret's description says where it goes, from
+                        // the server's config, which the agent may have
+                        // written: shown as is, with no link text to hide
+                        // it behind.
+                        Text(description)
+                    } else if plan != nil {
+                        // The plan's start; the whole of it is in its sheet.
+                        Text(Markdown.inline(description)).lineLimit(3)
+                    } else {
+                        Markdown(text: description)
+                    }
                 }
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             }
-            form
         }
-        .padding(14)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The plan's or the questionnaire's sheet.
+    @ViewBuilder private var sheet: some View {
+        if let plan {
+            PlanSheet(
+                title: input.title, plan: plan.text, choices: plan.choices, feedback: plan.feedback,
+                text: $state.text, sending: state.sending, problem: state.problem
+            ) { id in
+                answer(.choice(id: id, text: state.text))
+            }
+        } else if case let .questions(reason, questions) = input.form {
+            QuestionsForm(reason: reason, questions: questions, sending: state.sending, problem: state.problem) { answers in
+                answer(.questions(answers: answers))
+            }
+        }
     }
 
     private var icon: String {
@@ -51,34 +113,49 @@ struct InputCard: View {
         }
     }
 
+    /// A plan to approve: the description, with feedback on it that goes
+    /// with any answer. The plan, its feedback and its answers are read
+    /// together in a sheet of their own, where a long plan has room.
+    private var plan: (text: String, choices: [InputOption], feedback: TextBox)? {
+        guard case let .choices(choices, feedback?, true) = input.form,
+              let description = input.description, !description.isEmpty
+        else { return nil }
+        return (description, choices, feedback)
+    }
+
     @ViewBuilder private var form: some View {
         switch input.form {
-        case let .choices(choices, textHint):
-            Choices(choices: choices, textHint: textHint, enter: input.textEnter, text: $text, reasonOpen: $reasonOpen) { id in
-                answer(.choice(id: id, text: text))
+        case let .choices(choices, textBox, _):
+            if plan != nil {
+                Button {
+                    state.sheetOpen = true
+                } label: {
+                    Text("Review plan").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glassProminent)
+                .controlSize(.large)
+            } else {
+                Choices(choices: choices, textBox: textBox, text: $state.text, reasonOpen: $state.reasonOpen) { id in
+                    answer(.choice(id: id, text: state.text))
+                }
             }
-        case let .questions(reason, questions):
+        case .questions:
             HStack {
                 Button("Decline", role: .destructive) { answer(.decline) }
                     .buttonStyle(.glass)
                     .tint(Color.rhoDanger)
                 Spacer()
                 Button("Answer") {
-                    questionsOpen = true
+                    state.sheetOpen = true
                 }
                 .buttonStyle(.glassProminent)
             }
             .controlSize(.large)
-            .sheet(isPresented: $questionsOpen) {
-                QuestionsForm(reason: reason, questions: questions) { answers in
-                    answer(.questions(answers: answers))
-                }
-            }
         case let .secret(name, reason):
             if let reason {
                 Markdown(text: reason).font(.subheadline)
             }
-            SecureField(name, text: $text)
+            SecureField(name, text: $state.text)
                 .textContentType(.password)
                 .focused($typingSecret)
                 .fieldBox(focus: $typingSecret)
@@ -88,9 +165,9 @@ struct InputCard: View {
                     .tint(Color.rhoDanger)
                 Spacer()
                 // Spaces may be part of a secret; a pasted newline isn't.
-                Button("Send") { answer(.secret(value: text.trimmingCharacters(in: .newlines))) }
+                Button("Send") { answer(.secret(value: state.text.trimmingCharacters(in: .newlines))) }
                     .buttonStyle(.glassProminent)
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .controlSize(.large)
         case .unsupported:
@@ -99,23 +176,45 @@ struct InputCard: View {
                 .foregroundStyle(.secondary)
         }
     }
+
+    /// Sends `reply`. Once it lands the request closes and the card goes,
+    /// still sending, so nothing answers it twice; if it doesn't, the card
+    /// stays, with what was typed, and says why.
+    private func answer(_ reply: InputReply) {
+        state.sending = true
+        state.problem = nil
+        Task {
+            do {
+                try await store.answer(key, input: input.id, reply)
+            } catch {
+                state.problem = store.words(of: error)
+                state.sending = false
+            }
+        }
+    }
 }
 
 /// A request's answers, one per row at full width so none is cut short at
 /// any text size, the prominent one first. Its text box is a field of its
-/// own: where the text is a reason for one answer, such as an approval's
-/// Deny, it opens from that answer, with a confirm; where it goes with
-/// any answer, such as a plan's feedback, it shows above them all.
-private struct Choices: View {
+/// own: where the text is a reason for one answer (`TextBox.enter`), such
+/// as an approval's Deny, it opens from that answer, with a confirm; where
+/// it goes with any answer, such as a plan's feedback, it shows above them
+/// all.
+struct Choices: View {
     let choices: [InputOption]
-    let textHint: String?
-    /// The answer the text is a reason for, if it goes with one alone.
-    let enter: InputOption?
+    let textBox: TextBox?
     @Binding var text: String
-    /// Whether `enter`'s reason is open, waiting for its confirm.
+    /// Whether the reason for `textBox.enter` is open, waiting for its
+    /// confirm.
     @Binding var reasonOpen: Bool
     let pick: (String) -> Void
     @FocusState private var typing: Bool
+
+    /// The answer the text is a reason for, if it goes with one alone.
+    private var enter: InputOption? {
+        guard let id = textBox?.enter else { return nil }
+        return choices.first { $0.id == id }
+    }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -163,21 +262,9 @@ private struct Choices: View {
     }
 
     @ViewBuilder private var field: some View {
-        if let textHint {
-            // A vertical field's own hint stays on one line: at AX2,
-            // "Reason to deny (optional)" read "Reason to deny (opti…". This
-            // one wraps, as typed text does, and the box grows to hold it.
-            ZStack(alignment: .topLeading) {
-                if text.isEmpty {
-                    Text(textHint)
-                        .foregroundStyle(.placeholder)
-                        .accessibilityHidden(true)
-                }
-                TextField(textHint, text: $text, prompt: Text(""), axis: .vertical)
-                    .lineLimit(1 ... 4)
-                    .focused($typing)
-            }
-            .fieldBox(focus: $typing)
+        if let textBox {
+            WrappingField(hint: textBox.hint, text: $text, lines: 1 ... 4, focus: $typing, identifier: "Text box")
+                .fieldBox(focus: $typing)
         }
     }
 

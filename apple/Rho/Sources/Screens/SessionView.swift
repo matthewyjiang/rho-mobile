@@ -21,10 +21,16 @@ struct SessionView: View {
     /// Why the last send or stop failed, in rho's words, until the next.
     @State private var problem: String?
     @State private var sendTask: Task<Void, Never>?
-    /// What the screen opens with, once: the keyboard up, and the first
-    /// card's text and sheet.
+    /// Each open request's card: kept here, it outlasts the card while
+    /// the keyboard hides it. By the whole request, not its id: after the
+    /// daemon loads the session again, another request may take the id
+    /// (`InputPrompt.id`).
+    @State private var cards: [InputPrompt: CardState]
+    /// The screen's height, for the card's: its header scrolls past a
+    /// quarter of it.
+    @State private var height: CGFloat = .infinity
+    /// What the screen opens with, once: the keyboard up.
     private let focusComposer: Bool
-    private let card: CardSeed?
 
     init(key: SessionKey, seed: Seed = Seed()) {
         self.key = key
@@ -32,14 +38,16 @@ struct SessionView: View {
         _folds = State(initialValue: seed.folds)
         _sending = State(initialValue: seed.sending)
         _problem = State(initialValue: seed.problem)
+        _cards = State(initialValue: seed.cards)
         focusComposer = seed.focusComposer
-        card = seed.card
     }
 
     private var row: SessionRow? { store.row(key) }
     /// Nil until the client attached it.
     private var timeline: SessionTimeline? { store.timelines[key] }
     private var machine: MachineSummary? { store.machine(key.machine) }
+    /// The request the card shows: the first waiting on a person.
+    private var asking: InputPrompt? { timeline?.inputs.first(where: \.forPerson) }
     private var connected: Bool { machine?.state.isConnected ?? false }
     /// Whether the session was deleted while it showed: nothing goes to it.
     private var deleted: Bool { store.detached[key] == .deleted }
@@ -92,24 +100,19 @@ struct SessionView: View {
                     .padding(.horizontal)
             }
         }
-        .safeAreaBar(edge: .bottom) {
+        // Not `safeAreaBar`: in a `safeAreaBar` (iOS 26.5), a field the
+        // user taps never sets `composing`, so the card showed over the
+        // keyboard and nothing could put the keyboard away for it.
+        .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {
-                if store.offersAnswers, let input = timeline?.inputs.first(where: \.forPerson), !composing {
-                    let seed = card?.input == input.id ? card : nil
-                    InputCard(
-                        input: input, text: seed?.text ?? "", questionsOpen: seed?.questionsOpen ?? false,
-                        reasonOpen: seed?.reasonOpen ?? false
-                    ) { reply in
-                        store.answer(key, input: input.id, reply)
-                    }
-                    // Each request is its own card: nothing typed for one
-                    // carries to the next.
-                    .id(input.id)
+                if let input = asking, !composing {
+                    InputCard(key: key, input: input, state: card(input), headerHeight: height / 4)
+                    // A fresh card for each request: focus doesn't carry to
+                    // the next.
+                    .id(input)
                 }
                 if let problem {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(Color.rhoDanger)
+                    ProblemLabel(problem)
                         .frame(maxWidth: .infinity, minHeight: touchTarget, alignment: .leading)
                         .padding(.horizontal, 16)
                         .glassEffect(.regular, in: .rect(cornerRadius: 22))
@@ -122,6 +125,9 @@ struct SessionView: View {
         .navigationTitle(row?.title ?? "Untitled")
         .navigationSubtitle(subtitle)
         .navigationBarTitleDisplayMode(.inline)
+        // The whole screen's, the composer's bar's too, so the card
+        // doesn't size itself.
+        .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
         .toolbar {
             let others = store.needsYou(except: key)
             if others > 0 {
@@ -150,6 +156,11 @@ struct SessionView: View {
             store.unwatch(key)
         }
         .onChange(of: draft) { problem = nil }
+        .onChange(of: asking) { putKeyboardAway() }
+        // A closed request's state goes with it, a typed secret's too.
+        .onChange(of: timeline?.inputs) { _, open in
+            cards = cards.filter { open?.contains($0.key) == true }
+        }
     }
 
     /// Why the session doesn't follow along: its machine isn't connected,
@@ -176,25 +187,12 @@ struct SessionView: View {
         let hint = running ? "Steer" : "Ask Rho to do something"
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         return HStack(alignment: .bottom, spacing: 8) {
-            // A vertical field's own hint stays on one line: at AX2, "Ask
-            // Rho to do something" read "Ask Rho to do so…". This one wraps,
-            // as typed text does, and the field grows to hold it.
-            ZStack(alignment: .topLeading) {
-                if draft.isEmpty {
-                    Text(hint)
-                        .foregroundStyle(.placeholder)
-                        .accessibilityHidden(true)
-                }
-                TextField(hint, text: $draft, prompt: Text(""), axis: .vertical)
-                    .lineLimit(1 ... 6)
-                    .focused($composing)
-                    .accessibilityIdentifier("Composer")
-            }
-            .padding(.leading, 18)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: fieldHeight, alignment: .leading)
-            .contentShape(.rect)
-            .onTapGesture { composing = true }
+            WrappingField(hint: hint, text: $draft, lines: 1 ... 6, focus: $composing, identifier: "Composer")
+                .padding(.leading, 18)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, minHeight: fieldHeight, alignment: .leading)
+                .contentShape(.rect)
+                .onTapGesture { composing = true }
             if running {
                 Button("Stop", systemImage: "stop.fill", action: stop)
                     .labelStyle(.iconOnly)
@@ -221,6 +219,20 @@ struct SessionView: View {
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
     }
 
+    /// The card of `input`, while it is open: an answer that fails after
+    /// the request closed keeps nothing for a request that takes its id.
+    private func card(_ input: InputPrompt) -> Binding<CardState> {
+        Binding { cards[input] ?? CardState() } set: { card in
+            if timeline?.inputs.contains(input) == true { cards[input] = card }
+        }
+    }
+
+    /// While a request waits, puts away a keyboard up for nothing typed,
+    /// so the request's card shows.
+    private func putKeyboardAway() {
+        if asking != nil, draft.isEmpty { composing = false }
+    }
+
     private func followBottom() {
         if atBottom { position.scrollTo(edge: .bottom) }
     }
@@ -237,7 +249,10 @@ struct SessionView: View {
             do {
                 try await store.send(sent.trimmingCharacters(in: .whitespacesAndNewlines), to: key)
                 // Unless it was changed meanwhile.
-                if draft == sent { draft = "" }
+                if draft == sent {
+                    draft = ""
+                    putKeyboardAway()
+                }
             } catch {
                 problem = store.words(of: error)
             }

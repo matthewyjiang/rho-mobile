@@ -130,22 +130,31 @@ struct Mockup: Identifiable {
     static let flaky = Route.session(Fixtures.flaky)
 
     /// A reason typed to deny with.
-    static let denyReason = CardSeed(
-        input: Fixtures.approval.id,
-        text: "Run it 50 times, not once",
-        reasonOpen: true
-    )
+    static let denyReason = CardState(text: "Run it 50 times, not once", reasonOpen: true)
 
     /// The flaky session asking for a secret instead.
     static let secreting: @MainActor (Store) -> Void = { $0.timelines[Fixtures.flaky]?.inputs = [Fixtures.secret] }
+
+    /// The flaky session asking to run a long command instead.
+    static let longAsking: @MainActor (Store) -> Void = { $0.timelines[Fixtures.flaky]?.inputs = [Fixtures.longApproval] }
 
     /// The flaky session asking to carry out its plan instead.
     static let planning: @MainActor (Store) -> Void = { $0.timelines[Fixtures.flaky]?.inputs = [Fixtures.planApproval] }
 
     static let approval = [
         Mockup(id: "05-approval", path: [flaky]),
-        Mockup(id: "05-approval-deny-reason", path: [flaky], seed: Seed(card: denyReason)),
+        Mockup(id: "05-approval-deny-reason", path: [flaky], seed: Seed(cards: [Fixtures.approval: denyReason])),
+        Mockup(id: "05-approval-failed", path: [flaky], seed: Seed(cards: [
+            Fixtures.approval: CardState(problem: "devbox isn't connected"),
+        ])),
+        Mockup(id: "05-approval-long", path: [flaky], change: longAsking),
+        Mockup(id: "05-approval-long-deny-reason", path: [flaky], seed: Seed(cards: [
+            Fixtures.longApproval: CardState(text: "Read the log instead", reasonOpen: true),
+        ]), change: longAsking),
         Mockup(id: "05-plan", path: [flaky], change: planning),
+        Mockup(id: "05-plan-sheet", path: [flaky], seed: Seed(cards: [
+            Fixtures.planApproval: CardState(text: "Keep the retry loop for the CI image", sheetOpen: true),
+        ]), change: planning),
         Mockup(id: "05-secret", path: [flaky], change: secreting),
     ]
 
@@ -156,8 +165,8 @@ struct Mockup: Identifiable {
 
     static let questions = [
         Mockup(id: "06-questions-card", path: [tool]),
-        Mockup(id: "06-questions-single", path: [blog], seed: Seed(card: CardSeed(input: Fixtures.blogQuestions.id, questionsOpen: true))),
-        Mockup(id: "06-questions-multi", path: [tool], seed: Seed(card: CardSeed(input: Fixtures.toolQuestionsInput.id, questionsOpen: true))),
+        Mockup(id: "06-questions-single", path: [blog], seed: Seed(cards: [Fixtures.blogQuestions: CardState(sheetOpen: true)])),
+        Mockup(id: "06-questions-multi", path: [tool], seed: Seed(cards: [Fixtures.toolQuestionsInput: CardState(sheetOpen: true)])),
     ]
 
     // MARK: 7. Devices

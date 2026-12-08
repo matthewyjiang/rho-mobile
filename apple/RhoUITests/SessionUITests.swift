@@ -16,10 +16,7 @@ final class SessionUITests: XCTestCase {
     /// folds behind "Worked for", and opens from there.
     func testAPromptStreamsItsReplyWithItsToolCallFolded() {
         withFakeMachine { fake in
-            let app = launch(forgetting: true)
-            pair(app, fake.pairing(name: "devbox"))
-            openSession(app, titled: "first")
-            eventually("the session is followed") { fake.followers(session: "s1") == 1 }
+            let app = follow(fake)
 
             // The fake daemon moves a file with `apply_patch`, then answers.
             send(app, "move")
@@ -41,10 +38,7 @@ final class SessionUITests: XCTestCase {
     /// session catches up from where it left off (a tail, not a replay).
     func testComingBackFromTheBackgroundCatchesUp() {
         withFakeMachine { fake in
-            let app = launch(forgetting: true)
-            pair(app, fake.pairing(name: "devbox"))
-            openSession(app, titled: "first")
-            eventually("the session is followed") { fake.followers(session: "s1") == 1 }
+            let app = follow(fake)
             // A turn seen live leaves the app a place in the session's
             // stream to go on from; a replay alone leaves none.
             send(app, "move")
@@ -63,25 +57,5 @@ final class SessionUITests: XCTestCase {
             XCTAssertGreaterThan(fake.tails(session: "s1"), tails, "from its cursor, not a replay")
             XCTAssertEqual(fake.followers(session: "s1"), 1, "followed again")
         }
-    }
-
-    /// Opens the session titled `title` from the session list.
-    private func openSession(_ app: XCUIApplication, titled title: String) {
-        pairingClosed(app)
-        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: wait), "\(title) is listed: \(app.debugDescription)")
-        row.tap()
-        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: wait), "the session opened")
-    }
-
-    /// Types `text` in the composer and sends it.
-    private func send(_ app: XCUIApplication, _ text: String) {
-        let composer = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
-        XCTAssertTrue(composer.waitForExistence(timeout: wait), "the composer")
-        composer.tap()
-        composer.typeText(text)
-        let send = app.buttons["Send"]
-        XCTAssertTrue(send.isEnabled, "connected, it sends")
-        send.tap()
     }
 }

@@ -165,6 +165,21 @@ let touchTarget: CGFloat = 44
 /// A text field's minimum, as tall as a large glass button beside it.
 let fieldHeight: CGFloat = touchTarget + 6
 
+/// Why something didn't happen, in rho's words or the OS's, in red.
+struct ProblemLabel: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(.subheadline)
+            .foregroundStyle(Color.rhoDanger)
+    }
+}
+
 extension View {
     /// A text field's box on a card: left-aligned in a bordered rounded
     /// rectangle, so it reads as a field rather than a capsule like the

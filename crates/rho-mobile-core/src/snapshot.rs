@@ -46,8 +46,12 @@ pub enum InputForm {
     Choices {
         /// The answers on offer, the default first.
         choices: Vec<InputOption>,
-        /// What the text box asks for, if the request has one.
-        text_hint: Option<String>,
+        /// The box for the text some of them carry, if the request has one.
+        text: Option<TextBox>,
+        /// Whether it approves a plan, the request's description, in
+        /// Markdown: its choices carry the plan out in a mode or keep
+        /// planning (rho-ui-core's `Form::is_plan`).
+        plan: bool,
     },
     /// A questionnaire, answered together, or declined.
     Questions {
@@ -72,7 +76,8 @@ impl InputForm {
         match form {
             Form::Choices { choices, text } => Self::Choices {
                 choices: choices.iter().map(InputOption::of).collect(),
-                text_hint: text.as_ref().map(|text| text.hint.to_owned()),
+                text: text.as_ref().map(TextBox::of),
+                plan: form.is_plan(),
             },
             Form::Questions(questions) => Self::Questions {
                 reason: questions.reason.clone(),
@@ -83,6 +88,28 @@ impl InputForm {
                 reason: reason.clone(),
             },
             Form::Unsupported => Self::Unsupported,
+        }
+    }
+}
+
+/// The box for the text some of an [`InputForm::Choices`]' answers carry
+/// ([`crate::InputReply::Choice`]'s `text`).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TextBox {
+    /// What it asks for, such as "Reason to deny (optional)".
+    pub hint: String,
+    /// The [`InputOption::id`] of the answer the text is a reason for, if
+    /// it goes with that one alone: an approval's Deny, as a reason typed
+    /// there asks not to run. `None` where it goes with any answer, as a
+    /// plan's feedback does.
+    pub enter: Option<String>,
+}
+
+impl TextBox {
+    fn of(text: &rho_ui_core::TextBox) -> Self {
+        Self {
+            hint: text.hint.to_owned(),
+            enter: text.enter.as_ref().map(|choice| choice.id().to_owned()),
         }
     }
 }
