@@ -2,7 +2,9 @@ name: TestFlight
 
 # Every push to main, and a run by hand on any branch, archives the app and
 # uploads it to TestFlight, signed in the cloud through an App Store Connect
-# API key: the runner holds no certificate or profile. A pull request that
+# API key: the runner holds no certificate or profile. Internal testers get
+# every build; the external group (TESTFLIGHT_GROUP) gets one when a run by
+# hand asks, and on main a version it hasn't had yet. A pull request that
 # touches the app archives it unsigned, to prove the Release build and what
 # App Store validation checks, and uploads nothing. The build ships the
 # committed Cargo.lock, not rho-ui's latest as CI checks.
@@ -21,6 +23,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      testers:
+        description: Send to the external TestFlight group, even a version it has had
+        type: boolean
+        default: false
 
 # A new push to a PR replaces its running check; other runs go on, with
 # their uploads in order (the archive job's own group).
@@ -143,26 +150,82 @@ jobs:
     if: needs.gate.outputs.mode == 'upload'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      BUNDLE_ID: ${{ needs.archive.outputs.bundle-id }}
+      MARKETING_VERSION: ${{ needs.archive.outputs.version }}
+      BUILD_NUMBER: ${{ needs.archive.outputs.build }}
+    outputs:
+      sent: ${{ steps.beta.outputs.sent }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The tester tags and the commits since the last one.
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Write the App Store Connect key
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: ./scripts/write-asc-key.sh
-      # What to Test is the commit's subject; TESTFLIGHT_GROUP, a repository
-      # variable, names an external group to send the build to.
-      - name: Set What to Test, and send to the group
+      - name: Set What to Test
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          BUNDLE_ID: ${{ needs.archive.outputs.bundle-id }}
-          MARKETING_VERSION: ${{ needs.archive.outputs.version }}
-          BUILD_NUMBER: ${{ needs.archive.outputs.build }}
-          TESTFLIGHT_GROUP: ${{ vars.TESTFLIGHT_GROUP }}
+        run: WHAT_TO_TEST=$(git log -1 --format='%s (%h)') scripts/testflight-beta.py
+      # The external group (TESTFLIGHT_GROUP, a repository variable) gets the
+      # build when the run asks, or on main when the group has had none of
+      # this version: no testflight/<version>-* tag. The version is the one
+      # built, and the check holds across superseded and failed runs. Until
+      # the group's first build, sent by hand, no version goes on its own.
+      # Checked once the build is processed, against tags fetched then, so a
+      # run that overlaps an earlier one of the same version almost always
+      # sees its tag. What to Test becomes the commits since the last build
+      # the group got (a send whose review fails, or a rare overlap, may skip
+      # or repeat some).
+      - name: Send to the group
+        id: beta
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASKED: ${{ inputs.testers == true }}
+          GROUP: ${{ vars.TESTFLIGHT_GROUP }}
         run: |
-          WHAT_TO_TEST=$(git log -1 --format='%s (%h)') \
-            scripts/testflight-beta.py
+          git fetch --quiet --tags --force origin
+          external=$ASKED
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ -n "$(git tag -l 'testflight/*')" ] &&
+            [ -z "$(git tag -l "testflight/$MARKETING_VERSION-*")" ]; then
+            external=true
+          fi
+          [ "$external" = true ] || exit 0
+          if [ -z "$GROUP" ]; then
+            echo "::warning::Set the TESTFLIGHT_GROUP variable to send builds to the external group (README, TestFlight)."
+            exit 0
+          fi
+          WHAT_TO_TEST=$(git log -1 --format='%s (%h)')
+          if last=$(git describe --tags --match 'testflight/*' --abbrev=0 2>/dev/null); then
+            changes=$(git log --no-merges --format='- %s (%h)' "$last..HEAD")
+            WHAT_TO_TEST=${changes:-$WHAT_TO_TEST}
+          fi
+          WHAT_TO_TEST=$WHAT_TO_TEST TESTFLIGHT_GROUP=$GROUP scripts/testflight-beta.py
+          echo "sent=true" >> "$GITHUB_OUTPUT"
       - name: Remove the App Store Connect key
         if: always()
         run: '[ -z "${ASC_KEY_PATH:-}" ] || rm -f "$ASC_KEY_PATH"'
+
+  # The build the external group got, the base of the next one's What to
+  # Test; from main only, where the next one looks. Apart from the key, as
+  # the only job that writes to the repository.
+  tag:
+    name: Tag the tester build
+    needs: [archive, testers]
+    if: needs.testers.outputs.sent == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          TAG: testflight/${{ needs.archive.outputs.version }}-${{ needs.archive.outputs.build }}
+        run: |
+          git tag "$TAG"
+          git push origin "refs/tags/$TAG"
