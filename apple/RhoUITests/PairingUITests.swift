@@ -50,7 +50,7 @@ final class PairingUITests: XCTestCase {
     func testAPastedVersion1StringPairs() {
         withFakeMachine { fake in
             let app = launch(forgetting: true)
-            pair(app, fake.pairing(name: "devbox"), pasting: true)
+            pair(app, fake.pairing(name: "devbox"))
             openMachine(app, "devbox")
             expectConnected(app)
             XCTAssertTrue(fake.paired().isEmpty, "nothing redeemed")
@@ -91,26 +91,27 @@ final class PairingUITests: XCTestCase {
         app.launch()
     }
 
-    /// Opens Pair from the empty session list, types or pastes `pairing`
-    /// into it, and pairs.
-    private func pair(_ app: XCUIApplication, _ pairing: String, pasting: Bool = false) {
+    /// Opens Pair from the empty session list, pastes `pairing` into it
+    /// with the paste button, as a user would, and pairs once the paste
+    /// landed.
+    private func pair(_ app: XCUIApplication, _ pairing: String) {
         let open = app.buttons["Pair a machine"]
         XCTAssertTrue(open.waitForExistence(timeout: wait), "nothing is paired")
         open.tap()
         let field = app.textFields["Pairing code"]
         XCTAssertTrue(field.waitForExistence(timeout: wait), "the pairing sheet")
-        if pasting {
-            UIPasteboard.general.string = pairing
-            app.buttons["Paste"].tap()
-        } else {
-            field.tap()
-            field.typeText(pairing)
-        }
-        app.buttons["Pair"].tap()
+        UIPasteboard.general.string = pairing
+        app.buttons["Paste"].tap()
+        let pair = app.buttons["Pair"]
+        XCTAssertTrue(pair.wait(for: \.isEnabled, toEqual: true, timeout: wait), "the pasted string")
+        pair.tap()
     }
 
-    /// Opens machine `label`, from the session list.
+    /// Opens machine `label`, from the session list, once the pairing
+    /// sheet is gone: a tap while it slides away lands on nothing.
     private func openMachine(_ app: XCUIApplication, _ label: String) {
+        let sheet = app.navigationBars["Pair a machine"]
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: wait), "the pairing sheet closed")
         let machines = app.buttons["Machines"]
         XCTAssertTrue(machines.waitForExistence(timeout: wait), "the session list")
         machines.tap()
