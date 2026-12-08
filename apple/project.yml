@@ -28,7 +28,9 @@ targets:
   Rho:
     type: application
     platform: iOS
-    sources: [Rho/Sources]
+    # Resources holds the app icon and privacy manifest, apart from the
+    # screens' code.
+    sources: [Rho/Sources, Rho/Resources]
     dependencies:
       - package: RhoMobileCore
     preBuildScripts:
@@ -61,7 +63,14 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        # The app's only encryption is TLS to a bridge (rustls on ring) and
+        # the Keychain: standard algorithms, which need no export
+        # documentation outside France's App Store, so TestFlight asks
+        # nothing per build. Answer again before the App Store in France.
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         TARGETED_DEVICE_FAMILY: "1"
+        # TestFlight builds take the workflow's run number instead
+        # (.github/workflows/testflight.yml).
         CURRENT_PROJECT_VERSION: "1"
         MARKETING_VERSION: "0.1.0"
   # The core through its Swift bindings, without the app: no host app, so
