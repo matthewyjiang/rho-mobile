@@ -22,6 +22,7 @@ struct Mockup: Identifiable {
     }
 
     static let all: [Mockup] = pair + machines + list + session + approval + questions + devices + notification + connection
+        + pictures + markdown
 
     static func named(_ name: String) -> Mockup? { all.first { $0.id == name } }
 
@@ -204,6 +205,44 @@ struct Mockup: Identifiable {
     ]
 }
 
+extension Mockup {
+    // MARK: 10. Pictures
+
+    static let pictured = Route.session(Fixtures.pictured)
+
+    /// The sessions the picture and Markdown mockups open, finished.
+    static let media: @MainActor (Store) -> Void = { store in
+        store.rows += Fixtures.mediaRows
+        store.timelines[Fixtures.pictured] = Fixtures.picturedDone
+        store.timelines[Fixtures.notes] = Fixtures.notesDone
+        store.timelines[Fixtures.diagram] = Fixtures.diagramDone
+    }
+
+    /// The reply's chart, as the transcript names it.
+    static let chart = PictureKey(session: Fixtures.pictured, image: .file(entry: 2, src: "plot.png"))
+
+    static let pictures = [
+        // The prompt's screenshot, and the reply's chart and the file it
+        // names that isn't there.
+        Mockup(id: "10-pictures", path: [pictured], change: media),
+        // The turn's working open, with the image `read_file` returned.
+        Mockup(id: "10-pictures-tool", path: [pictured], seed: Seed(folds: Folds(open: [.turn(0), .step(1)])), change: media),
+        Mockup(id: "10-pictures-full", path: [pictured]) { store in
+            media(store)
+            store.pictures.viewing = Viewing(key: chart, name: "Latency by build")
+        },
+    ]
+
+    // MARK: 11. Markdown
+
+    static let markdown = [
+        // A heading, a list, a table, code, math and a quote.
+        Mockup(id: "11-markdown", path: [.session(Fixtures.notes)], change: media),
+        // An image, and a diagram, which shows as its code.
+        Mockup(id: "11-markdown-diagram", path: [.session(Fixtures.diagram)], change: media),
+    ]
+}
+
 /// The screens iOS draws, which the notification mockups compose.
 enum SystemScreen {
     case lockScreen, lockScreenActions, lockScreenSealed, banner
@@ -242,4 +281,6 @@ struct MockupHost: View {
 #Preview("Pair") { MockupHost(mockup: .named("01-pair-used")!) }
 #Preview("Machines") { MockupHost(mockup: .named("02-machines-states")!) }
 #Preview("Reconnecting") { MockupHost(mockup: .named("09-session-reconnecting")!) }
+#Preview("Pictures") { MockupHost(mockup: .named("10-pictures")!) }
+#Preview("Markdown") { MockupHost(mockup: .named("11-markdown")!) }
 #endif

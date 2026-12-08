@@ -1,0 +1,494 @@
+import ImageIO
+import RhoMobileCore
+import SwiftUI
+
+/// An image of a session, as a row names it (the core's `ImageRef`).
+struct PictureKey: Hashable, Sendable {
+    let session: SessionKey
+    let image: ImageRef
+}
+
+/// The images the transcript shows, fetched from the core as a row or a
+/// message's text asks for each, and decoded once to at most
+/// `thumbnailPixels` a side, never at full size. What was decoded stays in
+/// a cache that keeps to `cacheBytes` and lets go under memory pressure;
+/// why one couldn't be shown is kept until it is read again: a tap on it,
+/// or the end of its session's turn, which may have written it. The full
+/// screen view decodes its image larger, and lets go of it on close.
+@MainActor @Observable
+final class Pictures {
+    /// What a picture's fetch came to.
+    enum Load: Sendable {
+        case shown(Thumbnail)
+        /// It can't be shown, and why (the core's `ImageError.Refused`).
+        case refused(String)
+        /// It couldn't be fetched yet, and why: fetched again on a tap or
+        /// when its turn ends (`ImageError.Unread`).
+        case unread(String)
+    }
+
+    /// How a picture's last fetch went, without the picture: what VoiceOver
+    /// says of it.
+    enum Outcome: Hashable {
+        case shown
+        case refused(String)
+        case unread(String)
+    }
+
+    /// A picture a message's text names, with what it calls it: its alt
+    /// text, or its address.
+    struct Mention: Hashable {
+        let key: PictureKey
+        let name: String
+    }
+
+    /// The picture that shows full screen, if one does.
+    var viewing: Viewing?
+    /// How many times each session's unread pictures were asked for again:
+    /// its texts read theirs again when it changes.
+    private(set) var retries: [SessionKey: Int] = [:]
+    /// How each picture's last fetch went; none while it is fetched.
+    private(set) var outcomes: [PictureKey: Outcome] = [:]
+    /// The pictures messages' texts name, in the order they were asked for.
+    private(set) var mentions: [Mention] = []
+
+    @ObservationIgnored private let fetch: @Sendable (PictureKey) async throws -> Data
+    @ObservationIgnored private let thumbnails = NSCache<KeyBox, ThumbnailBox>()
+    @ObservationIgnored private var loading: [PictureKey: Task<Load, Never>] = [:]
+
+    /// The longest side a picture is decoded to in the transcript: the
+    /// widest iPhone's screen in pixels (440 pt at 3x), so it is sharp at
+    /// any width the transcript gives it.
+    nonisolated static let thumbnailPixels = 1320
+    /// The longest side the full screen view decodes to: rho-ui's
+    /// `MAX_SIDE`, what rho's own `read_file` decodes.
+    nonisolated static let fullPixels = 4096
+    /// The most the cache keeps decoded.
+    static let cacheBytes = 96 << 20
+
+    /// Pictures whose bytes `fetch` gives: the client's
+    /// (`Client.image`), or the mockups' fixtures.
+    init(fetch: @escaping @Sendable (PictureKey) async throws -> Data) {
+        self.fetch = fetch
+        thumbnails.totalCostLimit = Self.cacheBytes
+    }
+
+    /// The picture `key` names, `name` for one a message names, fetched
+    /// and decoded the first time it is asked for, or again once it was
+    /// unread and asked for again.
+    func load(_ key: PictureKey, name: String? = nil) async -> Load {
+        if let name, !mentions.contains(where: { $0.key == key }) {
+            mentions.append(Mention(key: key, name: name))
+        }
+        if let shown = thumbnails.object(forKey: KeyBox(key)) { return .shown(shown.thumbnail) }
+        switch outcomes[key] {
+        case let .refused(why)?: return .refused(why)
+        case let .unread(why)?: return .unread(why)
+        case .shown?, nil: break
+        }
+        if let task = loading[key] { return await task.value }
+        let fetch = fetch
+        let task = Task {
+            let load = await Self.read(key, fetch: fetch)
+            self.loading[key] = nil
+            switch load {
+            case let .shown(thumbnail):
+                self.thumbnails.setObject(ThumbnailBox(thumbnail), forKey: KeyBox(key), cost: thumbnail.cost)
+                self.outcomes[key] = .shown
+            case let .refused(why):
+                self.outcomes[key] = .refused(why)
+            case let .unread(why):
+                self.outcomes[key] = .unread(why)
+            }
+            return load
+        }
+        loading[key] = task
+        return await task.value
+    }
+
+    /// The decoded picture `key` names, if it is in the cache.
+    func cached(_ key: PictureKey) -> Thumbnail? {
+        thumbnails.object(forKey: KeyBox(key))?.thumbnail
+    }
+
+    /// The picture `key` names, decoded large for the full screen view; nil
+    /// if it can't be fetched now.
+    func full(_ key: PictureKey) async -> CGImage? {
+        guard let data = try? await fetch(key) else { return nil }
+        return await Task.detached(priority: .userInitiated) {
+            Self.decode(data, fitting: Self.fullPixels)
+        }.value?.image
+    }
+
+    /// What a tap on picture `key`, called `name` unless a text named it,
+    /// does: a shown one opens full screen, and one that couldn't be
+    /// fetched is fetched again.
+    func tapped(_ key: PictureKey, name: String = "Image") {
+        switch outcomes[key] {
+        case .shown?:
+            viewing = Viewing(key: key, name: mentions.first { $0.key == key }?.name ?? name)
+        case .unread?:
+            outcomes[key] = nil
+            retries[key.session, default: 0] += 1
+        case .refused?, nil:
+            break
+        }
+    }
+
+    /// The pictures message `entry` of `session` names.
+    func mentioned(in session: SessionKey, entry: UInt32) -> [Mention] {
+        mentions.filter { mention in
+            guard mention.key.session == session, case let .file(at, _) = mention.key.image else { return false }
+            return at == entry
+        }
+    }
+
+    /// Fetches again every picture of `session` that couldn't be fetched,
+    /// as when a turn that may have written it ended.
+    func retryUnread(in session: SessionKey) {
+        let unread = outcomes.keys.filter { key in
+            if key.session == session, case .unread = outcomes[key] { true } else { false }
+        }
+        guard !unread.isEmpty else { return }
+        for key in unread { outcomes[key] = nil }
+        retries[session, default: 0] += 1
+    }
+
+    /// Forgets session `session`'s pictures but those decoded, as when no
+    /// screen shows it.
+    func forget(_ session: SessionKey) {
+        outcomes = outcomes.filter { $0.key.session != session }
+        mentions.removeAll { $0.key.session == session }
+        retries[session] = nil
+    }
+
+    /// What `key` names as fetched now: decoded, or why not.
+    nonisolated private static func read(
+        _ key: PictureKey, fetch: @Sendable (PictureKey) async throws -> Data
+    ) async -> Load {
+        let data: Data
+        do {
+            data = try await fetch(key)
+        } catch let ImageError.Refused(message) {
+            return .refused(message)
+        } catch let ImageError.Unread(message) {
+            return .unread(message)
+        } catch {
+            return .unread(error.localizedDescription)
+        }
+        let decoded = await Task.detached(priority: .userInitiated) {
+            Self.decode(data, fitting: Self.thumbnailPixels)
+        }.value
+        return decoded.map(Load.shown) ?? .refused("It isn't an image this app shows.")
+    }
+
+    /// `data` decoded by ImageIO's thumbnailing, which reads only as much
+    /// of the image as a picture of at most `pixels` a side needs, never
+    /// the whole of a large one: turned as its EXIF says, and never
+    /// larger than it is.
+    nonisolated static func decode(_ data: Data, fitting pixels: Int) -> Thumbnail? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0
+        else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: min(pixels, max(width, height)),
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        // Turned a quarter, by its orientation, its sides swap.
+        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
+        let turned = (5 ... 8).contains(orientation)
+        return Thumbnail(image: image, pixels: CGSize(width: turned ? height : width, height: turned ? width : height))
+    }
+}
+
+/// A picture decoded to the size it shows, with the size it is.
+struct Thumbnail: @unchecked Sendable {
+    // CGImage is immutable, and safe to share across threads.
+    let image: CGImage
+    /// Its own size, in pixels, upright: what its shown size and its shape
+    /// come from.
+    let pixels: CGSize
+
+    var aspect: CGFloat { pixels.width / pixels.height }
+
+    /// What it takes decoded, for the cache.
+    var cost: Int { image.bytesPerRow * image.height }
+}
+
+/// The picture that shows full screen.
+struct Viewing: Identifiable, Hashable {
+    let key: PictureKey
+    /// Its alt text, or what it is.
+    let name: String
+
+    var id: PictureKey { key }
+}
+
+/// `PictureKey` as `NSCache` keys its objects.
+private final class KeyBox: NSObject {
+    let key: PictureKey
+
+    init(_ key: PictureKey) { self.key = key }
+
+    override var hash: Int { key.hashValue }
+
+    override func isEqual(_ object: Any?) -> Bool {
+        (object as? KeyBox)?.key == key
+    }
+}
+
+private final class ThumbnailBox {
+    let thumbnail: Thumbnail
+
+    init(_ thumbnail: Thumbnail) { self.thumbnail = thumbnail }
+}
+
+/// Where a session's pictures come from: the store's `Pictures`, for the
+/// session the transcript shows. None outside a transcript, where text
+/// shows no pictures.
+struct PictureSource {
+    let pictures: Pictures
+    let session: SessionKey
+
+    func key(_ image: ImageRef) -> PictureKey { PictureKey(session: session, image: image) }
+}
+
+extension EnvironmentValues {
+    @Entry var pictureSource: PictureSource?
+}
+
+// MARK: Pictures an entry holds
+
+/// The images an entry holds, a prompt's attachments or what a tool call
+/// returned, as rho-ui's desktop draws them: tiles of one height in a row,
+/// each opening full screen on a tap.
+struct PictureTiles: View {
+    let images: [ImageRef]
+    /// What each is to VoiceOver.
+    let label: String
+    var alignment: HorizontalAlignment = .leading
+    @Environment(\.pictureSource) private var source
+
+    var body: some View {
+        if let source, !images.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(images, id: \.self) { image in
+                        PictureTile(key: source.key(image), label: label, pictures: source.pictures)
+                    }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// One tile: the picture at the tiles' height, its shape kept; while it is
+/// fetched, a placeholder of the shape most screenshots have; and in its
+/// place, why it can't show.
+private struct PictureTile: View {
+    let key: PictureKey
+    let label: String
+    let pictures: Pictures
+    @State private var load: Pictures.Load?
+    /// rho-ui's `IMAGE_HEIGHT`: 10 rem, which a screenshot's layout reads
+    /// at.
+    @ScaledMetric(relativeTo: .body) private var height = 160.0
+
+    var body: some View {
+        Button {
+            pictures.tapped(key, name: label)
+        } label: {
+            switch load {
+            case let .shown(thumbnail)?:
+                Image(decorative: thumbnail.image, scale: 1)
+                    .resizable()
+                    .aspectRatio(thumbnail.aspect, contentMode: .fit)
+                    .frame(height: min(height, thumbnail.pixels.height))
+                    .clipShape(.rect(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
+            case let .refused(why)?, let .unread(why)?:
+                PictureProblem(name: label, why: why)
+                    .frame(width: height * 1.5, height: height)
+                    .background(.fill.quaternary, in: .rect(cornerRadius: 10))
+            case nil:
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(.fill.quaternary)
+                    .frame(width: height * 1.5, height: height)
+                    .overlay { ProgressView() }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityValue(accessibilityValue)
+        .accessibilityAddTraits(.isImage)
+        .task(id: TaskID(key: key, retries: pictures.retries[key.session] ?? 0)) {
+            load = await pictures.load(key)
+        }
+    }
+
+    private var accessibilityValue: String {
+        switch load {
+        case .shown?: ""
+        case let .refused(why)?, let .unread(why)?: why
+        case nil: "Loading"
+        }
+    }
+
+    /// What reads the tile again: its picture, or the session's pictures
+    /// asked for again.
+    private struct TaskID: Hashable {
+        let key: PictureKey
+        let retries: Int
+    }
+}
+
+/// A picture that can't be shown: its name and why, under rho-ui's
+/// "image off" icon.
+struct PictureProblem: View {
+    let name: String
+    let why: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "photo.badge.exclamationmark")
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.subheadline)
+                    .lineLimit(1)
+                Text(why)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: Full screen
+
+/// A picture full screen, decoded large: pinch or double-tap to zoom, drag
+/// to pan, Close to go back. It shows the transcript's decode at once, and
+/// the larger one once it is in.
+struct PictureViewer: View {
+    let viewing: Viewing
+    let pictures: Pictures
+    @Environment(\.dismiss) private var dismiss
+    @State private var full: CGImage?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if let image = full ?? pictures.cached(viewing.key)?.image {
+                    ZoomableImage(image: image)
+                        .ignoresSafeArea()
+                        .accessibilityElement()
+                        .accessibilityLabel(viewing.name)
+                        .accessibilityAddTraits(.isImage)
+                        .accessibilityIdentifier("Full screen picture")
+                } else {
+                    ProgressView()
+                }
+            }
+            .navigationTitle(viewing.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Close", systemImage: "xmark") { dismiss() }
+                }
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .task { full = await pictures.full(viewing.key) }
+    }
+}
+
+/// An image in a scroll view that zooms it: UIKit's own pinch, pan and
+/// bounce, which SwiftUI's scroll view doesn't offer, and a double tap that
+/// zooms to where it lands and back.
+private struct ZoomableImage: UIViewRepresentable {
+    let image: CGImage
+
+    func makeUIView(context _: Context) -> ZoomView { ZoomView() }
+
+    func updateUIView(_ view: ZoomView, context _: Context) { view.show(image) }
+}
+
+private final class ZoomView: UIScrollView, UIScrollViewDelegate {
+    private let imageView = UIImageView()
+    private var shown: CGImage?
+
+    init() {
+        super.init(frame: .zero)
+        delegate = self
+        minimumZoomScale = 1
+        maximumZoomScale = 8
+        showsVerticalScrollIndicator = false
+        showsHorizontalScrollIndicator = false
+        contentInsetAdjustmentBehavior = .never
+        decelerationRate = .fast
+        addSubview(imageView)
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped))
+        doubleTap.numberOfTapsRequired = 2
+        addGestureRecognizer(doubleTap)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError("not from a storyboard") }
+
+    func show(_ image: CGImage) {
+        guard image !== shown else { return }
+        shown = image
+        imageView.image = UIImage(cgImage: image)
+        setZoomScale(1, animated: false)
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // Unzoomed, the image fits the screen; zoomed, it keeps its frame.
+        if zoomScale == minimumZoomScale, let image = imageView.image, image.size.width > 0, image.size.height > 0 {
+            let scale = min(bounds.width / image.size.width, bounds.height / image.size.height)
+            let fitted = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            imageView.frame = CGRect(origin: .zero, size: fitted)
+            contentSize = fitted
+        }
+        center()
+    }
+
+    func viewForZooming(in _: UIScrollView) -> UIView? { imageView }
+
+    func scrollViewDidZoom(_: UIScrollView) { center() }
+
+    /// Centers the image while it is smaller than the screen.
+    private func center() {
+        let x = max(0, (bounds.width - contentSize.width) / 2)
+        let y = max(0, (bounds.height - contentSize.height) / 2)
+        contentInset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
+    }
+
+    @objc private func doubleTapped(_ tap: UITapGestureRecognizer) {
+        if zoomScale > minimumZoomScale {
+            setZoomScale(minimumZoomScale, animated: true)
+        } else {
+            let at = tap.location(in: imageView)
+            let scale: CGFloat = 3
+            let size = CGSize(width: bounds.width / scale, height: bounds.height / scale)
+            zoom(to: CGRect(x: at.x - size.width / 2, y: at.y - size.height / 2, width: size.width, height: size.height), animated: true)
+        }
+    }
+}

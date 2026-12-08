@@ -54,6 +54,26 @@ extension XCTestCase {
         XCTAssertTrue(sheet.waitForNonExistence(timeout: wait), "the pairing sheet closed")
     }
 
+    /// Opens the session titled `title` from the session list.
+    func openSession(_ app: XCUIApplication, titled title: String) {
+        pairingClosed(app)
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: wait), "\(title) is listed: \(app.debugDescription)")
+        row.tap()
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: wait), "the session opened")
+    }
+
+    /// Types `text` in the composer and sends it.
+    func send(_ app: XCUIApplication, _ text: String) {
+        let composer = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: wait), "the composer")
+        composer.tap()
+        composer.typeText(text)
+        let send = app.buttons["Send"]
+        XCTAssertTrue(send.isEnabled, "connected, it sends")
+        send.tap()
+    }
+
     /// Waits for `condition`, which the fake machine answers, to hold.
     func eventually(_ what: String, _ condition: () -> Bool) {
         let deadline = Date.now.addingTimeInterval(wait)

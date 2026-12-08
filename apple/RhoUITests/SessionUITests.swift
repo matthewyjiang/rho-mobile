@@ -64,24 +64,4 @@ final class SessionUITests: XCTestCase {
             XCTAssertEqual(fake.followers(session: "s1"), 1, "followed again")
         }
     }
-
-    /// Opens the session titled `title` from the session list.
-    private func openSession(_ app: XCUIApplication, titled title: String) {
-        pairingClosed(app)
-        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: wait), "\(title) is listed: \(app.debugDescription)")
-        row.tap()
-        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: wait), "the session opened")
-    }
-
-    /// Types `text` in the composer and sends it.
-    private func send(_ app: XCUIApplication, _ text: String) {
-        let composer = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
-        XCTAssertTrue(composer.waitForExistence(timeout: wait), "the composer")
-        composer.tap()
-        composer.typeText(text)
-        let send = app.buttons["Send"]
-        XCTAssertTrue(send.isEnabled, "connected, it sends")
-        send.tap()
-    }
 }

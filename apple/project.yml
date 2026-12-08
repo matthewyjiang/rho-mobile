@@ -24,6 +24,11 @@ settings:
 packages:
   RhoMobileCore:
     path: RhoMobileCore
+  # Markdown: tables, code, math and images (MIT; its dependencies' and
+  # fonts' licenses are listed in the PR that added it).
+  Textual:
+    url: https://github.com/gonzalezreal/textual
+    exactVersion: 0.5.0
 targets:
   Rho:
     type: application
@@ -31,6 +36,7 @@ targets:
     sources: [Rho/Sources]
     dependencies:
       - package: RhoMobileCore
+      - package: Textual
     preBuildScripts:
       # A core built with --test-support carries FakeMachine, which no build
       # the app ships may (AGENTS.md); both builds write the same package.

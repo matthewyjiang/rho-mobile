@@ -1,50 +1,364 @@
+import RhoMobileCore
 import SwiftUI
+import Textual
 
-/// Markdown as the transcript shows it: inline styles, and fenced code as
-/// a block that scrolls sideways. Interim until M5 picks a renderer.
+/// Markdown as the transcript shows it, through Textual: headings, lists,
+/// quotes, tables and code blocks that scroll sideways, math, and images,
+/// drawn as rho-ui's desktop draws a message (GitHub's shapes, its heading
+/// sizes) in the app's colors and text sizes. A message's images come from
+/// its session's machine (`Pictures`), each where its text names it; a tap
+/// opens one full screen, and VoiceOver reads each by its alt text.
 struct Markdown: View {
     let text: String
+    /// The message it is, whose images it shows; nil for text that shows
+    /// none, as a request's.
+    var entry: UInt32?
+    @Environment(\.pictureSource) private var source
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(Self.blocks(text).enumerated()), id: \.offset) { _, block in
-                switch block {
-                case let .prose(prose):
-                    Text(Self.inline(prose))
-                        .textSelection(.enabled)
-                case let .code(code):
-                    ScrollView(.horizontal) {
-                        Text(code)
-                            .font(.subheadline.monospaced())
-                            .padding(12)
-                    }
-                    .background(.fill.quaternary, in: .rect(cornerRadius: 10))
+        StructuredText(text, parser: MessageParser())
+            .textual.structuredTextStyle(RhoMarkdownStyle())
+            .textual.textSelection(.enabled)
+            .textual.imageAttachmentLoader(PictureLoader(source: source, entry: entry))
+            .environment(\.openURL, OpenURLAction { url in
+                guard let src = PictureLink.src(of: url) else { return .systemAction }
+                if let key = key(src) { source?.pictures.tapped(key) }
+                return .handled
+            })
+            // Its pictures read again once its session's unread ones are
+            // asked for again.
+            .id(source.map { $0.pictures.retries[$0.session] ?? 0 })
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(entry == nil ? "" : "Message")
+            .background(alignment: .bottom) {
+                if let source, let entry {
+                    PictureMentions(pictures: source.pictures, mentions: source.pictures.mentioned(in: source.session, entry: entry))
                 }
             }
-        }
     }
 
-    enum Block { case prose(String), code(String) }
+    private func key(_ src: String) -> PictureKey? {
+        guard let source, let entry else { return nil }
+        return source.key(.file(entry: entry, src: src))
+    }
+}
 
-    static func blocks(_ text: String) -> [Block] {
-        text.components(separatedBy: "```").enumerated().compactMap { index, part in
-            if index.isMultiple(of: 2) {
-                let prose = part.trimmingCharacters(in: .whitespacesAndNewlines)
-                return prose.isEmpty ? nil : .prose(prose)
+// MARK: Parsing
+
+/// Markdown as rho's messages write it, read by Textual's own parser, with
+/// `$…$` math, and each image a link to itself (`PictureLink`), so a tap
+/// opens it: Textual draws an image where taps don't reach, and opens the
+/// link under it.
+@MainActor
+struct MessageParser: MarkupParser {
+    func attributedString(for input: String) throws -> AttributedString {
+        var parsed = try AttributedStringMarkdownParser(baseURL: nil, syntaxExtensions: [.math])
+            .attributedString(for: input)
+        let pictures = parsed.runs.compactMap { run -> (Range<AttributedString.Index>, URL)? in
+            guard let url = run.imageURL, run.link == nil else { return nil }
+            return (run.range, url)
+        }
+        for (range, url) in pictures {
+            parsed[range].link = PictureLink.url(src: url.absoluteString)
+        }
+        return parsed
+    }
+}
+
+/// The link a message's image carries: its address as the text wrote it.
+enum PictureLink {
+    static let scheme = "rho-picture"
+
+    static func url(src: String) -> URL? {
+        var components = URLComponents()
+        components.scheme = scheme
+        components.path = "picture"
+        components.queryItems = [URLQueryItem(name: "src", value: src)]
+        return components.url
+    }
+
+    /// The address `url` links to, if it is a picture's link.
+    static func src(of url: URL) -> String? {
+        guard url.scheme == scheme else { return nil }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "src" }?.value
+    }
+}
+
+// MARK: Images
+
+/// Loads a message's images for Textual: each from `Pictures`, decoded to
+/// the screen's size, or in its place why it can't show. Outside a
+/// transcript nothing loads, and the image's alt text shows.
+struct PictureLoader: AttachmentLoader {
+    let source: PictureSource?
+    let entry: UInt32?
+
+    func attachment(for url: URL, text: String, environment _: ColorEnvironmentValues) async throws -> AnyAttachment {
+        guard let source, let entry else { throw CancellationError() }
+        let src = url.absoluteString
+        let name = text.isEmpty ? src : text
+        let key = source.key(.file(entry: entry, src: src))
+        switch await source.pictures.load(key, name: name) {
+        case let .shown(thumbnail):
+            return AnyAttachment(PictureAttachment(key: key, name: name, thumbnail: thumbnail))
+        case let .refused(why), let .unread(why):
+            // As the desktop words it: the address, then why.
+            return AnyAttachment(MissingPicture(key: key, name: name, detail: "\(src) · \(why)"))
+        }
+    }
+}
+
+/// A message's image, at its own size in pixels, as the desktop draws one,
+/// but no wider than the text and no taller than 24 rem (rho-ui's
+/// `MAX_HEIGHT_REMS`, 384 pt at the default text size), its shape kept.
+struct PictureAttachment: Attachment {
+    let key: PictureKey
+    let name: String
+    let thumbnail: Thumbnail
+
+    var description: String { name }
+
+    var body: some View {
+        // Textual draws this into the place it sized, scaled from the
+        // decode's own size: the corners scale with it.
+        Image(decorative: thumbnail.image, scale: 1)
+            .resizable()
+            .clipShape(.rect(cornerRadius: CGFloat(thumbnail.image.width) * 0.02))
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, in environment: TextEnvironmentValues) -> CGSize {
+        let tallest = PictureMetrics.scaled(384, for: environment.dynamicTypeSize)
+        var width = min(thumbnail.pixels.width, tallest * thumbnail.aspect)
+        if let proposed = proposal.width { width = min(width, proposed) }
+        return CGSize(width: width, height: width / thumbnail.aspect)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.key == rhs.key }
+
+    func hash(into hasher: inout Hasher) { hasher.combine(key) }
+}
+
+/// What shows in place of a message's image that can't: its name, and its
+/// address and why, on a card of one size for its text size, as Textual
+/// sizes an attachment before it draws it. A tap on one that couldn't be
+/// fetched yet fetches it again.
+struct MissingPicture: Attachment {
+    let key: PictureKey
+    let name: String
+    let detail: String
+
+    var description: String { name }
+
+    var body: some View {
+        MissingPictureCard(name: name, detail: detail)
+    }
+
+    func sizeThatFits(_: ProposedViewSize, in environment: TextEnvironmentValues) -> CGSize {
+        PictureMetrics.missingCard(environment.dynamicTypeSize)
+    }
+}
+
+private struct MissingPictureCard: View {
+    let name: String
+    let detail: String
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let card = PictureMetrics.missingCard(size)
+        PictureProblem(name: name, why: detail)
+            .frame(width: card.width, height: card.height)
+            .background(.fill.quaternary, in: .rect(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
+    }
+}
+
+/// The sizes a message's image takes, at a text size: Textual asks for
+/// them away from the view that draws it.
+enum PictureMetrics {
+    /// `points` at the default text size, scaled as body text is at `size`.
+    static func scaled(_ points: CGFloat, for size: DynamicTypeSize) -> CGFloat {
+        UIFontMetrics(forTextStyle: .body).scaledValue(for: points, compatibleWith: traits(size))
+    }
+
+    /// The card a missing image shows: as wide as an iPhone's text column
+    /// is at least, and tall enough for its two lines.
+    static func missingCard(_ size: DynamicTypeSize) -> CGSize {
+        let line = { (style: UIFont.TextStyle) in
+            UIFont.preferredFont(forTextStyle: style, compatibleWith: traits(size)).lineHeight
+        }
+        return CGSize(width: 320, height: (24 + line(.subheadline) + 2 + line(.footnote)).rounded(.up))
+    }
+
+    private static func traits(_ size: DynamicTypeSize) -> UITraitCollection {
+        UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+    }
+}
+
+/// What VoiceOver reads of the images a message names, which Textual draws
+/// where it reaches none: each by its alt text, with why it can't show, and
+/// opening it full screen.
+// Textual: attachments draw in a Canvas, which neither VoiceOver nor a tap
+// reaches; a tap reaches them through `PictureLink`.
+private struct PictureMentions: View {
+    let pictures: Pictures
+    let mentions: [Pictures.Mention]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(mentions, id: \.self) { mention in
+                Color.clear
+                    .frame(height: 1)
+                    .accessibilityElement()
+                    .accessibilityLabel(mention.name)
+                    .accessibilityValue(value(mention.key))
+                    .accessibilityAddTraits([.isImage, .isButton])
+                    .accessibilityIdentifier("Picture")
+                    .accessibilityAction { pictures.tapped(mention.key) }
             }
-            // The fence's first line names the language.
-            let code = part.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
-            return .code(code.count > 1 ? String(code[1]).trimmingCharacters(in: .newlines) : part)
         }
     }
 
-    static func inline(_ prose: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        var text = (try? AttributedString(markdown: prose, options: options)) ?? AttributedString(prose)
-        for run in text.runs where run.inlinePresentationIntent?.contains(.code) == true {
-            text[run.range].font = .body.monospaced()
-            text[run.range].backgroundColor = Color(uiColor: .tertiarySystemFill)
+    private func value(_ key: PictureKey) -> String {
+        switch pictures.outcomes[key] {
+        case .shown?: ""
+        case let .refused(why)?, let .unread(why)?: why
+        case nil: "Loading"
         }
-        return text
+    }
+}
+
+// MARK: Style
+
+/// rho-ui's message style (its `transcript.rs` `message_style` over GPUI
+/// Kit's GitHub-like text view) in the app's colors: GitHub's blocks, with
+/// the desktop's heading sizes, and code in the transcript's own boxes.
+struct RhoMarkdownStyle: StructuredText.Style {
+    let inlineStyle = InlineStyle()
+        .code(.monospaced, .fontScale(0.9), .backgroundColor(Color(uiColor: .tertiarySystemFill)))
+        .strong(.fontWeight(.semibold))
+        .link(.foregroundColor(.rhoAccent))
+    let headingStyle = RhoHeadingStyle()
+    let paragraphStyle = RhoParagraphStyle()
+    let blockQuoteStyle = RhoBlockQuoteStyle()
+    let codeBlockStyle = RhoCodeBlockStyle()
+    let listItemStyle = StructuredText.DefaultListItemStyle.default
+    let unorderedListMarker = StructuredText.HierarchicalSymbolListMarker.hierarchical(.disc, .circle, .square)
+    let orderedListMarker = StructuredText.DecimalListMarker.decimal
+    let tableStyle = RhoTableStyle()
+    let tableCellStyle = RhoTableCellStyle()
+    let thematicBreakStyle = RhoThematicBreakStyle()
+}
+
+/// The desktop's heading sizes, which follow GitHub's a step larger below
+/// `#` (rho-ui's `heading_scale`), semibold.
+struct RhoHeadingStyle: StructuredText.HeadingStyle {
+    private static let scales: [CGFloat] = [2, 1.6, 1.3, 1.15, 1, 0.9]
+
+    func makeBody(configuration: Configuration) -> some View {
+        let level = min(max(configuration.headingLevel, 1), 6)
+        configuration.label
+            .textual.fontScale(Self.scales[level - 1])
+            .textual.lineSpacing(.fontScaled(0.125))
+            .textual.blockSpacing(.fontScaled(top: 1.2, bottom: 0.5))
+            .fontWeight(.semibold)
+            .foregroundStyle(level == 6 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A paragraph, as far from the next block as the transcript's rows are
+/// apart.
+struct RhoParagraphStyle: StructuredText.ParagraphStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .textual.lineSpacing(.fontScaled(0.2))
+            .textual.blockSpacing(.fontScaled(top: 0, bottom: 0.6))
+    }
+}
+
+/// A quote: GitHub's rule down its side, its text muted.
+struct RhoBlockQuoteStyle: StructuredText.BlockQuoteStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 0) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(.separator)
+                .textual.frame(width: .fontScaled(0.2))
+            configuration.label
+                .foregroundStyle(.secondary)
+                .textual.padding(.horizontal, .fontScaled(0.8))
+        }
+        .textual.blockSpacing(.fontScaled(top: 0, bottom: 0.6))
+    }
+}
+
+/// Code, as the transcript's output boxes draw it: monospaced, a size
+/// down, in a rounded box that scrolls sideways, with syntax colors; a
+/// long press copies it. A ```mermaid fence shows as its code, as the
+/// desktop shows a diagram it can't draw.
+// rho-ui-core: diagrams. rho-ui draws a mermaid fence (pele in QuickJS,
+// RaTeX, resvg: source and theme to SVG); once rho-ui-core does, the app
+// shows its picture here.
+struct RhoCodeBlockStyle: StructuredText.CodeBlockStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Overflow {
+            configuration.label
+                .textual.lineSpacing(.fontScaled(0.25))
+                .textual.fontScale(0.88)
+                .fixedSize(horizontal: false, vertical: true)
+                .monospaced()
+                .padding(12)
+        }
+        .background(.fill.quaternary, in: .rect(cornerRadius: 10))
+        .contextMenu {
+            Button("Copy", systemImage: "doc.on.doc") { configuration.codeBlock.copyToPasteboard() }
+        }
+        .textual.blockSpacing(.fontScaled(top: 0, bottom: 0.6))
+    }
+}
+
+/// A table: GitHub's grid, its header row semibold and every other row
+/// shaded, in the platform's separator and fill colors; a wide one scrolls
+/// sideways.
+struct RhoTableStyle: StructuredText.TableStyle {
+    private static let rule: CGFloat = 1
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .textual.tableCellSpacing(horizontal: Self.rule, vertical: Self.rule)
+            .textual.tableBackground { layout in
+                Canvas { context, _ in
+                    for row in layout.rowIndices.dropFirst() where row.isMultiple(of: 2) {
+                        context.fill(Path(layout.rowBounds(row).integral), with: .color(Color(uiColor: .quaternarySystemFill)))
+                    }
+                }
+            }
+            .textual.tableOverlay { layout in
+                Canvas { context, _ in
+                    for divider in layout.dividers() {
+                        context.fill(Path(divider), with: .color(Color(uiColor: .separator)))
+                    }
+                }
+            }
+            .padding(Self.rule)
+            .overlay(Rectangle().strokeBorder(.separator, lineWidth: Self.rule))
+            .textual.blockSpacing(.fontScaled(top: 0, bottom: 0.6))
+    }
+}
+
+struct RhoTableCellStyle: StructuredText.TableCellStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .fontWeight(configuration.row == 0 ? .semibold : .regular)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .textual.lineSpacing(.fontScaled(0.2))
+    }
+}
+
+struct RhoThematicBreakStyle: StructuredText.ThematicBreakStyle {
+    func makeBody(configuration _: Configuration) -> some View {
+        Divider()
+            .textual.blockSpacing(.fontScaled(top: 0.6, bottom: 1.2))
     }
 }

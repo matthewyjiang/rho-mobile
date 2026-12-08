@@ -56,15 +56,22 @@ struct TranscriptView: View {
 
     @ViewBuilder private func row(_ ix: Int) -> some View {
         switch timeline.rows[ix] {
-        case let .user(_, text):
-            Markdown(text: text)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(.fill.secondary, in: .rect(cornerRadius: 18))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.leading, 48)
-        case let .agent(_, text):
-            Markdown(text: text)
+        case let .user(entry, text, images):
+            // Its images in a row against its edge, above its text, as the
+            // desktop draws a prompt's attachments.
+            VStack(alignment: .trailing, spacing: 6) {
+                PictureTiles(images: images, label: "Attached image", alignment: .trailing)
+                if !text.isEmpty {
+                    Markdown(text: text, entry: entry)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(.fill.secondary, in: .rect(cornerRadius: 18))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 48)
+        case let .agent(entry, text):
+            Markdown(text: text, entry: entry)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case let .notice(_, title, description):
             if !title.isEmpty || description != nil {

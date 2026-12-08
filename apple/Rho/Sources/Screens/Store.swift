@@ -65,6 +65,8 @@ final class Store {
     /// Whether a session's requests show, to answer: the mockups' do; the
     /// live app's don't until M6 sends the answers.
     let offersAnswers: Bool
+    /// The images the sessions' transcripts show.
+    let pictures: Pictures
     /// The app's client; none for the mockups, whose fixtures stand still.
     @ObservationIgnored private var client: Client?
     /// The sessions the screens show, each followed while its machine is
@@ -85,6 +87,7 @@ final class Store {
         devices: [String: [PairedDevice]] = [:],
         pairings: [String: PairingCode] = [:],
         clock: Date? = nil,
+        pictures: Pictures = Pictures { _ in throw CancellationError() },
         offersDevices: Bool,
         offersAnswers: Bool
     ) {
@@ -96,6 +99,7 @@ final class Store {
         self.devices = devices
         self.pairings = pairings
         self.clock = clock
+        self.pictures = pictures
         self.offersDevices = offersDevices
         self.offersAnswers = offersAnswers
     }
@@ -103,8 +107,11 @@ final class Store {
     /// The app's store: the machines paired before, each connecting with
     /// its token from the Keychain, and the client's events feeding it.
     static func live() -> Store {
-        let store = Store(offersDevices: false, offersAnswers: false)
         let client = Client()
+        let pictures = Pictures { key in
+            try await client.image(machine: key.session.machine, session: key.session.id, image: key.image)
+        }
+        let store = Store(pictures: pictures, offersDevices: false, offersAnswers: false)
         store.client = client
         store.hold = BackgroundHold(client: client) { [weak store] in
             store?.machines.allSatisfy { $0.state.isSuspended || $0.state.isFailed } ?? true
@@ -157,7 +164,11 @@ final class Store {
                 if let whole = try? client?.timeline(machine: machine, session: session) { timelines[key] = whole }
             }
         case let .turnChanged(machine, session, state):
-            timelines[SessionKey(machine: machine, id: session)]?.state = state
+            let key = SessionKey(machine: machine, id: session)
+            timelines[key]?.state = state
+            // A turn that ended may have written the files its pictures
+            // name.
+            if state.runningTurn == nil { pictures.retryUnread(in: key) }
         case let .inputAsked(machine, session, input):
             timelines[SessionKey(machine: machine, id: session)]?.inputs.append(input)
         case let .inputResolved(machine, session, input):
@@ -233,6 +244,7 @@ final class Store {
         watched.remove(key)
         timelines[key] = nil
         detached[key] = nil
+        pictures.forget(key)
         if following.remove(key) != nil { detach(key) }
     }
 
