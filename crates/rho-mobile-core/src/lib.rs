@@ -14,7 +14,7 @@ mod client;
 mod event;
 mod link;
 mod pairing;
-pub mod session_list;
+mod session_list;
 mod snapshot;
 #[cfg(feature = "test-support")]
 mod testing;
@@ -26,12 +26,16 @@ pub use client::{Client, InputReply, Machine, PromptKey};
 pub use event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume};
 pub use pairing::{pair, PairFailure, PairedMachine};
 /// rho-ui-core's own, which the app sees as they are (`event.rs`,
-/// `timeline.rs`).
+/// `session_list.rs`, `timeline.rs`).
 pub use rho_ui_core::{
+    session_list::{shelf::Shelf, StreamKind},
     BridgeRefusal, CertificateProblem, ConnectionFailure, KeychainError, Lead, OutputKind,
     RestartCost, RetryReason, Summary, ToolFact, ToolKind,
 };
-pub use session_list::{Activity, SessionRow};
+pub use session_list::{
+    ListFold, ListItem, ListLine, ListRow, ListSection, ListToggle, Mark, MarkKind, SectionHeader,
+    SessionListing,
+};
 pub use snapshot::{
     InputForm, InputOption, InputPrompt, OptionKind, QuestionOption, QuestionPrompt, TextBox,
 };

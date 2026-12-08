@@ -28,7 +28,7 @@ struct Mockup: Identifiable {
     // MARK: 1. Pair
 
     static let pairingCode = Fixtures.pairing().pairing
-    static let nothingPaired: @MainActor (Store) -> Void = { $0.machines = []; $0.rows = [] }
+    static let nothingPaired: @MainActor (Store) -> Void = { $0.machines = []; $0.list = .empty }
 
     static let pair = [
         Mockup(id: "01-pair-empty", seed: Seed(sheet: .pairMachine(PairView.Start())), change: nothingPaired),
@@ -76,8 +76,16 @@ struct Mockup: Identifiable {
 
     static let list = [
         Mockup(id: "03-list"),
-        Mockup(id: "03-list-filtered", seed: Seed(machineFilter: Fixtures.workstation)),
-        Mockup(id: "03-list-empty") { $0.rows = [] },
+        // The leads' cards folded under their header, which says what waits.
+        Mockup(id: "03-list-leads-folded") { $0.list = Fixtures.list(.init(leadsFolded: true)) },
+        // The Snoozed and Settled shelves opened, the settled one paged, on
+        // a quiet day.
+        Mockup(id: "03-list-shelves") { $0.list = Fixtures.list(.init(shelvesOpen: true, quiet: true)) },
+        // Kept to one machine, in the core: its leads and sessions alone.
+        Mockup(id: "03-list-filtered", seed: Seed(machineFilter: Fixtures.workstation)) {
+            $0.list = Fixtures.list(.init(only: Fixtures.workstation))
+        },
+        Mockup(id: "03-list-empty") { $0.list = .empty },
         Mockup(id: "03-list-no-machines", change: nothingPaired),
         Mockup(id: "03-list-offline") { store in
             store.machines[0].state = .reconnecting

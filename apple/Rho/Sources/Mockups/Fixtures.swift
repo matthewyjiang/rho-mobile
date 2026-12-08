@@ -22,25 +22,6 @@ enum Fixtures {
     static let tally = SessionKey(machine: workstation, id: "s-tally")
     static let tool = SessionKey(machine: workstation, id: "s-tool")
 
-    static func rows() -> [SessionRow] {
-        func row(_ key: SessionKey, _ cwd: String, _ title: String?, _ activity: Activity, ago minutes: Int64) -> SessionRow {
-            SessionRow(machine: key.machine, id: key.id, title: title, cwd: cwd, activity: activity, updated: t - minutes * 60)
-        }
-        return [
-            row(flaky, "/home/mjiang/rho-ui", "Fix the flaky reconnect test", .needsYou, ago: 1),
-            row(blog, "/home/m/blog", "Add estimated reading time to post titles", .needsYou, ago: 4),
-            row(tally, "/home/mjiang/tally", "Sort tally ties alphabetically and add a test", .working, ago: 0),
-            row(SessionKey(machine: workstation, id: "s-list"), "/home/mjiang/rho-ui", "Move the session list model into rho-ui-core", .working, ago: 2),
-            row(SessionKey(machine: devbox, id: "s-waitfor"), "/home/m/waitfor", "Clarify and simplify parse_duration parsing", .idle, ago: 33),
-            row(SessionKey(machine: workstation, id: "s-csv"), "/home/mjiang/csvpeek", "Add --columns option to csvpeek", .idle, ago: 34),
-            row(SessionKey(machine: devbox, id: "s-dot"), "/home/m/dotfiles", "Add git branch to tmux status bar", .idle, ago: 48),
-            row(tool, "/home/mjiang/tool", "Set up the new tool", .needsYou, ago: 6),
-            row(SessionKey(machine: workstation, id: "s-mobile"), "/home/mjiang/rho-mobile", "Mock the iPhone screens", .idle, ago: 130),
-            row(SessionKey(machine: workstation, id: "s-new"), "/home/mjiang/tally", nil, .idle, ago: 60 * 26),
-        ]
-        .sorted { ($0.activity.rank, -$0.updated) < ($1.activity.rank, -$1.updated) }
-    }
-
     // MARK: Timelines
 
     /// A finished turn and a running one: the fix, its test, and the
@@ -302,7 +283,7 @@ enum Fixtures {
     @MainActor static func store() -> Store {
         Store(
             machines: machines,
-            rows: rows(),
+            list: list(),
             timelines: timelines,
             devices: devices(),
             pairings: [workstation: pairing()],
@@ -425,14 +406,4 @@ extension Fixtures {
     }
 }
 
-private extension Activity {
-    /// The core's order (`session_list::rank`).
-    var rank: Int {
-        switch self {
-        case .needsYou: 0
-        case .working: 1
-        case .idle: 2
-        }
-    }
-}
 #endif

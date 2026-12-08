@@ -10,7 +10,8 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
     future::Future,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, Weak},
+    time::Duration,
 };
 
 use rho_ui_core::{
@@ -26,7 +27,7 @@ use crate::{
     event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume},
     link::{self, Command},
     lock,
-    session_list::{self, ListRead, MachineList, SessionRow},
+    session_list::{self, Freshness, ListToggle, Read, SessionListing, Sessions},
     snapshot::InputPrompt,
     timeline::{SessionTimeline, TurnState},
     transcript::Transcript,
@@ -180,9 +181,11 @@ impl Client {
             machines: Mutex::new(Machines {
                 events: Events(sender),
                 entries: BTreeMap::new(),
+                sessions: Sessions::default(),
             }),
             timing: Mutex::new(link::Timing::default()),
         });
+        runtime.spawn(tick(Arc::downgrade(&inner)));
         Self {
             inner,
             events: AsyncMutex::new(events),
@@ -233,9 +236,29 @@ impl Client {
         }
     }
 
-    /// The session list as it stands, every machine's, ranked.
-    pub fn sessions(&self) -> Vec<SessionRow> {
-        lock(&self.inner.machines).rows()
+    /// The session list as it stands, every machine's.
+    pub fn sessions(&self) -> SessionListing {
+        lock(&self.inner.machines).sessions.listing().clone()
+    }
+
+    /// Opens, folds or pages what `toggle` names in the session list, which
+    /// comes again as [`ClientEvent::SessionsChanged`]. The folds last as
+    /// long as the client.
+    pub fn toggle(&self, toggle: &ListToggle) {
+        self.inner.change_list(|sessions| sessions.toggle(toggle));
+    }
+
+    /// Keeps the session list to the sessions whose title, or a project
+    /// they work in, holds `query`; empty searches for nothing.
+    pub fn search(&self, query: &str) {
+        self.inner.change_list(|sessions| sessions.search(query));
+    }
+
+    /// Keeps the session list to machine `machine`'s sessions, or with
+    /// `None`, lists every machine's. The app owns the choice: it lasts
+    /// until the app makes another, the machine's removal included.
+    pub fn filter(&self, machine: Option<String>) {
+        self.inner.change_list(|sessions| sessions.keep_to(machine));
     }
 
     /// Dials every machine again at once, as the app does when it comes to
@@ -443,7 +466,7 @@ impl Client {
             id.to_owned(),
             Entry {
                 link: machine,
-                list: MachineList::default(),
+                freshness: Freshness::default(),
             },
         );
         drop(machines);
@@ -496,6 +519,22 @@ fn answer_for(form: &Form, reply: InputReply) -> Result<Answer, ClientError> {
     }
 }
 
+/// How often the session list is rebuilt with nothing read: shelves place
+/// sessions by how long they have been quiet and when a snooze wakes, so
+/// time alone moves them.
+// rho-ui-core: rho-ui's sidebar keeps this tick (`sidebar.rs` `TICK`).
+const LIST_TICK: Duration = Duration::from_secs(30);
+
+/// Rebuilds the session list every [`LIST_TICK`], as long as the client
+/// lasts, sending it when time moved a session.
+async fn tick(inner: Weak<Inner>) {
+    loop {
+        tokio::time::sleep(LIST_TICK).await;
+        let Some(inner) = inner.upgrade() else { return };
+        lock(&inner.machines).emit_list();
+    }
+}
+
 /// What the client's background work shares.
 pub(crate) struct Inner {
     handle: tokio::runtime::Handle,
@@ -515,48 +554,37 @@ impl Events {
     }
 }
 
-/// Every machine, and its part of the session list, whose events go out
-/// under this lock. Taken before a machine's own state lock, never while
-/// that is held.
+/// Every machine, and the session list of all of them, whose events go
+/// out under this lock. Taken before a machine's own state lock, never
+/// while that is held.
 struct Machines {
     events: Events,
     entries: BTreeMap<String, Entry>,
+    sessions: Sessions,
 }
 
-/// One machine, and its part of the session list.
+/// One machine, and whether its part of the session list is current.
 struct Entry {
     link: Arc<MachineLink>,
-    list: MachineList,
+    freshness: Freshness,
 }
 
 impl Machines {
-    /// Every machine's rows, ranked.
-    fn rows(&self) -> Vec<SessionRow> {
-        let mut rows: Vec<SessionRow> = self
-            .entries
-            .values()
-            .flat_map(|entry| entry.list.rows().iter().cloned())
-            .collect();
-        session_list::rank(&mut rows);
-        rows
-    }
-
-    /// Forgets machine `id`, and tells the app what that changes of the
-    /// list. Its link tells the app nothing more; [`MachineLink::retire`]
-    /// it once this lock is released.
+    /// Forgets machine `id`, with its sessions, and tells the app what that
+    /// changes of the list. Its link tells the app nothing more;
+    /// [`MachineLink::retire`] it once this lock is released.
     fn remove(&mut self, id: &str) -> Option<Arc<MachineLink>> {
-        let Entry { link, list } = self.entries.remove(id)?;
+        let Entry { link, freshness } = self.entries.remove(id)?;
         link.silence();
-        if list.is_stale() {
+        if freshness.is_stale() {
             // A machine of this ID connected again starts afresh.
             self.events.send(ClientEvent::SessionListState {
                 machine: id.to_owned(),
                 state: ListState::Current,
             });
         }
-        if !list.rows().is_empty() {
-            self.emit_rows();
-        }
+        self.sessions.remove_machine(id);
+        self.emit_list();
         Some(link)
     }
 
@@ -565,10 +593,12 @@ impl Machines {
         Events(self.events.0.clone())
     }
 
-    /// Sends the whole list.
-    fn emit_rows(&self) {
-        self.events
-            .send(ClientEvent::SessionsChanged { rows: self.rows() });
+    /// Rebuilds the list, and sends it whole if it changed.
+    fn emit_list(&mut self) {
+        let machines = self.entries.keys().map(String::as_str);
+        if let Some(list) = self.sessions.rebuild(machines) {
+            self.events.send(ClientEvent::SessionsChanged { list });
+        }
     }
 }
 
@@ -588,6 +618,14 @@ impl Inner {
             .collect()
     }
 
+    /// Changes the session list with `change`, and sends it if that
+    /// changed what it shows.
+    fn change_list(&self, change: impl FnOnce(&mut Sessions)) {
+        let mut machines = lock(&self.machines);
+        change(&mut machines.sessions);
+        machines.emit_list();
+    }
+
     fn machine(&self, id: &str) -> Result<Arc<MachineLink>, ClientError> {
         lock(&self.machines)
             .entries
@@ -598,10 +636,10 @@ impl Inner {
             })
     }
 
-    /// Takes a read of `machine`'s list, as [`MachineList::read`] does,
-    /// and tells the app what changed. Nothing, for a machine removed or
-    /// replaced meanwhile.
-    fn list_read(&self, machine: &Arc<MachineLink>, read: Result<Vec<SessionRow>, String>) {
+    /// Takes a read of `machine`'s daemon, or why it failed, which keeps
+    /// the list as last read, and tells the app what changed. Nothing, for
+    /// a machine removed or replaced meanwhile.
+    fn list_read(&self, machine: &Arc<MachineLink>, read: Result<Read, String>) {
         let mut machines = lock(&self.machines);
         let Some(entry) = machines
             .entries
@@ -610,15 +648,16 @@ impl Inner {
         else {
             return;
         };
-        let ListRead { rows, state } = entry.list.read(read);
-        if let Some(state) = state {
+        let failed = read.as_ref().err().cloned();
+        if let Some(state) = entry.freshness.read(failed) {
             machines.events.send(ClientEvent::SessionListState {
                 machine: machine.id.clone(),
                 state,
             });
         }
-        if rows {
-            machines.emit_rows();
+        if let Ok(read) = read {
+            machines.sessions.read(&machine.id, read);
+            machines.emit_list();
         }
     }
 }
@@ -784,7 +823,7 @@ impl MachineLink {
         });
         futures::future::join(
             futures::future::join_all(attaches),
-            session_list::follow(&daemon, &machine.id, |read| {
+            session_list::follow(&daemon, |read| {
                 inner.list_read(&machine, read);
             }),
         )

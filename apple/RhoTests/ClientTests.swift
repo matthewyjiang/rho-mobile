@@ -18,9 +18,9 @@ final class ClientTests: XCTestCase {
         let client = Client()
         try client.connect(machine: fake.machine(id: "devbox"))
 
-        let rows = await until(client, "a session list") { event -> [SessionRow]? in
-            guard case let .sessionsChanged(rows) = event, !rows.isEmpty else { return nil }
-            return rows
+        let rows = await until(client, "a session list") { event -> [ListRow]? in
+            guard case let .sessionsChanged(list) = event, !list.rows.isEmpty else { return nil }
+            return list.rows
         }
         XCTAssertTrue(rows.contains { $0.id == "s1" && $0.machine == "devbox" }, "\(rows)")
 

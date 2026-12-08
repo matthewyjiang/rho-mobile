@@ -1,0 +1,633 @@
+//! The session list as the app takes it: records of rho-ui-core's
+//! [`SessionList`] laid out in sections ([`SessionListing`]), and the
+//! conversion that lays it out.
+
+use std::collections::HashMap;
+
+use rho_ui_core::{
+    session_list::{
+        shelf::{self, Shelf},
+        Family, Fold, Item, LeadsLine, Named, Phase, Row, SessionList, Status, StreamKind,
+        SHELF_PAGE,
+    },
+    Kind, RunEnd, SessionKey,
+};
+
+/// The session list as the app draws it: its sections, in order, and the
+/// sessions their lines point at.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct SessionListing {
+    /// What the list shows, top to bottom, as rho-ui's sidebar lays it
+    /// out: the leads' cards, the active sessions, then each shelf.
+    pub sections: Vec<ListSection>,
+    /// Every listed session, whatever the search, the filter and the folds
+    /// show, but the subagents the list hides: [`ListItem`]s point into
+    /// it.
+    pub rows: Vec<ListRow>,
+}
+
+/// One part of the list: a lead's card, under the leads' header if it is
+/// the first; the active sessions, under theirs when leads come before
+/// them; or a shelf.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ListSection {
+    /// Which part, the same from one listing to the next: `leads` for the
+    /// first card, `lead-<machine>/<session>` for each other, `sessions`
+    /// for the active sessions with or without their header,
+    /// `shelf-snoozed`, `shelf-settled`.
+    pub id: String,
+    /// What heads it, if anything.
+    pub header: Option<SectionHeader>,
+    /// What it shows, in order.
+    pub lines: Vec<ListLine>,
+}
+
+/// What heads a section.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SectionHeader {
+    /// The header over the active leads, which come first; it folds their
+    /// cards.
+    Leads {
+        /// The leads the search and the filter show.
+        count: u32,
+        /// Those whose family waits for the person.
+        waiting: u32,
+        /// The others whose own turn ended since a person last saw it.
+        done: u32,
+        /// Whether their cards show.
+        fold: ListFold,
+        /// What a tap on it toggles.
+        toggle: ListToggle,
+    },
+    /// The header over the active sessions that follow the leads.
+    Sessions,
+    /// A shelf's header: it opens and folds the shelf.
+    Shelf {
+        /// Which.
+        shelf: Shelf,
+        /// What it says, as rho-ui-core's `Shelf::label` words it.
+        label: String,
+        /// The families on it the search and the filter show.
+        count: u32,
+        /// Whether it shows its sessions.
+        fold: ListFold,
+        /// What a tap on it toggles.
+        toggle: ListToggle,
+    },
+}
+
+/// One line of a section, under an ID that stays as the list changes.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ListLine {
+    /// Unique in the listing: what it is, and the session it is of.
+    pub id: String,
+    /// What it shows.
+    pub item: ListItem,
+}
+
+/// One session in the list.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ListRow {
+    /// The machine it runs on, as the app named it in
+    /// [`crate::Machine::id`].
+    pub machine: String,
+    /// The session's ID on that machine's daemon.
+    pub id: String,
+    /// rho's title for it, or until it has one, "Untitled".
+    pub title: String,
+    /// The title as a child's line and a workstream show it, without the
+    /// Markdown a first prompt may open with.
+    pub plain_title: String,
+    /// The projects it works in, by folder name: its own folder, or a
+    /// lead's projects; none for a lead given none.
+    pub projects: Vec<String>,
+    /// What it is doing, as its row says it at its right; `None` when the
+    /// row says only its age.
+    pub status: Option<Mark>,
+    /// The person pinned it: it stays on top of the active list.
+    pub pinned: bool,
+    /// When a snoozed session wakes, or woke, in Unix seconds.
+    pub wakes: Option<i64>,
+    /// Under a session that started it, it is settled or snoozed apart
+    /// from that one's family: its line is muted.
+    pub away: bool,
+    /// rho or the person marked it Done, and nothing ran since: as a
+    /// workstream, its line is muted.
+    pub finished: bool,
+    /// When it last changed, in Unix seconds.
+    pub updated: i64,
+}
+
+/// What a row or a workstream says it is doing: a kind for its icon and
+/// color, and the desktop's word for it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Mark {
+    /// Which, for its icon and color.
+    pub kind: MarkKind,
+    /// As rho-ui says it: "Needs you", "Queued · 2 ahead", "Failed".
+    pub word: String,
+}
+
+/// What a [`Mark`] says, as rho-ui draws it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum MarkKind {
+    /// It, or a session under it, waits for the person.
+    NeedsYou,
+    /// Its runtime couldn't restore the conversation.
+    CantRestore,
+    /// A turn runs.
+    Working,
+    /// It asks the session that started it.
+    Asking,
+    /// No turn runs, but background work it waits on does.
+    Waiting,
+    /// It waits for a slot in a concurrency budget.
+    Queued,
+    /// Its agent watches a pull request.
+    Watching,
+    /// Its turn ended since a person last saw it; or a workstream rho or
+    /// the person marked Done.
+    Done,
+    /// A subagent's run finished by itself.
+    Finished,
+    /// A subagent's run failed.
+    Failed,
+    /// Someone stopped a subagent's run.
+    Stopped,
+    /// A worker's pull request merged.
+    Merged,
+    /// An open pull request's checks fail.
+    CiFailing,
+    /// An open pull request's checks run.
+    CiRunning,
+    /// Open pull requests' checks pass.
+    CiPassed,
+    /// A worker's pull request is a draft.
+    Draft,
+    /// A worker's pull request closed unmerged.
+    Closed,
+    /// A pull request is open, with no checks to say.
+    Open,
+    /// Nothing runs, and nothing else says anything.
+    Idle,
+}
+
+/// Whether a fold, a shelf or the leads show what they hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ListFold {
+    /// The person opened it.
+    Open,
+    /// Folded: a tap opens it.
+    Closed,
+    /// Held open by the search or the filter: a tap can't close it.
+    Held,
+}
+
+/// What a line shows, as rho-ui's sidebar has it (rho-ui-core's
+/// `session_list::Item`). `row`, `lead` and `starter` index
+/// [`SessionListing::rows`].
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ListItem {
+    /// An active lead's own row, atop its card.
+    Lead {
+        /// The lead.
+        row: u32,
+    },
+    /// In a lead's card, a request under it that waits on the person.
+    /// Tapping it opens the asking session.
+    Ask {
+        /// The asking session.
+        row: u32,
+        /// The request, as the daemon numbered it.
+        input: u64,
+        /// What it asks, as the agent wrote it.
+        question: String,
+    },
+    /// In a lead's card, a workstream: a session the lead started.
+    Stream {
+        /// The workstream's session.
+        row: u32,
+        /// An orchestrator over workers, or a worker on its own.
+        kind: StreamKind,
+        /// What it comes to, with its workers.
+        mark: Mark,
+    },
+    /// In a lead's card, the line over its finished workstreams, which
+    /// follow it as [`ListItem::Stream`]s while it shows them.
+    LeadDone {
+        /// How many it holds.
+        count: u32,
+        /// Whether they show.
+        fold: ListFold,
+        /// What a tap on it toggles.
+        toggle: ListToggle,
+    },
+    /// An active session, drawn in full.
+    Session {
+        /// The session.
+        row: u32,
+    },
+    /// Under a session that started others: what they come to, and
+    /// whether they show under it as [`ListItem::Child`] or
+    /// [`ListItem::Shelved`].
+    Fold {
+        /// Every one that shows.
+        agents: u32,
+        /// Those that wait for the person.
+        waiting: u32,
+        /// Those that are Done.
+        done: u32,
+        /// Those that work.
+        working: u32,
+        /// Whether they show.
+        fold: ListFold,
+        /// What a tap on it toggles.
+        toggle: ListToggle,
+    },
+    /// A session another started, under its fold, on one line.
+    Child {
+        /// The session.
+        row: u32,
+    },
+    /// The line over the sessions of an active family settled or snoozed
+    /// on their own, which follow it as [`ListItem::Child`] while open.
+    Settled {
+        /// How many it holds.
+        count: u32,
+        /// Whether they show.
+        fold: ListFold,
+        /// What a tap on it toggles.
+        toggle: ListToggle,
+    },
+    /// A snoozed or settled session, on one line.
+    Shelved {
+        /// The session.
+        row: u32,
+        /// Under its starter's fold, so indented as a child is.
+        nested: bool,
+    },
+    /// Under an open shelf that holds sessions back: shows `count` more.
+    More {
+        /// How many the next page adds.
+        count: u32,
+        /// What a tap on it toggles.
+        toggle: ListToggle,
+    },
+}
+
+/// What a tap on the list opens, folds or pages.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ListToggle {
+    /// The leads' cards, under their header.
+    Leads,
+    /// The fold under a session that started others.
+    Fold {
+        /// The starter's machine.
+        machine: String,
+        /// The starter.
+        session: String,
+    },
+    /// The settled line of a starter's fold, or a lead's done line.
+    Settled {
+        /// The starter's machine.
+        machine: String,
+        /// The starter, or the lead.
+        session: String,
+    },
+    /// A shelf, by its header.
+    Shelf {
+        /// Which.
+        shelf: Shelf,
+    },
+    /// A shelf's next page.
+    More {
+        /// Which.
+        shelf: Shelf,
+    },
+}
+
+/// rho-ui-core's, which the app sees as it is.
+#[uniffi::remote(Enum)]
+pub enum Shelf {
+    /// The active list, which shows each session in full.
+    Active,
+    /// Snoozed until a time.
+    Snoozed,
+    /// Settled, by the person's mark or a long quiet.
+    Settled,
+}
+
+/// rho-ui-core's, which the app sees as it is.
+#[uniffi::remote(Enum)]
+pub enum StreamKind {
+    /// An orchestrator, which starts a worker per pull request; or any
+    /// session the lead started that started others.
+    Orchestrator,
+    /// A worker the lead started itself, for one pull request.
+    Worker,
+}
+
+/// `list`'s sections and rows as the app takes them.
+pub(super) fn listing<'a>(
+    list: &SessionList,
+    named: impl Fn(Kind, Option<usize>, &[usize]) -> Named<'a>,
+) -> SessionListing {
+    let mut index: HashMap<&SessionKey, u32> = HashMap::new();
+    let rows = list
+        .rows()
+        .enumerate()
+        .map(|(ix, row)| {
+            index.insert(&row.id, count(ix));
+            list_row(row, &named)
+        })
+        .collect();
+    let at = |ix: usize| {
+        let at = index.get(&list.row_at(ix).id).copied();
+        debug_assert!(at.is_some(), "the list points at a row it hides");
+        at
+    };
+    SessionListing {
+        sections: sections(list, &at),
+        rows,
+    }
+}
+
+/// `list`'s items in sections, by where its headers and cards begin; see
+/// [`ListSection`]. The leads' header heads the first card.
+fn sections(list: &SessionList, at: &impl Fn(usize) -> Option<u32>) -> Vec<ListSection> {
+    fn start(sections: &mut Vec<ListSection>, id: String, header: Option<SectionHeader>) {
+        sections.push(ListSection {
+            id,
+            header,
+            lines: Vec::new(),
+        });
+    }
+    let mut sections: Vec<ListSection> = Vec::new();
+    // Whether the last section takes the next line: not after a card's end.
+    let mut open = false;
+    for &item in list.items() {
+        let header = match item {
+            Item::Leads(line) => Some(("leads".to_owned(), leads_header(line))),
+            Item::Sessions => Some(("sessions".to_owned(), SectionHeader::Sessions)),
+            Item::Header(shelf) => Some((
+                format!("shelf-{}", shelf.label().to_lowercase()),
+                SectionHeader::Shelf {
+                    shelf,
+                    label: shelf.label().to_owned(),
+                    count: count(list.count(shelf)),
+                    fold: if list.is_open(shelf) {
+                        ListFold::Open
+                    } else {
+                        ListFold::Closed
+                    },
+                    toggle: ListToggle::Shelf { shelf },
+                },
+            )),
+            _ => None,
+        };
+        if let Some((id, header)) = header {
+            start(&mut sections, id, Some(header));
+            open = true;
+            continue;
+        }
+        if item == Item::LeadEnd {
+            open = false;
+            continue;
+        }
+        let Some(line) = line(list, item, at) else {
+            continue;
+        };
+        let first_card = |sections: &[ListSection]| {
+            sections
+                .last()
+                .is_some_and(|last| last.id == "leads" && last.lines.is_empty())
+        };
+        if matches!(item, Item::Lead(_)) {
+            if !(open && first_card(&sections)) {
+                start(&mut sections, line.id.clone(), None);
+            }
+        } else if !open {
+            start(&mut sections, "sessions".to_owned(), None);
+        }
+        open = true;
+        if let Some(last) = sections.last_mut() {
+            last.lines.push(line);
+        }
+    }
+    sections
+}
+
+fn leads_header(line: LeadsLine) -> SectionHeader {
+    SectionHeader::Leads {
+        count: count(line.count),
+        waiting: count(line.waiting),
+        done: count(line.done),
+        fold: list_fold(line.fold),
+        toggle: ListToggle::Leads,
+    }
+}
+
+fn list_fold(fold: Fold) -> ListFold {
+    match fold {
+        Fold::Open => ListFold::Open,
+        Fold::Closed => ListFold::Closed,
+        Fold::Showing => ListFold::Held,
+    }
+}
+
+fn list_row<'a>(row: &Row, named: &impl Fn(Kind, Option<usize>, &[usize]) -> Named<'a>) -> ListRow {
+    let mut projects: Vec<String> = Vec::new();
+    for (name, _) in named(row.kind, Some(row.workspace), &row.added) {
+        // Two checkouts of one project are one project.
+        if !projects.iter().any(|known| known == name) {
+            projects.push(name.to_owned());
+        }
+    }
+    ListRow {
+        machine: row.id.machine.as_str().to_owned(),
+        id: row.id.id.as_str().to_owned(),
+        title: row.title().to_string(),
+        plain_title: row.display_title().to_string(),
+        projects,
+        status: row.status().map(status_mark),
+        pinned: row.pinned.is_some(),
+        wakes: shelf::wakes(row.mark),
+        away: row.away(),
+        finished: row.finished(),
+        updated: row.updated,
+    }
+}
+
+/// A line's item `item`, its rows by `at`, under its ID; `None` for an
+/// item that heads or ends a section, and for what the phone never lists:
+/// drafts, which it makes none of, and the gap the desktop stretches above
+/// the shelves.
+fn line(list: &SessionList, item: Item, at: &impl Fn(usize) -> Option<u32>) -> Option<ListLine> {
+    let key = |ix: usize| {
+        let id = &list.row_at(ix).id;
+        format!("{}/{}", id.machine, id.id.as_str())
+    };
+    let (id, item) = match item {
+        Item::Draft(_)
+        | Item::Gap
+        | Item::Leads(_)
+        | Item::Sessions
+        | Item::Header(_)
+        | Item::LeadEnd => return None,
+        Item::Lead(ix) => (format!("lead-{}", key(ix)), ListItem::Lead { row: at(ix)? }),
+        Item::Ask(line) => {
+            let request = list.row_at(line.row).asks.get(line.ask);
+            debug_assert!(request.is_some(), "an ask the row has");
+            let request = request?;
+            let input = request.id().as_u64();
+            (
+                format!("ask-{}-{input}", key(line.row)),
+                ListItem::Ask {
+                    row: at(line.row)?,
+                    input,
+                    question: request.title().to_owned(),
+                },
+            )
+        }
+        Item::Stream(ix) => {
+            let stream = list.stream_at(ix);
+            // rho-ui-core: a workstream's workers show nowhere, as rho-ui
+            // lists them in its orchestrator's Agents tab, which the phone
+            // has none of yet; the one that asks shows under its Ask.
+            // With no pull request read (see `rebuild`), how
+            // far a workstream got ("2 of 4 merged") would always read
+            // none merged, so only what it does shows.
+            let phase = list.rollup(stream, |_| None).phase;
+            (
+                format!("stream-{}", key(stream.row)),
+                ListItem::Stream {
+                    row: at(stream.row)?,
+                    kind: stream.kind,
+                    mark: phase_mark(phase),
+                },
+            )
+        }
+        Item::LeadDone(line) => (
+            format!("done-{}", key(line.lead)),
+            ListItem::LeadDone {
+                count: count(line.count),
+                fold: list_fold(line.fold),
+                toggle: settled_toggle(list, line.lead),
+            },
+        ),
+        Item::Session(ix) => (
+            format!("session-{}", key(ix)),
+            ListItem::Session { row: at(ix)? },
+        ),
+        Item::Fold(line) => (
+            format!("fold-{}", key(line.starter)),
+            ListItem::Fold {
+                agents: count(line.counts.agents),
+                waiting: count(line.counts.waiting),
+                done: count(line.counts.done),
+                working: count(line.counts.working),
+                fold: list_fold(line.fold),
+                toggle: ListToggle::Fold {
+                    machine: machine_of(list, line.starter),
+                    session: session_of(list, line.starter),
+                },
+            },
+        ),
+        Item::Child(ix) => (
+            format!("child-{}", key(ix)),
+            ListItem::Child { row: at(ix)? },
+        ),
+        Item::Settled(line) => (
+            format!("settled-{}", key(line.starter)),
+            ListItem::Settled {
+                count: count(line.count),
+                fold: if line.open {
+                    ListFold::Open
+                } else {
+                    ListFold::Closed
+                },
+                toggle: settled_toggle(list, line.starter),
+            },
+        ),
+        Item::Shelved(ix) => (
+            format!("shelved-{}", key(ix)),
+            ListItem::Shelved {
+                row: at(ix)?,
+                nested: matches!(list.row_at(ix).family, Family::Started { .. }),
+            },
+        ),
+        Item::More(shelf) => (
+            format!("more-{}", shelf.label().to_lowercase()),
+            ListItem::More {
+                count: count(list.held_back(shelf).min(SHELF_PAGE)),
+                toggle: ListToggle::More { shelf },
+            },
+        ),
+    };
+    Some(ListLine { id, item })
+}
+
+/// The toggle of the settled line of row `ix`'s fold, or of its card's
+/// done line if it is a lead.
+fn settled_toggle(list: &SessionList, ix: usize) -> ListToggle {
+    ListToggle::Settled {
+        machine: machine_of(list, ix),
+        session: session_of(list, ix),
+    }
+}
+
+fn machine_of(list: &SessionList, ix: usize) -> String {
+    list.row_at(ix).id.machine.to_string()
+}
+
+fn session_of(list: &SessionList, ix: usize) -> String {
+    list.row_at(ix).id.id.as_str().to_owned()
+}
+
+fn status_mark(status: Status) -> Mark {
+    let kind = match status {
+        Status::Working(_) => MarkKind::Working,
+        Status::NeedsYou(_) => MarkKind::NeedsYou,
+        Status::Asking => MarkKind::Asking,
+        Status::Background => MarkKind::Waiting,
+        Status::Watching => MarkKind::Watching,
+        Status::Done => MarkKind::Done,
+        Status::CantRestore => MarkKind::CantRestore,
+        Status::Queued(_) => MarkKind::Queued,
+        Status::Ended(RunEnd::Done) => MarkKind::Finished,
+        Status::Ended(RunEnd::Failed) => MarkKind::Failed,
+        Status::Ended(RunEnd::Stopped) => MarkKind::Stopped,
+    };
+    Mark {
+        kind,
+        word: status.word().to_string(),
+    }
+}
+
+fn phase_mark(phase: Phase) -> Mark {
+    let kind = match phase {
+        Phase::NeedsYou => MarkKind::NeedsYou,
+        Phase::CantRestore => MarkKind::CantRestore,
+        Phase::Done => MarkKind::Done,
+        Phase::Merged => MarkKind::Merged,
+        Phase::Working => MarkKind::Working,
+        Phase::Asking => MarkKind::Asking,
+        Phase::Queued(_) => MarkKind::Queued,
+        Phase::CiFailing => MarkKind::CiFailing,
+        Phase::CiRunning => MarkKind::CiRunning,
+        Phase::CiPassed => MarkKind::CiPassed,
+        Phase::Draft => MarkKind::Draft,
+        Phase::Closed => MarkKind::Closed,
+        Phase::Open => MarkKind::Open,
+        Phase::Idle => MarkKind::Idle,
+    };
+    Mark {
+        kind,
+        word: phase.word(),
+    }
+}
+
+/// A count for the app, which no list comes near overflowing.
+fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}

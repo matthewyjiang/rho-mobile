@@ -7,7 +7,7 @@ use rho_ui_core::{
 };
 
 use crate::{
-    session_list::SessionRow,
+    session_list::SessionListing,
     snapshot::InputPrompt,
     timeline::{SessionTimeline, TimelineChange, TurnState},
 };
@@ -22,20 +22,20 @@ pub enum ClientEvent {
         /// Where its connection is now.
         state: ConnectionState,
     },
-    /// The session list changed: every machine's rows, ranked
-    /// ([`crate::session_list::rank`]).
+    /// The session list changed: every machine's, laid out as rho-ui's
+    /// sidebar lays it out.
     SessionsChanged {
-        /// All of them, in order.
-        rows: Vec<SessionRow>,
+        /// The list, whole.
+        list: SessionListing,
     },
-    /// Whether a machine's rows in the session list are as its daemon has
-    /// them: told when that changes. A read that failed keeps the rows
+    /// Whether a machine's sessions in the session list are as its daemon
+    /// has them: told when that changes. A read that failed keeps them as
     /// last read. A machine added starts current, and one removed
     /// while stale is told current.
     SessionListState {
         /// The machine.
         machine: String,
-        /// Whether its rows are current.
+        /// Whether its sessions are current.
         state: ListState,
     },
     /// An attached session's whole timeline, once an attach's replay
@@ -102,12 +102,12 @@ pub enum ClientEvent {
     },
 }
 
-/// Whether a machine's rows in the session list are current.
+/// Whether a machine's sessions in the session list are current.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ListState {
     /// They are as the daemon last said, and follow what it says.
     Current,
-    /// Reading the list failed: the rows stand as last read, and it is read
+    /// Reading the list failed: its sessions stand as last read, and it is read
     /// again shortly.
     Stale {
         /// Why, in rho's words.

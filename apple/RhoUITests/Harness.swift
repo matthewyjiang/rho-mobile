@@ -73,10 +73,15 @@ extension XCTestCase {
         return app
     }
 
-    /// Opens the session titled `title` from the session list.
+    /// Opens the session titled `title` from the session list, opening the
+    /// Settled shelf if it is there: the fake daemon's sessions have been
+    /// quiet since January, so they settled on their own.
     func openSession(_ app: XCUIApplication, titled title: String) {
         pairingClosed(app)
+        let settled = app.buttons["shelf-settled"]
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+        eventually("\(title) or the Settled shelf is listed") { row.exists || settled.exists }
+        if !row.exists { settled.tap() }
         XCTAssertTrue(row.waitForExistence(timeout: wait), "\(title) is listed: \(app.debugDescription)")
         row.tap()
         XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: wait), "the session opened")

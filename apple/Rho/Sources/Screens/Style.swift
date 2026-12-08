@@ -10,6 +10,8 @@ extension Color {
     static let rhoNeedsYou = Color(light: 0xA8700F, dark: 0xDDA552)
     static let rhoSuccess = Color(light: 0x2B8659, dark: 0x5CB88A)
     static let rhoDanger = Color(light: 0xCC4436, dark: 0xEC6B5E)
+    /// What the desktop marks work under way with.
+    static let rhoBlue = Color(light: 0x3D63C8, dark: 0x7D9DE4)
 
     init(light: UInt32, dark: UInt32) {
         self.init(uiColor: UIColor { traits in
@@ -94,14 +96,15 @@ private extension UIColor {
     }
 }
 
-extension SessionRow {
-    /// The folder's last part, which names the project as the desktop does.
-    var project: String { cwd.split(separator: "/").last.map(String.init) ?? cwd }
-}
-
 /// How long ago, as the desktop's list says it: "now", "33m", "4h", "2d".
 func shortAge(_ unixSeconds: Int64, now: Date) -> String {
-    let seconds = max(0, Int64(now.timeIntervalSince1970) - unixSeconds)
+    shortSpan(Int64(now.timeIntervalSince1970) - unixSeconds)
+}
+
+/// A span of `seconds` as the desktop's list says it: "now", "33m", "4h",
+/// "2d", "3w".
+func shortSpan(_ seconds: Int64) -> String {
+    let seconds = max(0, seconds)
     switch seconds {
     case ..<60: return "now"
     case ..<3600: return "\(seconds / 60)m"

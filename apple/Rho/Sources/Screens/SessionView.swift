@@ -42,7 +42,7 @@ struct SessionView: View {
         focusComposer = seed.focusComposer
     }
 
-    private var row: SessionRow? { store.row(key) }
+    private var row: ListRow? { store.row(key) }
     /// Nil until the client attached it.
     private var timeline: SessionTimeline? { store.timelines[key] }
     private var machine: MachineSummary? { store.machine(key.machine) }
@@ -179,7 +179,7 @@ struct SessionView: View {
     private var subtitle: String {
         guard let row else { return "" }
         let label = store.machines.count > 1 ? machine?.label : nil
-        return [row.project, label].compactMap(\.self).joined(separator: " · ")
+        return (row.projects + [label].compactMap(\.self)).joined(separator: " · ")
     }
 
     private var composer: some View {
