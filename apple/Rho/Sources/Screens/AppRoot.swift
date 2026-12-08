@@ -19,7 +19,7 @@ struct AppRoot: View {
     var body: some View {
         NavigationStack(path: $path) {
             let root = seeded == nil ? seed : Seed()
-            SessionListView(filter: root.machineFilter, pairing: root.pairing)
+            SessionListView(filter: root.machineFilter, pairing: root.pairing, starting: root.starting)
                 .navigationDestination(for: Route.self) { route in
                     screen(route, seed: route == seeded ? seed : Seed())
                 }

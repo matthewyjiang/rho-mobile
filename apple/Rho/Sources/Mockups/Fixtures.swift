@@ -281,7 +281,7 @@ enum Fixtures {
 
     /// The store with everything in it.
     @MainActor static func store() -> Store {
-        Store(
+        let store = Store(
             machines: machines,
             list: list(),
             timelines: timelines,
@@ -290,6 +290,9 @@ enum Fixtures {
             clock: now,
             offersDevices: true
         )
+        store.startFixtures = [workstation: startChoices, devbox: startChoices]
+        store.folderFixtures = folders
+        return store
     }
 }
 

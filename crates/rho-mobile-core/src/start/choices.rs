@@ -1,0 +1,300 @@
+//! What a machine offers a new session or lead ([`StartChoices`]): the
+//! projects it may work in, the most recently used first, as rho-ui's
+//! project picker orders them, and the runtimes that may run it, each with
+//! its models.
+
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+use rho_ui_core::{
+    Daemon, FsListing, Host, Kind, ModelChoice, Runtime, RuntimeModels, SessionSummary,
+};
+
+use super::{host_error, path_text};
+use crate::event::ClientError;
+
+/// What a new session or lead on a machine may start with.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct StartChoices {
+    /// The projects a session may start in and a lead may work in, the
+    /// most recently used first, then those found in the rho home's
+    /// `projects`, by name.
+    pub projects: Vec<Project>,
+    /// What may run a new session, rho's own loop first.
+    pub runtimes: Vec<RuntimeChoice>,
+    /// The machine's home folder, which `~` names and browsing its folders
+    /// starts from; `None` from a rho before 3.11, which reads no folders
+    /// for the app and makes no lead's.
+    pub home: Option<String>,
+}
+
+/// A project of a machine: a folder, and for a git repository, its main
+/// checkout, which a session in one of its worktrees counts for.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Project {
+    /// Its folder.
+    pub path: String,
+    /// Its folder's name.
+    pub name: String,
+    /// Whether it is a git repository, so a session may start in a new
+    /// worktree of it. Unknown, and so offered, on a rho before 3.11.
+    pub git: bool,
+    /// When a session last worked in it, in Unix seconds; `None` for one
+    /// no session worked in yet.
+    pub used: Option<i64>,
+}
+
+/// A runtime a new session may run on.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct RuntimeChoice {
+    /// Which it is.
+    pub runtime: Runtime,
+    /// Its name, as rho-ui names it: "Rho", "Claude Code", "Antigravity".
+    pub label: String,
+    /// Why the machine can't run a session on it, in its daemon's words;
+    /// `None` when it can.
+    pub unavailable: Option<String>,
+    /// The models a session on it may switch to before its first prompt,
+    /// as far as the daemon knows them; a session on it opens on its
+    /// default without one.
+    pub models: Vec<ModelPick>,
+    /// The label of the model a session on it opens on, when the daemon
+    /// says; for rho's own loop, the model its config names, which it
+    /// doesn't.
+    pub default_model: Option<String>,
+}
+
+/// A model a session may run on.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, uniffi::Record)]
+pub struct ModelPick {
+    /// Its provider, such as `anthropic`.
+    pub provider: String,
+    /// Its ID with the provider.
+    pub model: String,
+    /// What a picker shows, unique among its runtime's.
+    pub label: String,
+}
+
+/// Reads what `daemon`'s machine offers.
+pub(super) async fn read(daemon: &Daemon) -> Result<StartChoices, ClientError> {
+    let saved = async { Ok::<_, ClientError>(daemon.list_sessions().await?) };
+    let (saved, runtimes) = futures::future::try_join(saved, runtimes(daemon)).await?;
+    let Some(host) = daemon.host() else {
+        return Ok(StartChoices {
+            projects: folders_of(&saved),
+            runtimes,
+            home: None,
+        });
+    };
+    let info = host.info().await.map_err(host_error)?;
+    let rho_home = Path::new(info.rho_home.as_str());
+    Ok(StartChoices {
+        projects: projects(host, rho_home, &saved).await?,
+        runtimes,
+        home: Some(info.home.as_str().to_owned()),
+    })
+}
+
+/// The runtimes a new session may run on, rho's own first, each with its
+/// models, as rho-ui's model picker offers them; rho's own alone on a
+/// daemon before rho 3.10.
+async fn runtimes(daemon: &Daemon) -> Result<Vec<RuntimeChoice>, ClientError> {
+    let Some(listed) = daemon.list_runtimes().await? else {
+        return Ok(vec![rho(daemon).await]);
+    };
+    let mut runtimes = Vec::with_capacity(listed.len());
+    for info in listed {
+        let runtime = info.runtime();
+        let unavailable = info.unavailable().map(str::to_owned);
+        let choice = match info.models() {
+            RuntimeModels::Session => RuntimeChoice {
+                unavailable,
+                ..rho(daemon).await
+            },
+            RuntimeModels::Listed { models, default } => RuntimeChoice {
+                runtime,
+                label: runtime.label().to_owned(),
+                unavailable,
+                default_model: (models.iter())
+                    .find(|choice| choice.model() == default)
+                    .map(|choice| choice.label().to_owned()),
+                models: models.iter().map(pick).collect(),
+            },
+            RuntimeModels::Unlisted => RuntimeChoice {
+                runtime,
+                label: runtime.label().to_owned(),
+                unavailable,
+                models: Vec::new(),
+                default_model: None,
+            },
+        };
+        runtimes.push(choice);
+    }
+    Ok(runtimes)
+}
+
+/// rho's own loop, with the models a session on it may switch to, the
+/// person's favorites first. A list that fails leaves it with its default
+/// alone.
+// rho-ui-core: rho-ui's draft opens its session at once and offers what
+// its options list, the model rho's config names checked; the phone opens
+// none before its first prompt, so it lists `rho/model/list` and names the
+// config's model "Default".
+async fn rho(daemon: &Daemon) -> RuntimeChoice {
+    let models = daemon.list_models().await.unwrap_or_default();
+    RuntimeChoice {
+        runtime: Runtime::Rho,
+        label: Runtime::Rho.label().to_owned(),
+        unavailable: None,
+        models: models.iter().map(pick).collect(),
+        default_model: None,
+    }
+}
+
+fn pick(choice: &ModelChoice) -> ModelPick {
+    ModelPick {
+        provider: choice.model().provider().to_owned(),
+        model: choice.model().model().to_owned(),
+        label: choice.label().to_owned(),
+    }
+}
+
+/// The projects on the machine `host` reaches, whose rho home is
+/// `rho_home` and whose saved sessions are `saved`: the folders those work
+/// in, each a git repository's main checkout for one in it or a worktree
+/// of it, dated by its newest session; then those in the rho home's `projects`, rho-ui's clone
+/// folder unless set otherwise. A lead's or a scratch session's folder is
+/// in no project, and one under the rho home, as a worktree since
+/// removed, names none.
+// rho-ui-core: rho-ui lists the person's projects, kept in its own state
+// database (`projects.rs`), which the phone can't read; it dates them by
+// the saved sessions (`workspaces.rs`, `last_used_in`). The phone takes
+// the projects its machines' sessions worked in instead.
+async fn projects(
+    host: &Host,
+    rho_home: &Path,
+    saved: &[SessionSummary],
+) -> Result<Vec<Project>, ClientError> {
+    let clones = rho_home.join("projects");
+    let mut used: BTreeMap<PathBuf, i64> = BTreeMap::new();
+    for session in saved {
+        if session.agent().map(Kind::of) == Some(Kind::Lead) {
+            continue;
+        }
+        let at = i64::try_from(session.updated_at()).unwrap_or(i64::MAX);
+        let newest = used.entry(session.cwd().to_path_buf()).or_insert(at);
+        *newest = (*newest).max(at);
+    }
+    let found = found_in(host, &clones).await;
+    let mut folders: Vec<PathBuf> = used.keys().cloned().collect();
+    folders.extend(
+        found
+            .into_iter()
+            .filter(|folder| !used.contains_key(folder)),
+    );
+    let read = host.repos(&folders, Vec::new()).await.map_err(host_error)?;
+    let mut projects: BTreeMap<PathBuf, Project> = BTreeMap::new();
+    for (folder, read) in folders.iter().zip(read) {
+        let path = PathBuf::from(read.project.as_str());
+        if path.starts_with(rho_home) && !path.starts_with(&clones) {
+            continue;
+        }
+        let project = projects.entry(path).or_insert_with_key(|path| Project {
+            path: path_text(path),
+            name: folder_name(path),
+            git: false,
+            used: None,
+        });
+        project.git |= read.repo.is_some();
+        project.used = project.used.max(used.get(folder).copied());
+    }
+    Ok(ordered(projects.into_values().collect()))
+}
+
+/// The folders in `clones`, the clone folder, but hidden ones: projects
+/// for as long as they are there, as rho-ui finds them
+/// (`cloning::find_projects`). None if it can't be read.
+async fn found_in(host: &Host, clones: &Path) -> Vec<PathBuf> {
+    let Ok(look) = host.look(None, Some(clones)).await else {
+        return Vec::new();
+    };
+    let Some(FsListing::Listed { real, subfolders }) = look.listing else {
+        return Vec::new();
+    };
+    let real = real.map_or_else(|| clones.to_path_buf(), |real| PathBuf::from(real.as_str()));
+    subfolders
+        .into_iter()
+        .filter(|subfolder| !subfolder.name.starts_with('.'))
+        .map(|subfolder| real.join(subfolder.name))
+        .collect()
+}
+
+/// The folders `saved` work in, but leads', on a daemon that reads no
+/// repositories (before rho 3.11): each its own project, which may be a
+/// git repository.
+fn folders_of(saved: &[SessionSummary]) -> Vec<Project> {
+    let mut projects: BTreeMap<PathBuf, Project> = BTreeMap::new();
+    for session in saved {
+        if session.agent().map(Kind::of) == Some(Kind::Lead) {
+            continue;
+        }
+        let at = i64::try_from(session.updated_at()).unwrap_or(i64::MAX);
+        let project =
+            (projects.entry(session.cwd().to_path_buf())).or_insert_with_key(|path| Project {
+                path: path_text(path),
+                name: folder_name(path),
+                git: true,
+                used: None,
+            });
+        project.used = project.used.max(Some(at));
+    }
+    ordered(projects.into_values().collect())
+}
+
+/// `projects`, the most recently used first, then those never used, by
+/// name.
+fn ordered(mut projects: Vec<Project>) -> Vec<Project> {
+    projects.sort_by(|a, b| {
+        b.used
+            .cmp(&a.used)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    projects
+}
+
+fn folder_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path_text(path),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(name: &str, used: Option<i64>) -> Project {
+        Project {
+            path: format!("/home/m/{name}"),
+            name: name.to_owned(),
+            git: true,
+            used,
+        }
+    }
+
+    /// Newest first, then the ones never used, by name whatever its case.
+    #[test]
+    fn recent_projects_come_first() {
+        let listed = ordered(vec![
+            project("zeta", None),
+            project("old", Some(10)),
+            project("Alpha", None),
+            project("new", Some(20)),
+        ]);
+        let names: Vec<&str> = listed.iter().map(|project| project.name.as_str()).collect();
+        assert_eq!(names, ["new", "old", "Alpha", "zeta"]);
+    }
+}

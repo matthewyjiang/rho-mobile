@@ -23,6 +23,11 @@ const TOKEN: &str = "rho_daemon_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a
 pub struct FakeMachine {
     bridge: FakeBridge,
     daemon: FakeDaemon,
+    /// Holds the machine's home and rho home, where a lead's folder is
+    /// made; `root` is its path, symlinks resolved, as the daemon names
+    /// what it makes.
+    _homes: tempfile::TempDir,
+    root: PathBuf,
 }
 
 #[uniffi::export]
@@ -63,6 +68,24 @@ impl FakeMachine {
     /// How many prompts started a turn in session `session`.
     pub fn prompts(&self, session: &str) -> u64 {
         u64::try_from(self.daemon.prompts(session)).unwrap_or(u64::MAX)
+    }
+
+    /// The folder session `session` works in, a worktree's for one in a
+    /// new worktree; `None` if the daemon has no such session.
+    pub fn cwd(&self, session: &str) -> Option<String> {
+        let cwd = self.daemon.cwd(session)?;
+        Some(cwd.to_string_lossy().into_owned())
+    }
+
+    /// The agent session `session` runs as, such as `lead`; `None` if the
+    /// daemon has no such session.
+    pub fn agent(&self, session: &str) -> Option<String> {
+        self.daemon.agent(session)
+    }
+
+    /// The machine's rho home, which holds the leads' folders.
+    pub fn rho_home(&self) -> String {
+        self.root.join("rho").to_string_lossy().into_owned()
     }
 
     /// How many clients follow session `session` now: one that closed its
@@ -191,6 +214,15 @@ impl FakeMachine {
         short_temp_dir();
         let daemon = FakeDaemon::start(script);
         let bridge = FakeBridge::start(daemon.socket(), TOKEN);
-        Self { bridge, daemon }
+        let homes = tempfile::tempdir().expect("the OS gives a temporary directory");
+        let root = std::fs::canonicalize(homes.path()).expect("the directory just made");
+        daemon.set_home(&root.join("home"));
+        daemon.set_rho_home(&root.join("rho"));
+        Self {
+            bridge,
+            daemon,
+            _homes: homes,
+            root,
+        }
     }
 }

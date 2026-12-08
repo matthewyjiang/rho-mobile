@@ -53,6 +53,10 @@ final class Store {
     var devices: [String: [PairedDevice]]
     /// The code each machine's "Pair a device" minted, while it shows.
     var pairings: [String: PairingCode]
+    /// What each machine offers a new session, and its folders by path
+    /// ("" for its home), for the mockups; the app asks its client.
+    @ObservationIgnored var startFixtures: [String: StartChoices] = [:]
+    @ObservationIgnored var folderFixtures: [String: Folders] = [:]
     /// The time the mockups' clock stands at, so every shot says the same;
     /// nil for the app, whose screens follow the real one.
     let clock: Date?
@@ -410,6 +414,61 @@ final class Store {
         try await hold.onWire {
             try await client.answer(machine: key.machine, session: key.id, input: input, reply: reply)
         }
+    }
+
+    // MARK: Starting a session
+
+    /// What `machine` offers a new session or lead: its projects, the most
+    /// recently used first, and what may run it.
+    func startChoices(on machine: String) async throws -> StartChoices {
+        guard let client else {
+            guard let choices = startFixtures[machine] else { throw ClientError.NotConnected(machine: machine) }
+            return choices
+        }
+        return try await client.startChoices(machine: machine)
+    }
+
+    /// `folder` of `machine` and its subfolders, or its home's with nil.
+    func folders(on machine: String, at folder: String?) async throws -> Folders {
+        guard let client else {
+            guard let folders = folderFixtures[folder ?? ""] else { throw ClientError.NotConnected(machine: machine) }
+            return folders
+        }
+        return try await client.folders(machine: machine, folder: folder)
+    }
+
+    /// Starts `opening` on `machine` with `prompt` as its first, as rho-ui's
+    /// desktop starts a draft: opens the session, follows it, and sends the
+    /// prompt (`send`), returning once its turn began. One that doesn't get
+    /// that far is let go, and its daemon discards it, unsaved.
+    func start(_ opening: Opening, on machine: String, prompt: String) async throws -> SessionKey {
+        guard let client, let hold else { return SessionKey(machine: machine, id: "new") }
+        let id = try await hold.onWire {
+            switch opening {
+            case let .session(new): try await client.openSession(machine: machine, new: new)
+            case let .lead(projects): try await client.openLead(machine: machine, projects: projects, firstPrompt: prompt)
+            }
+        }
+        let key = SessionKey(machine: machine, id: id)
+        // Followed before its first prompt, so its turn streams in live and
+        // the session's screen finds it followed.
+        watched.insert(key)
+        following.insert(key)
+        do {
+            try await hold.onWire { try await client.attach(machine: machine, session: id) }
+            try await send(prompt, to: key)
+        } catch {
+            unwatch(key)
+            throw error
+        }
+        return key
+    }
+
+    /// What `start` opens.
+    enum Opening {
+        case session(NewSession)
+        /// A lead, reaching `projects`.
+        case lead(projects: [String])
     }
 
     /// What went wrong with a call to the client, in rho's words (the

@@ -21,7 +21,7 @@ struct Mockup: Identifiable {
         return store
     }
 
-    static let all: [Mockup] = pair + machines + list + session + approval + questions + devices + notification + connection
+    static let all: [Mockup] = pair + machines + list + session + approval + questions + devices + notification + connection + start
 
     static func named(_ name: String) -> Mockup? { all.first { $0.id == name } }
 
@@ -223,6 +223,51 @@ struct Mockup: Identifiable {
     ]
 }
 
+extension Mockup {
+    // MARK: 10. Start a session or a lead
+
+    static func starting(_ start: StartView.Start) -> Seed {
+        Seed(sheet: .start(start))
+    }
+
+    static let newSession = StartView.Start(kind: .session, machine: Fixtures.workstation)
+    static let newLead = StartView.Start(kind: .lead, machine: Fixtures.workstation, picked: [Fixtures.rhoUI, Fixtures.rho])
+    static let fixFlake = "Fix the flaky reconnect test in link.rs"
+
+    static let start = [
+        // Opened from the list's "+": the most recent project, its checkout.
+        Mockup(id: "10-new-session", seed: starting(newSession)),
+        // Set up: a new worktree, Claude Code on Opus, the prompt typed.
+        Mockup(id: "10-new-session-set-up", seed: starting(with(newSession) {
+            $0.checkout = .newWorktree
+            $0.runtime = .claudeCode
+            $0.model = Fixtures.startChoices.runtimes[1].models[1]
+            $0.prompt = fixFlake
+        })),
+        Mockup(id: "10-new-session-projects", seed: starting(with(newSession) { $0.pages = [.projects] })),
+        Mockup(id: "10-new-session-browse", seed: starting(with(newSession) {
+            $0.pages = [.projects, .folder(nil, git: false), .folder("\(Fixtures.home)/Projects", git: false)]
+        })),
+        Mockup(id: "10-new-session-starting", seed: starting(with(newSession) {
+            $0.prompt = fixFlake
+            $0.starting = true
+        })),
+        Mockup(id: "10-new-session-failed", seed: starting(with(newSession) {
+            $0.checkout = .newWorktree
+            $0.prompt = fixFlake
+            $0.problem = "could not create worktree: a branch named rho/rho-ui-2f1c already exists"
+        })),
+        Mockup(id: "10-new-lead", seed: starting(with(newLead) { $0.prompt = "Ship pairing by QR code across rho and rho-ui" })),
+        Mockup(id: "10-new-lead-projects", seed: starting(with(newLead) { $0.pages = [.projects] })),
+    ]
+
+    private static func with(_ start: StartView.Start, _ change: (inout StartView.Start) -> Void) -> StartView.Start {
+        var start = start
+        change(&start)
+        return start
+    }
+}
+
 /// The screens iOS draws, which the notification mockups compose.
 enum SystemScreen {
     case lockScreen, lockScreenActions, lockScreenSealed, banner
@@ -261,4 +306,6 @@ struct MockupHost: View {
 #Preview("Pair") { MockupHost(mockup: .named("01-pair-used")!) }
 #Preview("Machines") { MockupHost(mockup: .named("02-machines-states")!) }
 #Preview("Reconnecting") { MockupHost(mockup: .named("09-session-reconnecting")!) }
+#Preview("New session") { MockupHost(mockup: .named("10-new-session-set-up")!) }
+#Preview("New lead") { MockupHost(mockup: .named("10-new-lead")!) }
 #endif

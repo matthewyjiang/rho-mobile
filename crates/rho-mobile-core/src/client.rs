@@ -480,6 +480,11 @@ impl Client {
         };
     }
 
+    /// The connection to machine `id`, for a call to its daemon.
+    pub(crate) fn daemon(&self, id: &str) -> Result<Daemon, ClientError> {
+        self.inner.machine(id)?.daemon(id)
+    }
+
     fn connect_target(&self, id: &str, target: BridgeTarget) {
         let (commands, received) = mpsc::unbounded_channel();
         let mut machines = lock(&self.inner.machines);
