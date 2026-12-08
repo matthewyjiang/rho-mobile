@@ -129,6 +129,15 @@ struct SessionView: View {
         // doesn't size itself.
         .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
         .toolbar {
+            if let row, !row.moves.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu("More", systemImage: "ellipsis") {
+                        MoveMenu(moves: row.moves) { step in
+                            store.move(key, to: step)
+                        }
+                    }
+                }
+            }
             let others = store.needsYou(except: key)
             if others > 0 {
                 ToolbarItem(placement: .topBarLeading) {

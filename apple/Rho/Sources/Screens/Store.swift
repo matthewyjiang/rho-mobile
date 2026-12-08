@@ -36,6 +36,9 @@ final class Store {
     var machines: [MachineSummary]
     /// The session list, as `ClientEvent.sessionsChanged` gives it.
     var list: SessionListing
+    /// Why the last move of a session failed, in rho's words, while the
+    /// app says so: the row that moved may be gone by then.
+    var moveProblem: String?
     /// Why each machine's rows may be out of date, in rho's words, while
     /// reading its list fails: its rows stand as last read
     /// (`ClientEvent.sessionListState`).
@@ -339,6 +342,19 @@ final class Store {
     /// Keeps the list to `machine`'s sessions, or every machine's.
     func filter(machine: String?) {
         client?.filter(machine: machine)
+    }
+
+    /// Moves session `key` as `step` says: the list shows it at once, and
+    /// its daemon keeps it, or says why not in `moveProblem`.
+    func move(_ key: SessionKey, to step: SessionMove) {
+        guard let client, let hold else { return }
+        Task {
+            do {
+                try await hold.onWire { try await client.moveSession(machine: key.machine, session: key.id, to: step) }
+            } catch {
+                moveProblem = words(of: error)
+            }
+        }
     }
 
     func revoke(_ device: String, on machine: String) {

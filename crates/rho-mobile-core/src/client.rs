@@ -19,7 +19,7 @@ use rho_ui_core::{
     Detached, Form, Prompt, Session, SessionId, TurnInstant,
 };
 use tokio::{
-    sync::{mpsc, Mutex as AsyncMutex},
+    sync::{mpsc, Mutex as AsyncMutex, Notify},
     task::JoinHandle,
 };
 
@@ -27,7 +27,7 @@ use crate::{
     event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume},
     link::{self, Command},
     lock,
-    session_list::{self, Freshness, ListToggle, Read, SessionListing, Sessions},
+    session_list::{self, Freshness, ListToggle, Read, SessionListing, SessionMove, Sessions},
     snapshot::InputPrompt,
     timeline::{SessionTimeline, TurnState},
     transcript::Transcript,
@@ -261,6 +261,42 @@ impl Client {
         self.inner.change_list(|sessions| sessions.keep_to(machine));
     }
 
+    /// Moves session `session` of `machine` as `to` says, one of its row's
+    /// [`crate::ListRow::moves`], and its family with it: the list shows
+    /// the move at once, and the session's daemon keeps it, so every client
+    /// shows the same. Once the daemon took the marks, or refused one, its
+    /// sessions are listed again, which replaces what the list showed with
+    /// what it saved. A second move right after may show undone for a
+    /// moment, until the listing after it lands.
+    ///
+    /// # Errors
+    ///
+    /// If the machine isn't connected, or the daemon refuses, as one from
+    /// before session marks does: the list shows the sessions as the
+    /// daemon has them.
+    pub async fn move_session(
+        &self,
+        machine: &str,
+        session: &str,
+        to: SessionMove,
+    ) -> Result<(), ClientError> {
+        let link = self.inner.machine(machine)?;
+        let daemon = link.daemon(machine)?;
+        let marks = self
+            .inner
+            .change_list(|sessions| sessions.mark(machine, session, to));
+        let mut marked = Ok(());
+        for (id, mark) in marks {
+            marked = daemon.mark_session(&id, mark).await;
+            if marked.is_err() {
+                break;
+            }
+        }
+        // As rho-ui's desktop does, whatever the marks came to.
+        link.relist.notify_one();
+        marked.map_err(ClientError::from)
+    }
+
     /// Dials every machine again at once, as the app does when it comes to
     /// the foreground: each connection that gets through attaches the open
     /// sessions again from their cursors, then reads the session list
@@ -454,6 +490,7 @@ impl Client {
             target: DaemonTarget::Bridge(target),
             commands,
             task: Mutex::new(None),
+            relist: Notify::new(),
             state: Mutex::new(LinkState::new(machines.link_events())),
         });
         let task = self.inner.spawn(link::drive(
@@ -618,12 +655,13 @@ impl Inner {
             .collect()
     }
 
-    /// Changes the session list with `change`, and sends it if that
-    /// changed what it shows.
-    fn change_list(&self, change: impl FnOnce(&mut Sessions)) {
+    /// Changes the session list with `change`, sends it if that changed
+    /// what it shows, and returns what `change` did.
+    fn change_list<T>(&self, change: impl FnOnce(&mut Sessions) -> T) -> T {
         let mut machines = lock(&self.machines);
-        change(&mut machines.sessions);
+        let changed = change(&mut machines.sessions);
         machines.emit_list();
+        changed
     }
 
     fn machine(&self, id: &str) -> Result<Arc<MachineLink>, ClientError> {
@@ -668,6 +706,9 @@ pub(crate) struct MachineLink {
     pub(crate) target: DaemonTarget,
     commands: mpsc::UnboundedSender<Command>,
     task: Mutex<Option<JoinHandle<()>>>,
+    /// Lists the machine's saved sessions again, through its connection's
+    /// follow loop ([`session_list::follow`]), which alone reads them.
+    relist: Notify,
     state: Mutex<LinkState>,
 }
 
@@ -823,7 +864,7 @@ impl MachineLink {
         });
         futures::future::join(
             futures::future::join_all(attaches),
-            session_list::follow(&daemon, |read| {
+            session_list::follow(&daemon, &machine.relist, |read| {
                 inner.list_read(&machine, read);
             }),
         )
@@ -883,9 +924,16 @@ impl MachineLink {
     }
 
     /// Routes one of the daemon's events to the session it is for.
-    pub(crate) fn route(self: &Arc<Self>, inner: &Inner, daemon: &Daemon, event: DaemonEvent) {
+    pub(crate) fn route(self: &Arc<Self>, inner: &Arc<Inner>, daemon: &Daemon, event: DaemonEvent) {
         match event {
             DaemonEvent::Update { session, update } => {
+                // Its mark changed: the machine's sessions are listed again,
+                // as rho-ui's desktop does, as whoever marked it may have
+                // marked the sessions it started, which nothing here
+                // follows.
+                if update.mark_changed().is_some() {
+                    self.relist.notify_one();
+                }
                 let id = session.as_str();
                 let mut state = self.state();
                 let Some((events, open)) = state.session(id) else {

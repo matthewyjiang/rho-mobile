@@ -34,7 +34,7 @@ pub use rho_ui_core::{
 };
 pub use session_list::{
     ListFold, ListItem, ListLine, ListRow, ListSection, ListToggle, Mark, MarkKind, SectionHeader,
-    SessionListing,
+    SessionListing, SessionMove, Snooze,
 };
 pub use snapshot::{
     InputForm, InputOption, InputPrompt, OptionKind, QuestionOption, QuestionPrompt, TextBox,
