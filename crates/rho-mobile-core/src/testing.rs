@@ -17,8 +17,10 @@ use crate::client::Machine;
 /// The token the fake bridge takes: any well-formed one.
 const TOKEN: &str = "rho_daemon_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a";
 
-/// rho-ui-core's fake daemon behind its fake bridge on 127.0.0.1. It runs
-/// until dropped.
+/// rho-ui-core's fake daemon behind its fake bridge on 127.0.0.1, set up
+/// as `rho daemon bridge setup` sets one up, so the daemon pairs, lists
+/// and revokes the devices whose tokens the bridge takes: the token it
+/// starts with is device `rho-ui`. It runs until dropped.
 #[derive(Debug, uniffi::Object)]
 pub struct FakeMachine {
     bridge: FakeBridge,
@@ -229,7 +231,7 @@ impl FakeMachine {
     fn with(script: Script) -> Self {
         short_temp_dir();
         let daemon = FakeDaemon::start(script);
-        let bridge = FakeBridge::start(daemon.socket(), TOKEN);
+        let bridge = FakeBridge::set_up(&daemon, TOKEN);
         let homes = tempfile::tempdir().expect("the OS gives a temporary directory");
         let root = std::fs::canonicalize(homes.path()).expect("the directory just made");
         daemon.set_home(&root.join("home"));
