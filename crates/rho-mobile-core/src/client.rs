@@ -353,8 +353,7 @@ impl Client {
     ///
     /// As the daemon refuses.
     pub async fn stop(&self, machine: &str, session: &str) -> Result<(), ClientError> {
-        let link = self.inner.machine(machine)?;
-        let daemon = link.daemon(machine)?;
+        let daemon = self.daemon(machine)?;
         daemon.cancel(&SessionId::from(session)).await?;
         Ok(())
     }
@@ -474,6 +473,13 @@ impl Client {
         if let Some(link) = replaced {
             link.retire();
         }
+    }
+}
+
+impl Client {
+    /// Machine `id`'s connection, for a call to its daemon.
+    pub(crate) fn daemon(&self, id: &str) -> Result<Daemon, ClientError> {
+        self.inner.machine(id)?.daemon(id)
     }
 }
 

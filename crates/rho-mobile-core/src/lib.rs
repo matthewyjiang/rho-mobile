@@ -3,14 +3,16 @@
 //!
 //! The app pairs with a machine by its pairing string ([`pair`]),
 //! connects to each machine's WebSocket bridge with the token it keeps,
-//! reads one stream of events ([`Client::next_event`]), and acts
-//! with plain async methods. Every type here is owned and `Send + Sync`,
-//! and binds to Swift through UniFFI's proc macros: the [`Client`] and
-//! [`PromptKey`] as objects, the rest as records and enums.
+//! reads one stream of events ([`Client::next_event`]), and acts with
+//! plain async methods, among them listing, pairing and revoking each
+//! machine's devices ([`Client::devices`]). Every type here is owned and
+//! `Send + Sync`, and binds to Swift through UniFFI's proc macros: the
+//! [`Client`] and [`PromptKey`] as objects, the rest as records and enums.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 mod client;
+mod devices;
 mod event;
 mod link;
 mod pairing;
@@ -24,6 +26,7 @@ mod turn_times;
 mod words;
 
 pub use client::{Client, InputReply, Machine, PromptKey};
+pub use devices::{PairedDevice, PairedDevices, PairingCode};
 pub use event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume};
 pub use pairing::{pair, PairFailure, PairedMachine};
 /// rho-ui-core's own, which the app sees as they are (`event.rs`,
