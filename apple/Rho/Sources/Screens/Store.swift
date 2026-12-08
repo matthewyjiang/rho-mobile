@@ -62,10 +62,8 @@ final class Store {
     /// Whether the machines offer their devices: the mockups' do; the live
     /// app's don't yet.
     let offersDevices: Bool
-    /// Whether a session's requests show, to answer: the mockups' do; the
-    /// live app's don't until M6 sends the answers.
-    let offersAnswers: Bool
-    /// The app's client; none for the mockups, whose fixtures stand still.
+    /// The app's client; none for the mockups, whose fixtures stand still
+    /// but for the answers to their requests (`answer`).
     @ObservationIgnored private var client: Client?
     /// The sessions the screens show, each followed while its machine is
     /// connected.
@@ -85,8 +83,7 @@ final class Store {
         devices: [String: [PairedDevice]] = [:],
         pairings: [String: PairingCode] = [:],
         clock: Date? = nil,
-        offersDevices: Bool,
-        offersAnswers: Bool
+        offersDevices: Bool
     ) {
         self.machines = machines
         self.rows = rows
@@ -97,13 +94,12 @@ final class Store {
         self.pairings = pairings
         self.clock = clock
         self.offersDevices = offersDevices
-        self.offersAnswers = offersAnswers
     }
 
     /// The app's store: the machines paired before, each connecting with
     /// its token from the Keychain, and the client's events feeding it.
     static func live() -> Store {
-        let store = Store(offersDevices: false, offersAnswers: false)
+        let store = Store(offersDevices: false)
         let client = Client()
         store.client = client
         store.hold = BackgroundHold(client: client) { [weak store] in
@@ -371,9 +367,22 @@ final class Store {
         try await hold.onWire { try await client.stop(machine: key.machine, session: key.id) }
     }
 
-    /// Answers a request. M6 sends it to the Client, through
-    /// `BackgroundHold.onWire`, whose events then resolve it.
-    func answer(_ key: SessionKey, input: UInt64, _ reply: InputReply) {}
+    /// Answers request `input` of session `key` with `reply`, returning
+    /// once the daemon took it, or found it closed already; the request
+    /// then closes, as the client's `inputResolved` says. Going to the
+    /// background waits for it. An answer the connection cut off isn't
+    /// sent again: the request may have closed meanwhile, and its card
+    /// says why it stayed. The mockups' request closes at once, as if the
+    /// daemon took it.
+    func answer(_ key: SessionKey, input: UInt64, _ reply: InputReply) async throws {
+        guard let client, let hold else {
+            timelines[key]?.inputs.removeAll { $0.id == input }
+            return
+        }
+        try await hold.onWire {
+            try await client.answer(machine: key.machine, session: key.id, input: input, reply: reply)
+        }
+    }
 
     /// What went wrong with a call to the client, in rho's words (the
     /// core's `Display` of a `ClientError`), naming a machine by its label.

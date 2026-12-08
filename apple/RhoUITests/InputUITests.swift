@@ -1,0 +1,143 @@
+import RhoMobileCore
+import XCTest
+
+/// What a session asks the user, answered in the ordinary app, paired with
+/// a fake machine (`Harness.swift`): the fake daemon's turn goes on with
+/// the answer it got and says what it was ("you chose …").
+@MainActor
+final class InputUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+        executionTimeAllowance = 180
+    }
+
+    /// Every prompt asks to run `ls`: allowed once, then denied with a
+    /// reason typed from Deny.
+    func testAnApprovalIsAllowedOnceThenDeniedWithAReason() {
+        withFakeMachine { fake in
+            let app = follow(fake)
+
+            ask(app, "list files")
+            // The agent's text as written, backticks and all.
+            XCTAssertTrue(app.staticTexts["Run `ls`?"].exists, "the title: \(app.debugDescription)")
+            app.buttons["Allow once"].tap()
+            XCTAssertTrue(app.staticTexts["you chose allow_once"].waitForExistence(timeout: wait), "allowed: \(app.debugDescription)")
+            XCTAssertFalse(app.buttons["Allow once"].exists, "the card went")
+
+            ask(app, "list them again")
+            app.buttons["Deny"].tap()
+            let reason = app.descendants(matching: .any).matching(identifier: "Text box").firstMatch
+            XCTAssertTrue(reason.waitForExistence(timeout: wait), "Deny opens the reason: \(app.debugDescription)")
+            XCTAssertFalse(app.buttons["Allow once"].exists, "the reason replaces the answers")
+            // Into the field Deny focused.
+            app.typeText("too risky")
+            app.buttons["Deny"].tap()
+            XCTAssertTrue(
+                app.staticTexts["you chose deny: too risky"].waitForExistence(timeout: wait),
+                "denied with the reason: \(app.debugDescription)"
+            )
+            XCTAssertFalse(app.buttons["Deny"].exists, "the card went")
+        }
+    }
+
+    /// A reason typed for Deny outlasts its card while the composer has
+    /// the keyboard, and goes with the denial once the card is back.
+    func testADenialsReasonOutlastsTheComposer() {
+        withFakeMachine { fake in
+            let app = follow(fake)
+            ask(app, "list files")
+            app.buttons["Deny"].tap()
+            let reason = app.descendants(matching: .any).matching(identifier: "Text box").firstMatch
+            XCTAssertTrue(reason.waitForExistence(timeout: wait), "Deny opens the reason: \(app.debugDescription)")
+            app.typeText("too risky")
+
+            app.descendants(matching: .any).matching(identifier: "Composer").firstMatch.tap()
+            XCTAssertTrue(reason.waitForNonExistence(timeout: wait), "the composer's keyboard hides the card")
+            // Dragged from the transcript down past the keyboard.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+            XCTAssertTrue(reason.waitForExistence(timeout: wait), "the card is back: \(app.debugDescription)")
+            XCTAssertEqual(reason.value as? String, "too risky")
+            app.buttons["Deny"].tap()
+            XCTAssertTrue(
+                app.staticTexts["you chose deny: too risky"].waitForExistence(timeout: wait),
+                "denied with the reason: \(app.debugDescription)"
+            )
+        }
+    }
+
+    /// The prompt "questions" asks a single-choice and a multiple-choice
+    /// question, answered together in the card's sheet.
+    func testAMultiQuestionFormIsAnswered() {
+        withFakeMachine { fake in
+            let app = follow(fake)
+
+            ask(app, "questions")
+            app.buttons["Answer"].tap()
+            let sheet = app.navigationBars["2 questions"]
+            XCTAssertTrue(sheet.waitForExistence(timeout: wait), "the form: \(app.debugDescription)")
+            let send = sheet.buttons["Send"]
+            XCTAssertFalse(send.isEnabled, "the language is required")
+            choice(app, "Go").tap()
+            // Tests starts picked, as the agent suggests.
+            choice(app, "Clippy").tap()
+            XCTAssertTrue(send.isEnabled, "every required question answered")
+            send.tap()
+
+            let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'you answered'")).firstMatch
+            XCTAssertTrue(reply.waitForExistence(timeout: wait), "answered: \(app.debugDescription)")
+            XCTAssertEqual(reply.label, "you answered checks=clippy,test; lang=go")
+            XCTAssertFalse(sheet.exists, "the sheet went with its card")
+            XCTAssertFalse(app.buttons["Answer"].exists, "the card went")
+        }
+    }
+
+    /// The prompt "plan" asks to carry out a plan: read in its sheet, and
+    /// sent back with feedback.
+    func testAPlanIsSentBackWithFeedback() {
+        withFakeMachine { fake in
+            let app = follow(fake)
+            ask(app, "plan")
+            app.buttons["Review plan"].tap()
+            let feedback = app.descendants(matching: .any).matching(identifier: "Text box").firstMatch
+            XCTAssertTrue(feedback.waitForExistence(timeout: wait), "the plan's sheet: \(app.debugDescription)")
+            feedback.tap()
+            app.typeText("split step 2")
+            app.buttons["Keep planning"].tap()
+            XCTAssertTrue(
+                app.staticTexts["you chose keep_planning: split step 2"].waitForExistence(timeout: wait),
+                "sent back with the feedback: \(app.debugDescription)"
+            )
+            XCTAssertFalse(app.buttons["Review plan"].exists, "the card went")
+        }
+    }
+
+    /// A request answered elsewhere, as on the desktop, goes from the
+    /// phone.
+    func testARequestAnsweredElsewhereGoes() {
+        withFakeMachine { fake in
+            let app = follow(fake)
+
+            ask(app, "list files")
+            fake.declineElsewhere(session: "s1")
+            XCTAssertTrue(app.staticTexts["you declined"].waitForExistence(timeout: wait), "declined: \(app.debugDescription)")
+            XCTAssertFalse(app.buttons["Allow once"].exists, "the card went")
+        }
+    }
+
+    /// Sends `prompt`, whose turn asks something: the keyboard goes, and
+    /// the card shows above the composer.
+    private func ask(_ app: XCUIApplication, _ prompt: String) {
+        send(app, prompt)
+        let answer = app.buttons.matching(NSPredicate(format: "label IN %@", ["Allow once", "Answer", "Review plan"])).firstMatch
+        XCTAssertTrue(answer.waitForExistence(timeout: wait), "the card: \(app.debugDescription)")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: wait), "the keyboard went")
+    }
+
+    /// The questions form's row for the choice labeled `label`.
+    private func choice(_ app: XCUIApplication, _ label: String) -> XCUIElement {
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: wait), "\(label): \(app.debugDescription)")
+        return row
+    }
+}

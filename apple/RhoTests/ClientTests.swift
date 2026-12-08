@@ -41,7 +41,7 @@ final class ClientTests: XCTestCase {
             return input
         }
         XCTAssertEqual(input.title, "Run `ls`?")
-        guard case let .choices(choices, _) = input.form else {
+        guard case let .choices(choices, _, _) = input.form else {
             return XCTFail("an approval is answered by choosing: \(input.form)")
         }
         XCTAssertEqual(choices.first?.id, "allow-once")
