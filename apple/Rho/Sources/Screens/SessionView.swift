@@ -92,7 +92,10 @@ struct SessionView: View {
                     .padding(.horizontal)
             }
         }
-        .safeAreaBar(edge: .bottom) {
+        // Not `safeAreaBar`: in a `safeAreaBar` (iOS 26.5), a field the
+        // user taps never sets `composing`, so the card showed over the
+        // keyboard and nothing could put the keyboard away for it.
+        .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {
                 if store.offersAnswers, let input = timeline?.inputs.first(where: \.forPerson), !composing {
                     let seed = card?.input == input.id ? card : nil
