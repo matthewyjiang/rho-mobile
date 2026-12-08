@@ -86,7 +86,6 @@ struct SessionView: View {
             if new > old { position.scrollTo(edge: .bottom) }
         }
         .scrollDismissesKeyboard(.interactively)
-        .scrollEdgeEffectStyle(.hard, for: .top)
         .overlay {
             if timeline == nil, connected, store.detached[key] == nil {
                 ProgressView()

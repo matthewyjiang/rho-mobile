@@ -99,6 +99,27 @@ struct PairView: View {
     }
 }
 
+/// What a list of machines or their sessions shows with no machine paired:
+/// the system's empty state, which opens Pair.
+struct PairFirst: View {
+    @Binding var pairing: PairView.Start?
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("No machines", systemImage: "desktopcomputer")
+        } actions: {
+            Button("Pair a machine") { pairing = PairView.Start() }
+                .buttonStyle(.glassProminent)
+                // The view makes its actions small; a regular one is the
+                // size of the system's buttons elsewhere.
+                .controlSize(.regular)
+                // The view sets its actions under a description; with none,
+                // they sat on the title.
+                .padding(.top, 8)
+        }
+    }
+}
+
 extension PairProblem {
     /// The one line the pairing sheet says.
     var line: String {

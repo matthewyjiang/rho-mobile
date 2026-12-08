@@ -16,16 +16,13 @@ struct SessionRowView: View {
             HStack(spacing: 8) {
                 if let first = row.projects.first {
                     ProjectBadge(project: first)
-                    Text(row.projects.joined(separator: ", "))
-                        .foregroundStyle(.secondary)
                 }
-                if let machine {
-                    Label(machine, systemImage: "desktopcomputer")
-                        .labelStyle(.titleAndIcon)
-                        .foregroundStyle(.tertiary)
-                }
+                // One line, cut at its end: the machine gives way before the
+                // projects, and both before the status.
+                Text("\(Text(row.projects.joined(separator: ", ")).foregroundStyle(.secondary))\(machineText)")
                 Spacer(minLength: 8)
                 RowStatus(row: row, clock: clock)
+                    .fixedSize()
             }
             .font(.subheadline)
             .lineLimit(1)
@@ -36,6 +33,13 @@ struct SessionRowView: View {
         .padding(.vertical, 4)
         .frame(minHeight: touchTarget)
         .accessibilityElement(children: .combine)
+    }
+
+    private var machineText: Text {
+        guard let machine else { return Text(verbatim: "") }
+        let gap = row.projects.isEmpty ? "" : "  "
+        let icon = Text(Image(systemName: "desktopcomputer")).accessibilityLabel("on")
+        return Text("\(gap)\(icon) \(machine)").foregroundStyle(.tertiary)
     }
 }
 
@@ -55,6 +59,7 @@ struct LineRowView: View {
             Spacer(minLength: 8)
             RowStatus(row: row, clock: clock)
                 .font(.subheadline)
+                .fixedSize()
         }
         .frame(minHeight: touchTarget)
         .accessibilityElement(children: .combine)

@@ -126,19 +126,29 @@ private struct ActionsMenu: View {
     }
 }
 
-/// The app's icon until it has one: the desktop's tile style, "rho".
+/// The app's icon (`AppIcon.icon`), as iOS draws it on its home screen and
+/// its notifications: the flat, light copy the build writes beside the app
+/// for iOS's older icon slots, as Icon Composer's layers don't load as an
+/// image.
 struct AppIconMockup: View {
     let side: CGFloat
 
+    /// Its name is the one Info.plist lists: an iPhone app has one,
+    /// `AppIcon60x60`. Read once, so a missing one fails with a message.
+    private static let icon: UIImage = {
+        let icons = Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any]
+        let primary = icons?["CFBundlePrimaryIcon"] as? [String: Any]
+        guard let name = (primary?["CFBundleIconFiles"] as? [String])?.first,
+              let icon = UIImage(named: name)
+        else { preconditionFailure("the build wrote no flat app icon (CFBundleIconFiles)") }
+        return icon
+    }()
+
     var body: some View {
-        RoundedRectangle(cornerRadius: side * 0.225)
-            .fill(Color(red: 0.09, green: 0.09, blue: 0.1))
-            .overlay {
-                Text("rho")
-                    .font(.system(size: side * 0.36, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
-            }
+        Image(uiImage: Self.icon)
+            .resizable()
             .frame(width: side, height: side)
+            .clipShape(.rect(cornerRadius: side * 0.225))
     }
 }
 

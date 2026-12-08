@@ -177,6 +177,10 @@ struct Mockup: Identifiable {
         Mockup(id: "06-questions-card", path: [tool]),
         Mockup(id: "06-questions-single", path: [blog], seed: Seed(cards: [Fixtures.blogQuestions: CardState(sheetOpen: true)])),
         Mockup(id: "06-questions-multi", path: [tool], seed: Seed(cards: [Fixtures.toolQuestionsInput: CardState(sheetOpen: true)])),
+        // Sent, until the daemon takes it: the form greys.
+        Mockup(id: "06-questions-sending", path: [tool], seed: Seed(cards: [
+            Fixtures.toolQuestionsInput: CardState(sheetOpen: true, sending: true),
+        ])),
     ]
 
     // MARK: 7. Devices

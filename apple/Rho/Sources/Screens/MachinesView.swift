@@ -25,15 +25,7 @@ struct MachinesView: View {
             }
         }
         .overlay {
-            if store.machines.isEmpty {
-                ContentUnavailableView {
-                    Label("No machines", systemImage: "desktopcomputer")
-                } actions: {
-                    Button("Pair a machine") { pairing = PairView.Start() }
-                        .buttonStyle(.glassProminent)
-                        .controlSize(.large)
-                }
-            }
+            if store.machines.isEmpty { PairFirst(pairing: $pairing) }
         }
         .sheet(item: $pairing) { PairView(start: $0) }
     }

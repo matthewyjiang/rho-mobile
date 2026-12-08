@@ -139,8 +139,8 @@ private struct WorkLine<Icon: View, Label: View, Facts: View>: View {
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)
+        // As tall as a fold's target, whether or not it opens.
         .frame(minHeight: touchTarget)
-        .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
 }

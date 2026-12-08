@@ -93,23 +93,30 @@ struct QuestionsForm: View {
             // One answer to a single-choice question: a pick or the user's own.
             if !question.multiple { own[question.id] = nil }
         } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Image(systemName: question.multiple
-                    ? (on ? "checkmark.square.fill" : "square")
-                    : (on ? "largecircle.fill.circle" : "circle"))
-                    .foregroundStyle(on ? Color.accentColor : Color.secondary)
-                    .imageScale(.large)
+            // A checkmark at the end, as iOS marks a pick in a list (Settings,
+            // Clock's Repeat), whether one or several may be picked.
+            HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(choice.label).foregroundStyle(.primary)
+                    Text(choice.label)
                     if let description = choice.description {
                         Text(description)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
                 }
+                Spacer(minLength: 0)
+                Image(systemName: "checkmark")
+                    .fontWeight(.semibold)
+                    .foregroundStyle(sending ? Color.secondary : Color.rhoAccent)
+                    .opacity(on ? 1 : 0)
+                    .accessibilityHidden(true)
             }
             .frame(minHeight: touchTarget)
+            .contentShape(.rect)
         }
+        // Rows read as labels, not tinted buttons: primary text, secondary
+        // details, which the system still greys while the form is disabled.
+        .tint(.primary)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
