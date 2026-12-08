@@ -23,8 +23,13 @@ expect() {
 expect CFBundleVersion "$build"
 expect ITSAppUsesNonExemptEncryption false
 expect CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName AppIcon
-grep -Eq '"PixelHeight" *: *1024' <<< "$(xcrun assetutil --info "$app/Assets.car")" ||
+assets=$(xcrun assetutil --info "$app/Assets.car") ||
+  fail "the app has no readable Assets.car (was AppIcon.icon compiled?)"
+grep -Eq '"PixelHeight" *: *1024' <<< "$assets" ||
   fail "Assets.car has no 1024 px app icon"
+# The layered Liquid Glass icon, compiled from apple/Rho/Resources/AppIcon.icon.
+grep -Eq '"AssetType" *: *"IconImageStack"' <<< "$assets" ||
+  fail "Assets.car has no layered app icon (AppIcon.icon)"
 
 # Apple's required-reason APIs: each one the binary links (a C function, a
 # Foundation constant, or an Objective-C selector it sends) needs its

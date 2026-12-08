@@ -29,7 +29,8 @@ targets:
     type: application
     platform: iOS
     # Resources holds the app icon and privacy manifest, apart from the
-    # screens' code.
+    # screens' code. The icon, AppIcon.icon, is an Icon Composer document
+    # (layers, glass and appearances): edit it in Icon Composer.
     sources: [Rho/Sources, Rho/Resources]
     dependencies:
       - package: RhoMobileCore
