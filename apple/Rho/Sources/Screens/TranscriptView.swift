@@ -7,55 +7,51 @@ import SwiftUI
 struct TranscriptView: View {
     let timeline: SessionTimeline
     @Binding var folds: Folds
-    /// How long the finished turns this app timed took, by their prompts'
-    /// message IDs.
-    let times: [String: Duration]
-    /// The clock a running turn's time counts to.
-    let now: Date
+    /// The time a running turn counts to, when the clock stands still, as
+    /// in the mockups; nil follows the real one.
+    let clock: Date?
 
     var body: some View {
-        ForEach(timeline.preamble.indices, id: \.self) { row($0) }
+        ForEach(timeline.preamble, id: \.self) { row($0) }
         ForEach(timeline.turns.indices, id: \.self) { turn($0) }
+        // A turn whose prompt hasn't come back from the daemon yet.
+        if let running = timeline.state.runningTurn, running.index == nil {
+            WorkingHeader(turn: running, clock: clock)
+        }
         TurnLine(state: timeline.state)
     }
 
     @ViewBuilder private func turn(_ index: Int) -> some View {
         let turn = timeline.turns[index]
-        let running = timeline.running.flatMap { Int($0.turn) == index ? $0 : nil }
+        let running = timeline.state.runningTurn.flatMap { $0.index == UInt32(index) ? $0 : nil }
         let rows = turn.rows.indices
         if let prompt = rows.first {
+            let fold = timeline.fold(of: turn)
             row(prompt)
-        }
-        if let running {
-            TurnHeader(label: "Working for \(runningTime(since: running.since))")
-        } else if turn.working != nil {
-            FoldButton(open: $folds[.turn(index)]) {
-                TurnHeader(label: worked(turn), open: folds[.turn(index)])
+            if let running {
+                WorkingHeader(turn: running, clock: clock)
+            } else if turn.working != nil {
+                FoldButton(open: $folds[fold]) {
+                    TurnHeader(label: worked(turn), open: folds[fold])
+                }
             }
-        }
-        ForEach(rows.dropFirst(), id: \.self) { ix in
-            if running != nil || folds[.turn(index)] || !isFolded(ix, in: turn) {
-                row(ix)
+            ForEach(rows.dropFirst(), id: \.self) { ix in
+                if running != nil || folds[fold] || !isFolded(ix, in: turn) {
+                    row(ix)
+                }
             }
         }
     }
 
-    /// Whether row `ix` of finished `turn` folds behind its header.
+    /// Whether row `ix` of finished `turn` folds behind its header: those
+    /// of its working, but for the ones that stay showing, as compactions
+    /// and children's cards do.
     private func isFolded(_ ix: Int, in turn: Turn) -> Bool {
-        guard turn.working?.indices.contains(ix) == true else { return false }
-        if case .pinned = timeline.rows[ix] { return false }
-        return true
+        turn.working?.indices.contains(ix) == true && !turn.pinned.contains(UInt32(ix))
     }
 
     private func worked(_ turn: Turn) -> String {
-        guard case let .user(id, _) = timeline.rows[Int(turn.rows.start)], let took = times[id] else {
-            return "Worked"
-        }
-        return "Worked for \(tookTime(took))"
-    }
-
-    private func runningTime(since: Int64) -> String {
-        hms(max(0, Int64(now.timeIntervalSince1970) - since))
+        turn.took.map { "Worked for \(tookText(took: $0))" } ?? "Worked"
     }
 
     @ViewBuilder private func row(_ ix: Int) -> some View {
@@ -67,20 +63,67 @@ struct TranscriptView: View {
                 .background(.fill.secondary, in: .rect(cornerRadius: 18))
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 48)
-        case let .agent(text):
+        case let .agent(_, text):
             Markdown(text: text)
                 .frame(maxWidth: .infinity, alignment: .leading)
-        case let .plain(text), let .pinned(text):
-            if !text.isEmpty {
-                Text(text)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        case let .notice(_, title, description):
+            if !title.isEmpty || description != nil {
+                VStack(alignment: .leading, spacing: 2) {
+                    if !title.isEmpty { Text(title) }
+                    if let description { Text(description).foregroundStyle(.tertiary) }
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+        case let .compaction(_, before, after):
+            Divided(label: before == after
+                ? "Context unchanged by compaction" : "Context compacted · \(before) → \(after) messages")
+        case let .child(_, label):
+            Label(label, systemImage: "arrow.turn.down.right")
+                .font(.subheadline)
+                .lineLimit(2)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: touchTarget, alignment: .leading)
+                .background(.fill.quaternary, in: .rect(cornerRadius: 12))
+        case let .wake(_, returned):
+            Label(wakeText(returned), systemImage: returned == 0 ? "bell" : "return.left")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: touchTarget, alignment: .leading)
+        case .surface:
+            // Only the desktop draws what a `ui` call shows.
+            EmptyView()
         case let .work(work):
             // The newest row of a running turn is still being written.
-            let live = timeline.running != nil && ix == timeline.rows.count - 1
-            WorkRowView(row: work, index: ix, live: live, folds: $folds)
+            let live = timeline.state.runningTurn != nil && ix == timeline.rows.count - 1
+            WorkRowView(row: work, live: live, folds: $folds)
+        }
+    }
+
+    /// What began a turn the daemon began itself, as the desktop says it
+    /// (rho-ui's `wake_line`, which names one returning agent; the core
+    /// doesn't give its name).
+    private func wakeText(_ returned: UInt32) -> String {
+        switch returned {
+        case 0: "Rho continued on its own"
+        case 1: "An agent returned"
+        default: "\(returned) agents returned"
+        }
+    }
+}
+
+/// A running turn's header: how long it has run, ticking each second, and
+/// what holds it up, if anything does.
+private struct WorkingHeader: View {
+    let turn: RunningTurn
+    let clock: Date?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let now = clock ?? context.date
+            let working = "Working for \(runningText(elapsed: max(0, now.timeIntervalSince(turn.since))))"
+            TurnHeader(label: turn.delay.map { "\(working) · \(delayText($0, now: now))" } ?? working)
         }
     }
 }
@@ -108,27 +151,24 @@ private struct TurnHeader: View {
     }
 }
 
-/// How long a finished turn took, as the desktop says it (rho-ui's
-/// `time::took`): "400ms" under a second, tenths under ten ("4.3s"),
-/// then "38s", "1m 20s".
-private func tookTime(_ duration: Duration) -> String {
-    let millis = duration.components.seconds * 1000 + duration.components.attoseconds / 1_000_000_000_000_000
-    if millis < 1000 { return "\(max(millis, 1))ms" }
-    if millis < 10000 {
-        let tenths = (millis + 50) / 100
-        return "\(tenths / 10).\(tenths % 10)s"
-    }
-    return hms((millis + 500) / 1000)
-}
+/// A label between two rules, across the transcript, as the desktop draws
+/// a compaction.
+private struct Divided: View {
+    let label: String
 
-/// "38s", "1m 20s", "2h 5m": units with nothing in them left out
-/// (rho-ui's `time::hms`).
-private func hms(_ seconds: Int64) -> String {
-    guard seconds >= 60 else { return "\(seconds)s" }
-    return [(seconds / 3600, "h"), (seconds % 3600 / 60, "m"), (seconds % 60, "s")]
-        .filter { $0.0 > 0 }
-        .map { "\($0.0)\($0.1)" }
-        .joined(separator: " ")
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack { Divider() }
+            Text(label)
+                .multilineTextAlignment(.center)
+                .layoutPriority(1)
+            VStack { Divider() }
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .frame(minHeight: touchTarget)
+        .accessibilityElement(children: .combine)
+    }
 }
 
 /// The line under the last row: how the last turn ended, or that it

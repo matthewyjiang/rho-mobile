@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import RhoMobileCore
+import SwiftUI
 
 /// A session, by the machine it runs on and its ID there.
 struct SessionKey: Hashable {
@@ -39,52 +40,75 @@ final class Store {
     var machines: [MachineSummary]
     /// Ranked as `ClientEvent.sessionsChanged` gives them.
     var rows: [SessionRow]
+    /// Why each machine's rows may be out of date, in rho's words, while
+    /// reading its list fails: its rows stand as last read
+    /// (`ClientEvent.sessionListState`).
+    var staleLists: [String: String]
+    /// The timeline of each session a screen shows, once the client
+    /// attached it.
     var timelines: [SessionKey: SessionTimeline]
-    /// How long each turn this app watched took, by its prompt's message
-    /// ID, for "Worked for": the daemon replays a session without times.
-    /// M5 times them and keeps them on disk, as rho-ui's `turn_times.rs`
-    /// does.
-    var turnTimes: [String: Duration]
+    /// Why a session a screen shows stopped being followed, until it is
+    /// again.
+    var detached: [SessionKey: DetachReason]
     /// Each machine's paired devices.
     var devices: [String: [PairedDevice]]
     /// The code each machine's "Pair a device" minted, while it shows.
     var pairings: [String: PairingCode]
-    /// The clock "33m ago" counts from.
-    var now: Date
+    /// The time the mockups' clock stands at, so every shot says the same;
+    /// nil for the app, whose screens follow the real one.
+    let clock: Date?
     // B2 wires Devices to rho-ui-core's `Daemon::devices`, `pair_device`
     // and `revoke_device` through the core.
     /// Whether the machines offer their devices: the mockups' do; the live
     /// app's don't yet.
     let offersDevices: Bool
+    /// Whether a session's requests show, to answer: the mockups' do; the
+    /// live app's don't until M6 sends the answers.
+    let offersAnswers: Bool
     /// The app's client; none for the mockups, whose fixtures stand still.
     @ObservationIgnored private var client: Client?
+    /// The sessions the screens show, each followed while its machine is
+    /// connected.
+    @ObservationIgnored private var watched: Set<SessionKey> = []
+    /// The sessions the client follows, or is attaching.
+    @ObservationIgnored private var following: Set<SessionKey> = []
+    @ObservationIgnored private let reconnects = Reconnects()
+    /// Going to the background and back; none for the mockups.
+    @ObservationIgnored private var hold: BackgroundHold?
 
     init(
         machines: [MachineSummary] = [],
         rows: [SessionRow] = [],
+        staleLists: [String: String] = [:],
         timelines: [SessionKey: SessionTimeline] = [:],
-        turnTimes: [String: Duration] = [:],
+        detached: [SessionKey: DetachReason] = [:],
         devices: [String: [PairedDevice]] = [:],
         pairings: [String: PairingCode] = [:],
-        now: Date = .now,
-        offersDevices: Bool
+        clock: Date? = nil,
+        offersDevices: Bool,
+        offersAnswers: Bool
     ) {
         self.machines = machines
         self.rows = rows
+        self.staleLists = staleLists
         self.timelines = timelines
-        self.turnTimes = turnTimes
+        self.detached = detached
         self.devices = devices
         self.pairings = pairings
-        self.now = now
+        self.clock = clock
         self.offersDevices = offersDevices
+        self.offersAnswers = offersAnswers
     }
 
     /// The app's store: the machines paired before, each connecting with
     /// its token from the Keychain, and the client's events feeding it.
     static func live() -> Store {
-        let store = Store(offersDevices: false)
+        let store = Store(offersDevices: false, offersAnswers: false)
         let client = Client()
         store.client = client
+        store.hold = BackgroundHold(client: client) { [weak store] in
+            store?.machines.allSatisfy { $0.state.isSuspended || $0.state.isFailed } ?? true
+        }
         for (saved, token) in MachineBook.load() {
             switch token {
             case let .kept(token):
@@ -116,18 +140,51 @@ final class Store {
             set(state, of: machine)
         case let .sessionsChanged(rows):
             self.rows = rows
-        case .sessionListState:
-            // Whether a machine's rows are current: the list shows it in M5.
-            break
-        case .timelineReplaced, .timelineChanged, .turnChanged, .inputAsked, .inputResolved, .sessionDetached:
-            // An attached session's: the app attaches none yet (M5).
-            break
+        case let .sessionListState(machine, .stale(message)):
+            staleLists[machine] = message
+        case let .sessionListState(machine, .current):
+            staleLists[machine] = nil
+        case let .timelineReplaced(machine, session, _, timeline):
+            // A `.tail` or a `.reset`, the whole timeline comes again.
+            let key = SessionKey(machine: machine, id: session)
+            guard watched.contains(key) else { return }
+            timelines[key] = timeline
+            detached[key] = nil
+        case let .timelineChanged(machine, session, change):
+            let key = SessionKey(machine: machine, id: session)
+            if timelines[key]?.apply(change) == false {
+                // A change was missed: take the client's timeline whole.
+                if let whole = try? client?.timeline(machine: machine, session: session) { timelines[key] = whole }
+            }
+        case let .turnChanged(machine, session, state):
+            timelines[SessionKey(machine: machine, id: session)]?.state = state
+        case let .inputAsked(machine, session, input):
+            timelines[SessionKey(machine: machine, id: session)]?.inputs.append(input)
+        case let .inputResolved(machine, session, input):
+            timelines[SessionKey(machine: machine, id: session)]?.inputs.removeAll { $0.id == input }
+        case let .sessionDetached(machine, session, reason):
+            let key = SessionKey(machine: machine, id: session)
+            following.remove(key)
+            guard watched.contains(key) else { return }
+            detached[key] = reason
+            // A reattach that failed may go once more (`Client.attach`).
+            if case .failed = reason { attach(key) }
         }
     }
 
     private func set(_ state: ConnectionState, of machine: String) {
         guard let index = machines.firstIndex(where: { $0.id == machine }) else { return }
         machines[index].state = state
+        if state.isConnected {
+            reconnects.connected(machine)
+            // The client follows its sessions again itself; these it
+            // couldn't attach before.
+            for key in watched where key.machine == machine { attach(key) }
+        } else if state.isFailed {
+            // Nothing dials it again until the app comes back.
+            reconnects.gaveUp(machine)
+        }
+        hold?.connectionsChanged()
     }
 
     private func connect(_ machine: Machine, with client: Client) {
@@ -152,17 +209,77 @@ final class Store {
         rows.count { $0.activity == .needsYou && $0.key != except }
     }
 
-    /// The machines not connected, which the list and a session say so of.
-    var troubled: [MachineSummary] {
-        machines.filter { !$0.state.isConnected }
-    }
+    /// The time now, as the screens show it.
+    var now: Date { clock ?? .now }
 
     func ago(_ unixSeconds: Int64) -> String {
         shortAge(unixSeconds, now: now)
     }
 
-    // The actions. Without a client, those not sent to it yet change the
-    // fixtures as its events would.
+    // MARK: Following sessions
+
+    /// Follows session `key` while a screen shows it: attached whenever its
+    /// machine is connected, and again after each reconnect, from where it
+    /// left off.
+    func watch(_ key: SessionKey) {
+        guard client != nil else { return }
+        watched.insert(key)
+        attach(key)
+    }
+
+    /// Stops following session `key`, which no screen shows any more.
+    func unwatch(_ key: SessionKey) {
+        guard client != nil else { return }
+        watched.remove(key)
+        timelines[key] = nil
+        detached[key] = nil
+        if following.remove(key) != nil { detach(key) }
+    }
+
+    /// Attaches `key` if a screen shows it and its machine is connected,
+    /// unless the client follows it already or it was deleted.
+    // core: follow-up after M6, `Client.attach` remembers a session while its machine is offline.
+    private func attach(_ key: SessionKey) {
+        guard let client, watched.contains(key), !following.contains(key), detached[key] != .deleted,
+              machine(key.machine)?.state.isConnected == true
+        else { return }
+        following.insert(key)
+        let connection = reconnects.count(key.machine)
+        Task {
+            do {
+                try await client.attach(machine: key.machine, session: key.id)
+            } catch {
+                following.remove(key)
+                if (error as? ClientError)?.cutOff == true {
+                    // The next connection attaches it, unless it came already.
+                    if reconnects.count(key.machine) > connection { attach(key) }
+                } else if watched.contains(key) {
+                    detached[key] = .failed(message: words(of: error))
+                }
+                return
+            }
+            // The screen went while it attached.
+            if !watched.contains(key) { detach(key) }
+        }
+    }
+
+    private func detach(_ key: SessionKey) {
+        guard let client else { return }
+        Task { try? await client.detach(machine: key.machine, session: key.id) }
+    }
+
+    // MARK: Background and foreground
+
+    /// Follows the scene, going to the background and coming back
+    /// (`BackgroundHold`).
+    func sceneMoved(to phase: ScenePhase) {
+        hold?.sceneMoved(to: phase)
+    }
+
+    // MARK: Actions
+
+    // Without a client, those not sent to it yet change the fixtures as its
+    // events would.
 
     /// Turns notifications from `machine` on or off.
     func setPush(_ on: Bool, machine: String) {
@@ -206,6 +323,11 @@ final class Store {
     func remove(machine: String) {
         machines.removeAll { $0.id == machine }
         rows.removeAll { $0.machine == machine }
+        staleLists[machine] = nil
+        timelines = timelines.filter { $0.key.machine != machine }
+        detached = detached.filter { $0.key.machine != machine }
+        following = following.filter { $0.machine != machine }
+        reconnects.gaveUp(machine)
         guard let client else { return }
         client.remove(id: machine)
         MachineBook.forget(machine)
@@ -215,16 +337,54 @@ final class Store {
         devices[machine]?.removeAll { $0.name == device }
     }
 
-    /// Sends a prompt, or steers the running turn. M5 sends it to the
-    /// Client, whose events then bring the prompt and its turn.
-    func send(_ text: String, to key: SessionKey) {}
+    /// Sends `text` to session `key`: a steer while its turn runs, else a
+    /// prompt, which returns once its turn began. A prompt the connection
+    /// cut off goes again under the same `PromptKey` once the machine is
+    /// back, so it starts one turn at most, unless the machine fails
+    /// meanwhile or the caller's task is cancelled; a steer has no key, so
+    /// it isn't sent again.
+    func send(_ text: String, to key: SessionKey) async throws {
+        guard let client, let hold else { return }
+        if timelines[key]?.state.runningTurn != nil {
+            try await hold.onWire { try await client.steer(machine: key.machine, session: key.id, text: text) }
+            return
+        }
+        let prompt = PromptKey()
+        // core: follow-up after M6, `Client.prompt` resends after a cut itself.
+        while true {
+            let connection = reconnects.count(key.machine)
+            do {
+                return try await hold.onWire {
+                    try await client.prompt(machine: key.machine, session: key.id, text: text, key: prompt)
+                }
+            } catch let error as ClientError where error.cutOff {
+                guard machine(key.machine)?.state.isFailed == false,
+                      await reconnects.wait(key.machine, after: connection)
+                else { throw error }
+            }
+        }
+    }
 
-    /// Stops the running turn. M5 sends it to the Client.
-    func stop(_ key: SessionKey) {}
+    /// Stops session `key`'s running turn.
+    func stop(_ key: SessionKey) async throws {
+        guard let client, let hold else { return }
+        try await hold.onWire { try await client.stop(machine: key.machine, session: key.id) }
+    }
 
-    /// Answers a request. M5 sends it to the Client, whose events then
-    /// resolve it.
+    /// Answers a request. M6 sends it to the Client, through
+    /// `BackgroundHold.onWire`, whose events then resolve it.
     func answer(_ key: SessionKey, input: UInt64, _ reply: InputReply) {}
+
+    /// What went wrong with a call to the client, in rho's words (the
+    /// core's `Display` of a `ClientError`), naming a machine by its label.
+    func words(of error: any Error) -> String {
+        switch error as? ClientError {
+        case let .NotConnected(machine)?: "\(self.machine(machine)?.label ?? machine) isn't connected"
+        case .UnknownMachine?: "The machine was removed"
+        case let error?: error.description
+        case nil: error.localizedDescription
+        }
+    }
 }
 
 /// Why pairing kept no machine: the core paired nothing, or the app

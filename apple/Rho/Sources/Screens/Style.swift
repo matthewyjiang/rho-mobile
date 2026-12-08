@@ -126,6 +126,8 @@ extension ConnectionState {
     var isConnected: Bool { if case .connected = self { true } else { false } }
 
     var isFailed: Bool { if case .failed = self { true } else { false } }
+
+    var isSuspended: Bool { if case .suspended = self { true } else { false } }
 }
 
 extension ConnectionFailure {
