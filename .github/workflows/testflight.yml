@@ -1,0 +1,168 @@
+name: TestFlight
+
+# Every push to main, and a run by hand on any branch, archives the app and
+# uploads it to TestFlight, signed in the cloud through an App Store Connect
+# API key: the runner holds no certificate or profile. A pull request that
+# touches the app archives it unsigned, to prove the Release build and what
+# App Store validation checks, and uploads nothing. The build ships the
+# committed Cargo.lock, not rho-ui's latest as CI checks.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/testflight.yml
+      - apple/**
+      - crates/**
+      - Cargo.toml
+      - Cargo.lock
+      - mise.toml
+      - rust-toolchain.toml
+      - scripts/build-xcframework.sh
+      - scripts/check-archive.sh
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A new push to a PR replaces its running check; other runs go on, with
+# their uploads in order (the archive job's own group).
+concurrency:
+  group: testflight-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Uploads only from this repository, never a fork or a pull request, and
+  # only once its secrets are set (README, "TestFlight"); until then a push
+  # skips the rest with a notice and stays green.
+  gate:
+    name: Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      # skip, unsigned or upload.
+      mode: ${{ steps.gate.outputs.mode }}
+    steps:
+      - id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          UPSTREAM: ${{ github.repository == 'matthewyjiang/rho-mobile' }}
+          SECRETS_SET: ${{ secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_KEY_P8 != '' && secrets.DEVELOPMENT_TEAM != '' }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            mode=unsigned
+          elif [ "$UPSTREAM" = true ] && [ "$SECRETS_SET" = true ]; then
+            mode=upload
+          else
+            mode=skip
+            echo "::notice title=TestFlight upload skipped::Set the ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 and DEVELOPMENT_TEAM secrets in matthewyjiang/rho-mobile to upload (README, TestFlight)."
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+  archive:
+    name: Archive${{ needs.gate.outputs.mode == 'upload' && ' and upload' || ' (unsigned)' }}
+    needs: gate
+    if: needs.gate.outputs.mode != 'skip'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    # One upload at a time, in push order; a newer push waits rather than
+    # cancel one in flight.
+    concurrency:
+      group: testflight-archive-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+      UPLOAD: ${{ needs.gate.outputs.mode == 'upload' }}
+      # The run's number, so it rises with every run; the attempt keeps a
+      # rerun from colliding with an upload already made.
+      BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+    outputs:
+      bundle-id: ${{ steps.check.outputs.bundle-id }}
+      version: ${{ steps.check.outputs.version }}
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - run: echo "ARCHIVE=$RUNNER_TEMP/Rho.xcarchive" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: rust
+      # Pinned, as is every third-party action in a job that holds the key.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Without --test-support, which the archive's build phase refuses.
+      - name: Build the XCFramework
+        run: ./scripts/build-xcframework.sh
+      # Unsigned: automatic signing at archive time wants a development
+      # certificate, which on a fresh runner Xcode would make anew each run.
+      # The export signs it for distribution instead.
+      - name: Archive
+        env:
+          DEVELOPMENT_TEAM: ${{ secrets.DEVELOPMENT_TEAM }}
+        run: |
+          xcodebuild archive -project apple/Rho.xcodeproj -scheme Rho -configuration Release \
+            -destination generic/platform=iOS -archivePath "$ARCHIVE" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" \
+            CODE_SIGNING_ALLOWED=NO | xcbeautify
+      - name: Check the archive
+        id: check
+        run: ./scripts/check-archive.sh "$ARCHIVE" "$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+      - name: Write the App Store Connect key
+        if: env.UPLOAD == 'true'
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: ./scripts/write-asc-key.sh
+      # Cloud-managed signing: Xcode makes the App Store profile and signs
+      # with the team's cloud distribution certificate, then uploads.
+      - name: Sign and upload to TestFlight
+        if: env.UPLOAD == 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          DEVELOPMENT_TEAM: ${{ secrets.DEVELOPMENT_TEAM }}
+        run: |
+          options="$RUNNER_TEMP/ExportOptions.plist"
+          cp apple/ExportOptions.plist "$options"
+          plutil -insert teamID -string "$DEVELOPMENT_TEAM" "$options"
+          xcodebuild -exportArchive -archivePath "$ARCHIVE" \
+            -exportOptionsPlist "$options" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+      # Before the post steps, which run actions' code.
+      - name: Remove the App Store Connect key
+        if: always()
+        run: '[ -z "${ASC_KEY_PATH:-}" ] || rm -f "$ASC_KEY_PATH"'
+
+  # Off the Mac: the wait for App Store Connect's processing is most of it.
+  testers:
+    name: Hand to testers
+    needs: [gate, archive]
+    if: needs.gate.outputs.mode == 'upload'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Write the App Store Connect key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: ./scripts/write-asc-key.sh
+      # What to Test is the commit's subject; TESTFLIGHT_GROUP, a repository
+      # variable, names an external group to send the build to.
+      - name: Set What to Test, and send to the group
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          BUNDLE_ID: ${{ needs.archive.outputs.bundle-id }}
+          MARKETING_VERSION: ${{ needs.archive.outputs.version }}
+          BUILD_NUMBER: ${{ needs.archive.outputs.build }}
+          TESTFLIGHT_GROUP: ${{ vars.TESTFLIGHT_GROUP }}
+        run: |
+          WHAT_TO_TEST=$(git log -1 --format='%s (%h)') \
+            scripts/testflight-beta.py
+      - name: Remove the App Store Connect key
+        if: always()
+        run: '[ -z "${ASC_KEY_PATH:-}" ] || rm -f "$ASC_KEY_PATH"'

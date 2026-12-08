@@ -42,4 +42,24 @@ scripts/shoot-mockups.sh <out dir> [name-prefix ...]
 scripts/contact-sheet.py <sheet.png> <shot.png> ...   # lay shots side by side (Pillow)
 ```
 
+## TestFlight
+
+Every push to `main` goes to TestFlight (`.github/workflows/testflight.yml`), after any upload still in flight (a push waiting behind one gives way to a newer push), as does a run by hand on any branch (Actions, TestFlight, Run workflow). The runner builds the core and archives the app, and Xcode signs it in the cloud with an App Store Connect API key and uploads it; no certificate or profile is kept anywhere. The build number is the workflow's run number and attempt (`12.1`), and the build's What to Test is its commit's subject. A pull request that touches the app archives it unsigned, checks what App Store validation looks for (`scripts/check-archive.sh`, including the privacy manifest against the APIs the binary calls), and uploads nothing.
+
+It needs four repository secrets (Settings, Secrets and variables, Actions); until they're set, a push skips the upload with a notice:
+
+| Secret | Value |
+| --- | --- |
+| `ASC_KEY_ID` | The API key's Key ID |
+| `ASC_ISSUER_ID` | The Issuer ID above the keys list |
+| `ASC_KEY_P8` | The downloaded `AuthKey_<id>.p8`: its text, or its base64 |
+| `DEVELOPMENT_TEAM` | The team ID, in Membership details on developer.apple.com |
+
+Once, by hand:
+
+1. In Certificates, Identifiers & Profiles, check that Identifiers lists `com.matthewyjiang.rho`, and register it (an explicit App ID) if not.
+2. In App Store Connect, add the app (Apps, +, New App): iOS, a name of your choosing (the App Store's names are unique; the home screen still says rho), English (U.S.), the bundle ID above, any SKU.
+3. In Users and Access, Integrations, App Store Connect API, generate a team key with Admin access, which cloud signing needs, and download its `.p8` (only once). Set the secrets, e.g. `gh secret set ASC_KEY_P8 < AuthKey_<id>.p8`.
+4. In the app's TestFlight tab, fill in Test Information, then add testers. People on the team: an internal group with automatic distribution gets every build. Anyone else: make an external group (invite by email or turn on its public link) and set the repository variable `TESTFLIGHT_GROUP` to its name (`gh variable set TESTFLIGHT_GROUP --body <name>`): each build is added to it and sent to beta review, which takes about a day for a version's first build and is usually immediate after that.
+
 [AGENTS.md](AGENTS.md) has the rules for changes.
