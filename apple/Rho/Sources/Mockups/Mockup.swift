@@ -226,12 +226,12 @@ struct Mockup: Identifiable {
 extension Mockup {
     // MARK: 10. Start a session or a lead
 
-    static func starting(_ start: StartView.Start) -> Seed {
+    static func starting(_ start: StartView.Setup) -> Seed {
         Seed(sheet: .start(start))
     }
 
-    static let newSession = StartView.Start(kind: .session, machine: Fixtures.workstation)
-    static let newLead = StartView.Start(kind: .lead, machine: Fixtures.workstation, picked: [Fixtures.rhoUI, Fixtures.rho])
+    static let newSession = StartView.Setup(kind: .session, machine: Fixtures.workstation)
+    static let newLead = StartView.Setup(kind: .lead, machine: Fixtures.workstation, picked: [Fixtures.rhoUI, Fixtures.rho])
     static let fixFlake = "Fix the flaky reconnect test in link.rs"
 
     static let start = [
@@ -246,7 +246,7 @@ extension Mockup {
         })),
         Mockup(id: "10-new-session-projects", seed: starting(with(newSession) { $0.pages = [.projects] })),
         Mockup(id: "10-new-session-browse", seed: starting(with(newSession) {
-            $0.pages = [.projects, .folder(nil, git: false), .folder("\(Fixtures.home)/Projects", git: false)]
+            $0.pages = [.projects, .folder(nil), .folder("\(Fixtures.home)/Projects")]
         })),
         Mockup(id: "10-new-session-starting", seed: starting(with(newSession) {
             $0.prompt = fixFlake
@@ -261,7 +261,7 @@ extension Mockup {
         Mockup(id: "10-new-lead-projects", seed: starting(with(newLead) { $0.pages = [.projects] })),
     ]
 
-    private static func with(_ start: StartView.Start, _ change: (inout StartView.Start) -> Void) -> StartView.Start {
+    private static func with(_ start: StartView.Setup, _ change: (inout StartView.Setup) -> Void) -> StartView.Setup {
         var start = start
         change(&start)
         return start

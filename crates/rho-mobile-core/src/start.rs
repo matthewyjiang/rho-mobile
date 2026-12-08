@@ -15,8 +15,9 @@
 use std::path::{Path, PathBuf};
 
 use rho_ui_core::{
-    Checkout, Daemon, FsListing, HostError, Kind, ModelRef, OptionChange, Runtime, Session,
-    SessionId,
+    session_list::{NEW_LEAD, NEW_SESSION},
+    Checkout, FsListing, FsLookResponse, FsSubfolder, HostError, Kind, ModelRef, OptionChange,
+    Runtime, Session,
 };
 
 use crate::{client::Client, event::ClientError};
@@ -84,8 +85,9 @@ pub struct NewSession {
 pub struct Folders {
     /// The folder, its symlinks resolved.
     pub path: String,
-    /// The folder it is in; `None` at the top.
-    pub parent: Option<String>,
+    /// The project choosing it starts in, as rho-ui adds a folder: for one
+    /// in a git repository, a worktree of it included, its main checkout.
+    pub project: Project,
     /// Its subfolders but hidden ones, by name.
     pub subfolders: Vec<Subfolder>,
 }
@@ -97,9 +99,19 @@ pub struct Subfolder {
     pub name: String,
     /// Its path.
     pub path: String,
-    /// Whether it is the top of a git checkout, which a new worktree can
-    /// start from.
+    /// Whether it is the top of a git checkout.
     pub git: bool,
+}
+
+/// What the sheet starting a session of `kind` is titled, in rho-ui's
+/// words: "New session", "New lead".
+#[uniffi::export]
+pub fn start_title(kind: Kind) -> String {
+    match kind {
+        Kind::Session => NEW_SESSION,
+        Kind::Lead => NEW_LEAD,
+    }
+    .to_owned()
 }
 
 /// What a new session of `kind`, on `runtime`, asks of its empty
@@ -143,33 +155,21 @@ impl Client {
             None => PathBuf::from(host.info().await.map_err(host_error)?.home.as_str()),
         };
         let look = host.look(None, Some(&folder)).await.map_err(host_error)?;
-        let shown = folder.display();
-        let refused = |message: String| ClientError::Daemon { message };
-        match look.listing {
-            Some(FsListing::Listed { real, subfolders }) => {
-                let real = real.map_or_else(|| folder.clone(), |real| PathBuf::from(real.as_str()));
-                let mut subfolders: Vec<Subfolder> = subfolders
-                    .into_iter()
-                    .filter(|subfolder| !subfolder.name.starts_with('.'))
-                    .map(|subfolder| Subfolder {
-                        path: path_text(&real.join(&subfolder.name)),
-                        git: subfolder.git.is_some(),
-                        name: subfolder.name,
-                    })
-                    .collect();
-                subfolders.sort_by_cached_key(|subfolder| subfolder.name.to_lowercase());
-                Ok(Folders {
-                    path: path_text(&real),
-                    parent: real.parent().map(path_text),
-                    subfolders,
-                })
-            }
-            Some(FsListing::Gone) => Err(refused(format!("{shown} isn't there"))),
-            Some(FsListing::NotFolder) => Err(refused(format!("{shown} isn't a folder"))),
-            Some(FsListing::Denied) => Err(refused(format!("rho may not read {shown}"))),
-            Some(FsListing::Failed { message }) => Err(refused(message)),
-            Some(_) | None => Err(host_error(HostError::Unknown)),
-        }
+        let (real, listed) = subfolders(look, &folder)?;
+        let mut subfolders: Vec<Subfolder> = listed
+            .into_iter()
+            .map(|subfolder| Subfolder {
+                path: path_text(&real.join(&subfolder.name)),
+                git: subfolder.git.is_some(),
+                name: subfolder.name,
+            })
+            .collect();
+        subfolders.sort_by_cached_key(|subfolder| subfolder.name.to_lowercase());
+        Ok(Folders {
+            path: path_text(&real),
+            project: choices::project_of(host, &real).await?,
+            subfolders,
+        })
     }
 
     /// Opens a new session on `machine` as `new` sets it up, and returns
@@ -203,7 +203,9 @@ impl Client {
             // Before anything follows it, as rho-ui's desktop sets up a
             // session started from its draft: the answer carries it.
             if let Err(error) = daemon.set_option(&id, OptionChange::Model(model)).await {
-                let_go(&daemon, &id).await;
+                // Unfollowed and unsaved, the daemon discards it, as
+                // rho-ui's desktop lets go of a start it couldn't set up.
+                let _ = daemon.detach(&id).await;
                 return Err(error.into());
             }
         }
@@ -247,11 +249,32 @@ impl Client {
     }
 }
 
-/// Lets session `id`, which nothing follows and which saved nothing, go:
-/// its daemon discards it, as rho-ui's desktop lets go of a start it
-/// couldn't set up. Best effort.
-async fn let_go(daemon: &Daemon, id: &SessionId) {
-    let _ = daemon.detach(id).await;
+/// What `look` lists of `asked`: the folder, its symlinks resolved, and
+/// its subfolders but hidden ones, or why it can't be listed.
+// rho-ui-core: rho-ui reads a listing so (`folders.rs`, `listing`,
+// `Unlisted`, `is_hidden`); restated here.
+fn subfolders(
+    look: FsLookResponse,
+    asked: &Path,
+) -> Result<(PathBuf, Vec<FsSubfolder>), ClientError> {
+    let shown = asked.display();
+    let refused = |message: String| ClientError::Daemon { message };
+    match look.listing {
+        Some(FsListing::Listed { real, subfolders }) => {
+            let real =
+                real.map_or_else(|| asked.to_path_buf(), |real| PathBuf::from(real.as_str()));
+            let shown = subfolders
+                .into_iter()
+                .filter(|subfolder| !subfolder.name.starts_with('.'))
+                .collect();
+            Ok((real, shown))
+        }
+        Some(FsListing::Gone) => Err(refused(format!("{shown} isn't there"))),
+        Some(FsListing::NotFolder) => Err(refused(format!("{shown} isn't a folder"))),
+        Some(FsListing::Denied) => Err(refused(format!("rho may not read {shown}"))),
+        Some(FsListing::Failed { message }) => Err(refused(message)),
+        Some(_) | None => Err(host_error(HostError::Unknown)),
+    }
 }
 
 /// Why a host call failed, as the app tells it.

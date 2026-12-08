@@ -361,25 +361,31 @@ fn a_lead_that_wont_open_leaves_no_folder() {
 }
 
 /// The machine's folders browse from its home: hidden ones left out, a
-/// git checkout marked, and each folder knows the one it is in.
+/// git checkout marked, and choosing a folder in a repository starts in
+/// its main checkout, as rho-ui adds a folder.
 #[test]
 fn browses_the_machines_folders_from_its_home() {
     let machine = Machine::start();
+    std::fs::create_dir_all(machine.project().join("src")).expect("a subfolder");
     block_on(async {
         let client = machine.client().await;
         let home = client.folders("devbox", None).await.expect("home reads");
         assert_eq!(home.path, path(&machine.home()));
+        assert!(!home.project.git, "the home is no repository");
         let names: Vec<(&str, bool)> = home
             .subfolders
             .iter()
             .map(|folder| (folder.name.as_str(), folder.git))
             .collect();
         assert_eq!(names, [("Notes", false), ("proj", true)]);
-        let proj = client
-            .folders("devbox", Some(home.subfolders[1].path.clone()))
+        let src = client
+            .folders("devbox", Some(path(&machine.project().join("src"))))
             .await
             .expect("a subfolder reads");
-        assert_eq!(proj.parent.as_deref(), Some(home.path.as_str()));
+        assert_eq!(src.path, path(&machine.project().join("src")));
+        assert_eq!(src.project.path, path(&machine.project()));
+        assert_eq!(src.project.name, "proj");
+        assert!(src.project.git, "{src:#?}");
         let gone = client
             .folders("devbox", Some(path(&machine.home().join("gone"))))
             .await;

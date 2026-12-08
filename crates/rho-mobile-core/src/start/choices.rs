@@ -8,11 +8,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rho_ui_core::{
-    Daemon, FsListing, Host, Kind, ModelChoice, Runtime, RuntimeModels, SessionSummary,
-};
+use rho_ui_core::{Daemon, Host, Kind, ModelChoice, Runtime, RuntimeModels, SessionSummary};
 
-use super::{host_error, path_text};
+use super::{host_error, path_text, subfolders};
 use crate::event::ClientError;
 
 /// What a new session or lead on a machine may start with.
@@ -117,7 +115,8 @@ async fn runtimes(daemon: &Daemon) -> Result<Vec<RuntimeChoice>, ClientError> {
                 runtime,
                 label: runtime.label().to_owned(),
                 unavailable,
-                default_model: (models.iter())
+                default_model: models
+                    .iter()
                     .find(|choice| choice.model() == default)
                     .map(|choice| choice.label().to_owned()),
                 models: models.iter().map(pick).collect(),
@@ -178,15 +177,7 @@ async fn projects(
     saved: &[SessionSummary],
 ) -> Result<Vec<Project>, ClientError> {
     let clones = rho_home.join("projects");
-    let mut used: BTreeMap<PathBuf, i64> = BTreeMap::new();
-    for session in saved {
-        if session.agent().map(Kind::of) == Some(Kind::Lead) {
-            continue;
-        }
-        let at = i64::try_from(session.updated_at()).unwrap_or(i64::MAX);
-        let newest = used.entry(session.cwd().to_path_buf()).or_insert(at);
-        *newest = (*newest).max(at);
-    }
+    let used = last_used(saved);
     let found = found_in(host, &clones).await;
     let mut folders: Vec<PathBuf> = used.keys().cloned().collect();
     folders.extend(
@@ -214,43 +205,70 @@ async fn projects(
 }
 
 /// The folders in `clones`, the clone folder, but hidden ones: projects
-/// for as long as they are there, as rho-ui finds them
-/// (`cloning::find_projects`). None if it can't be read.
+/// for as long as they are there. None if it can't be read.
+// rho-ui-core: rho-ui finds them so (`cloning::find_projects`); restated
+// here.
 async fn found_in(host: &Host, clones: &Path) -> Vec<PathBuf> {
     let Ok(look) = host.look(None, Some(clones)).await else {
         return Vec::new();
     };
-    let Some(FsListing::Listed { real, subfolders }) = look.listing else {
+    let Ok((real, listed)) = subfolders(look, clones) else {
         return Vec::new();
     };
-    let real = real.map_or_else(|| clones.to_path_buf(), |real| PathBuf::from(real.as_str()));
-    subfolders
+    listed
         .into_iter()
-        .filter(|subfolder| !subfolder.name.starts_with('.'))
         .map(|subfolder| real.join(subfolder.name))
         .collect()
 }
 
-/// The folders `saved` work in, but leads', on a daemon that reads no
-/// repositories (before rho 3.11): each its own project, which may be a
-/// git repository.
-fn folders_of(saved: &[SessionSummary]) -> Vec<Project> {
-    let mut projects: BTreeMap<PathBuf, Project> = BTreeMap::new();
+/// The project choosing `folder` starts in, as rho-ui adds a folder: for
+/// one in a git repository, its main checkout.
+pub(super) async fn project_of(host: &Host, folder: &Path) -> Result<Project, ClientError> {
+    let read = host
+        .repos(&[folder.to_path_buf()], Vec::new())
+        .await
+        .map_err(host_error)?;
+    let (path, git) = read.into_iter().next().map_or_else(
+        || (folder.to_path_buf(), false),
+        |read| (PathBuf::from(read.project.as_str()), read.repo.is_some()),
+    );
+    Ok(Project {
+        name: folder_name(&path),
+        path: path_text(&path),
+        git,
+        used: None,
+    })
+}
+
+/// When a session last worked in each folder `saved` work in, in Unix
+/// seconds; a lead's own folder is in no project.
+fn last_used(saved: &[SessionSummary]) -> BTreeMap<PathBuf, i64> {
+    let mut used: BTreeMap<PathBuf, i64> = BTreeMap::new();
     for session in saved {
         if session.agent().map(Kind::of) == Some(Kind::Lead) {
             continue;
         }
         let at = i64::try_from(session.updated_at()).unwrap_or(i64::MAX);
-        let project =
-            (projects.entry(session.cwd().to_path_buf())).or_insert_with_key(|path| Project {
-                path: path_text(path),
-                name: folder_name(path),
-                git: true,
-                used: None,
-            });
-        project.used = project.used.max(Some(at));
+        let newest = used.entry(session.cwd().to_path_buf()).or_insert(at);
+        *newest = (*newest).max(at);
     }
-    ordered(projects.into_values().collect())
+    used
+}
+
+/// The folders `saved` work in, on a daemon that reads no repositories
+/// (before rho 3.11): each its own project, which may be a git
+/// repository, so a new worktree is offered and its daemon says if not.
+fn folders_of(saved: &[SessionSummary]) -> Vec<Project> {
+    let projects = last_used(saved)
+        .into_iter()
+        .map(|(path, at)| Project {
+            path: path_text(&path),
+            name: folder_name(&path),
+            git: true,
+            used: Some(at),
+        })
+        .collect();
+    ordered(projects)
 }
 
 /// `projects`, the most recently used first, then those never used, by

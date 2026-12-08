@@ -53,10 +53,11 @@ final class Store {
     var devices: [String: [PairedDevice]]
     /// The code each machine's "Pair a device" minted, while it shows.
     var pairings: [String: PairingCode]
-    /// What each machine offers a new session, and its folders by path
-    /// ("" for its home), for the mockups; the app asks its client.
-    @ObservationIgnored var startFixtures: [String: StartChoices] = [:]
-    @ObservationIgnored var folderFixtures: [String: Folders] = [:]
+    /// What each machine offers a new session, and its folders by
+    /// machine and path ("" for its home), for the mockups; the app asks
+    /// its client.
+    @ObservationIgnored private let startFixtures: [String: StartChoices]
+    @ObservationIgnored private let folderFixtures: [String: [String: Folders]]
     /// The time the mockups' clock stands at, so every shot says the same;
     /// nil for the app, whose screens follow the real one.
     let clock: Date?
@@ -85,6 +86,8 @@ final class Store {
         detached: [SessionKey: DetachReason] = [:],
         devices: [String: [PairedDevice]] = [:],
         pairings: [String: PairingCode] = [:],
+        startChoices: [String: StartChoices] = [:],
+        folders: [String: [String: Folders]] = [:],
         clock: Date? = nil,
         offersDevices: Bool
     ) {
@@ -95,6 +98,8 @@ final class Store {
         self.detached = detached
         self.devices = devices
         self.pairings = pairings
+        startFixtures = startChoices
+        folderFixtures = folders
         self.clock = clock
         self.offersDevices = offersDevices
     }
@@ -431,7 +436,7 @@ final class Store {
     /// `folder` of `machine` and its subfolders, or its home's with nil.
     func folders(on machine: String, at folder: String?) async throws -> Folders {
         guard let client else {
-            guard let folders = folderFixtures[folder ?? ""] else { throw ClientError.NotConnected(machine: machine) }
+            guard let folders = folderFixtures[machine]?[folder ?? ""] else { throw ClientError.NotConnected(machine: machine) }
             return folders
         }
         return try await client.folders(machine: machine, folder: folder)

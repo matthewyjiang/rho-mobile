@@ -44,14 +44,14 @@ extension Fixtures {
 
     /// The machine's folders by path, "" for its home.
     static let folders: [String: Folders] = [
-        "": Folders(path: home, parent: "/Users", subfolders: [
+        "": Folders(path: home, project: Project(path: home, name: "matt", git: false, used: nil), subfolders: [
             Subfolder(name: "Documents", path: "\(home)/Documents", git: false),
             Subfolder(name: "dotfiles", path: "\(home)/dotfiles", git: true),
             Subfolder(name: "Downloads", path: "\(home)/Downloads", git: false),
             Subfolder(name: "Projects", path: "\(home)/Projects", git: false),
             Subfolder(name: "src", path: "\(home)/src", git: false),
         ]),
-        "\(home)/Projects": Folders(path: "\(home)/Projects", parent: home, subfolders: [
+        "\(home)/Projects": Folders(path: "\(home)/Projects", project: Project(path: "\(home)/Projects", name: "Projects", git: false, used: nil), subfolders: [
             Subfolder(name: "rho", path: "\(home)/Projects/rho", git: true),
             Subfolder(name: "rho-mobile", path: "\(home)/Projects/rho-mobile", git: true),
             Subfolder(name: "rho-ui", path: "\(home)/Projects/rho-ui", git: true),
