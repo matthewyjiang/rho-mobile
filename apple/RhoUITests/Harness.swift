@@ -82,14 +82,28 @@ extension XCTestCase {
         XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: wait), "the session opened")
     }
 
+    /// Types `text` into `field` once it has the keyboard: focus lands a
+    /// moment after the tap or the button that gives it, and `typeText`
+    /// fails before then.
+    func typeText(_ text: String, into field: XCUIElement) {
+        XCTAssertTrue(field.wait(for: \.hasKeyboardFocus, toEqual: true, timeout: wait), "the keyboard is in \(field)")
+        field.typeText(text)
+    }
+
     /// Types `text` in the composer and sends it.
     func send(_ app: XCUIApplication, _ text: String) {
         let composer = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: wait), "the composer")
         composer.tap()
-        composer.typeText(text)
+        typeText(text, into: composer)
         let send = app.buttons["Send"]
         XCTAssertTrue(send.isEnabled, "connected, it sends")
         send.tap()
     }
+}
+
+extension XCUIElement {
+    /// Whether the keyboard types into this element. XCUIElement answers it
+    /// only by key: its public `hasFocus` is the focus engine's, on tvOS.
+    var hasKeyboardFocus: Bool { value(forKey: "hasKeyboardFocus") as? Bool ?? false }
 }

@@ -29,8 +29,8 @@ final class InputUITests: XCTestCase {
             let reason = app.descendants(matching: .any).matching(identifier: "Text box").firstMatch
             XCTAssertTrue(reason.waitForExistence(timeout: wait), "Deny opens the reason: \(app.debugDescription)")
             XCTAssertFalse(app.buttons["Allow once"].exists, "the reason replaces the answers")
-            // Into the field Deny focused.
-            app.typeText("too risky")
+            // Deny gives the reason the keyboard.
+            typeText("too risky", into: reason)
             app.buttons["Deny"].tap()
             XCTAssertTrue(
                 app.staticTexts["you chose deny: too risky"].waitForExistence(timeout: wait),
@@ -49,7 +49,7 @@ final class InputUITests: XCTestCase {
             app.buttons["Deny"].tap()
             let reason = app.descendants(matching: .any).matching(identifier: "Text box").firstMatch
             XCTAssertTrue(reason.waitForExistence(timeout: wait), "Deny opens the reason: \(app.debugDescription)")
-            app.typeText("too risky")
+            typeText("too risky", into: reason)
 
             app.descendants(matching: .any).matching(identifier: "Composer").firstMatch.tap()
             XCTAssertTrue(reason.waitForNonExistence(timeout: wait), "the composer's keyboard hides the card")
@@ -102,7 +102,7 @@ final class InputUITests: XCTestCase {
             let feedback = app.descendants(matching: .any).matching(identifier: "Text box").firstMatch
             XCTAssertTrue(feedback.waitForExistence(timeout: wait), "the plan's sheet: \(app.debugDescription)")
             feedback.tap()
-            app.typeText("split step 2")
+            typeText("split step 2", into: feedback)
             app.buttons["Keep planning"].tap()
             XCTAssertTrue(
                 app.staticTexts["you chose keep_planning: split step 2"].waitForExistence(timeout: wait),
