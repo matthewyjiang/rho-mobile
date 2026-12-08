@@ -177,9 +177,15 @@ impl Transcript {
         }
     }
 
+    /// The entries the rows stand on: `session`'s, or while the daemon
+    /// replays it, those the rows were built from.
+    pub(crate) fn entries<'a>(&'a self, session: &'a Session) -> &'a [Entry] {
+        self.shown.as_deref().unwrap_or(session.entries())
+    }
+
     /// The rows and turns `changed` names, as records.
     pub(crate) fn change(&self, session: &Session, changed: Changed) -> TimelineChange {
-        let entries = self.shown.as_deref().unwrap_or(session.entries());
+        let entries = self.entries(session);
         let rows = self.timeline.rows().get(changed.rows..).unwrap_or_default();
         let turns = changed.turns..self.timeline.turns().len();
         TimelineChange {

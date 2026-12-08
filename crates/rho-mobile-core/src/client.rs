@@ -10,6 +10,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
     future::Future,
+    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
 };
 
@@ -24,6 +25,7 @@ use tokio::{
 
 use crate::{
     event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume},
+    image::{self, ImageError, ImageRef},
     link::{self, Command},
     lock,
     session_list::{self, ListRead, MachineList, SessionRow},
@@ -399,6 +401,54 @@ impl Client {
         }
         Ok(())
     }
+
+    /// The bytes of image `image` of attached `session`, as a row names
+    /// it, for the app to decode at the size it shows: one an entry holds
+    /// at once, and a file a message names read on the machine, from the
+    /// session's folder when relative, one read at a time. The app fetches
+    /// each as it comes into view.
+    ///
+    /// # Errors
+    ///
+    /// [`ImageError::Refused`] for one that can't be shown, and
+    /// [`ImageError::Unread`] for one that may be once fetched again: the
+    /// machine isn't connected, the session isn't attached, or no file is
+    /// there yet.
+    pub async fn image(
+        &self,
+        machine: &str,
+        session: &str,
+        image: ImageRef,
+    ) -> Result<Vec<u8>, ImageError> {
+        let link = self.inner.machine(machine)?;
+        let src = match image {
+            ImageRef::Held {
+                entry,
+                index,
+                bytes,
+            } => {
+                let mut state = link.state();
+                let open = state.open(session)?;
+                return image::held(open.transcript.entries(&open.session), entry, index, bytes);
+            }
+            // The entry only tells one message's file from another's.
+            ImageRef::File { src, .. } => src,
+        };
+        let daemon = link.daemon(machine)?;
+        let folder = link
+            .state()
+            .open(session)?
+            .workspace
+            .clone()
+            .ok_or_else(|| ClientError::NotAttached {
+                session: session.to_owned(),
+            })?;
+        // One at a time, as the desktop reads a view's pictures, so a
+        // transcript's images don't hold up the rest the connection
+        // carries.
+        let _turn = link.reads.lock().await;
+        image::read_file(daemon.host().cloned(), &folder, &src).await
+    }
 }
 
 /// What UniFFI doesn't export: a test's hooks, and the dialing they share
@@ -432,6 +482,7 @@ impl Client {
             commands,
             task: Mutex::new(None),
             state: Mutex::new(LinkState::new(machines.link_events())),
+            reads: AsyncMutex::new(()),
         });
         let task = self.inner.spawn(link::drive(
             Arc::clone(&self.inner),
@@ -630,6 +681,8 @@ pub(crate) struct MachineLink {
     commands: mpsc::UnboundedSender<Command>,
     task: Mutex<Option<JoinHandle<()>>>,
     state: Mutex<LinkState>,
+    /// Held by the file read under way ([`Client::image`]).
+    reads: AsyncMutex<()>,
 }
 
 /// What a machine's connection knows, whose events go out under its lock.
@@ -806,6 +859,7 @@ impl MachineLink {
         let Some((events, open)) = state.session(session) else {
             return Ok(());
         };
+        open.workspace = Some(attached.workspace().to_path_buf());
         let continuity = open.session.attached(attached);
         open.resume = Some(match continuity {
             Continuity::Kept if cursor.is_some() => Resume::Tail,
@@ -958,6 +1012,9 @@ struct Open {
     /// What the app was last told.
     shown_state: Option<TurnState>,
     shown_inputs: BTreeSet<u64>,
+    /// The folder it works in, once attached: a message's pictures are
+    /// read from it.
+    workspace: Option<PathBuf>,
 }
 
 impl Open {
@@ -969,6 +1026,7 @@ impl Open {
             resume: None,
             shown_state: None,
             shown_inputs: BTreeSet::new(),
+            workspace: None,
         }
     }
 

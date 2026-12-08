@@ -12,6 +12,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 mod client;
 mod event;
+mod image;
 mod link;
 mod pairing;
 pub mod session_list;
@@ -24,6 +25,7 @@ mod words;
 
 pub use client::{Client, InputReply, Machine, PromptKey};
 pub use event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume};
+pub use image::{ImageError, ImageRef};
 pub use pairing::{pair, PairFailure, PairedMachine};
 /// rho-ui-core's own, which the app sees as they are (`event.rs`,
 /// `timeline.rs`).

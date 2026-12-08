@@ -17,14 +17,14 @@ use std::{
 
 use rho_mobile_core::{
     Activity, BridgeRefusal, Client, ClientError, ClientEvent, ConnectionFailure, ConnectionState,
-    DetachReason, InputForm, InputReply, Lead, Machine, OptionKind, PromptKey, Resume, RowSpan,
-    SearchLine, SessionTimeline, TimelineRow, ToolBody, ToolFact, ToolKind, Turn, TurnState,
-    WorkStep,
+    DetachReason, ImageError, ImageRef, InputForm, InputReply, Lead, Machine, OptionKind,
+    PromptKey, Resume, RowSpan, SearchLine, SessionTimeline, TimelineRow, ToolBody, ToolFact,
+    ToolKind, Turn, TurnState, WorkStep,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
     fake_daemon::{Answers, FakeDaemon, JobLists, Script, TuiJob, TUI_SESSION},
-    BridgeTarget, Daemon, DaemonTarget, SessionId,
+    Attachment, BridgeTarget, Daemon, DaemonTarget, Image, ImageFormat, Prompt, SessionId,
 };
 use smol::block_on;
 
@@ -1321,4 +1321,138 @@ fn a_removed_machine_lists_nothing_more() {
         assert_eq!(second.fake.job_lists(), lists, "it isn't read any more");
     });
     assert!(client.sessions().iter().all(|row| row.machine == "devbox"));
+}
+
+/// The picture the reply to "pictures" names, which the test puts in the
+/// session's folder: a white square on blue, 640 x 320.
+const PLOT: &[u8] = include_bytes!("../src/testing/plot.png");
+
+/// A session's images reach the app as its rows name them, and come
+/// whole: an image attached to a prompt, the image a tool call returned,
+/// and a file the reply names, read from the session's folder on the
+/// machine. A file that isn't there fails as unread, to read again; a
+/// link of another kind is refused; and a row's image that is no longer
+/// in its entry fails as unread.
+#[test]
+fn images_reach_the_app_whole() {
+    let machine = Machine1::start(Script::default());
+    let folder = tempfile::tempdir().expect("a temporary directory");
+    std::fs::write(folder.path().join("plot.png"), PLOT).expect("the picture is written");
+    machine.fake.save_session("pics", folder.path(), "pictures");
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client
+            .attach("devbox", "pics")
+            .await
+            .expect("pics attaches");
+        replaced(&client, "pics").await;
+        // Another client prompts with an image, as rho-ui's desktop does.
+        let other = machine.other_client().await;
+        let prompt = Prompt::new(
+            "pictures".to_owned(),
+            vec![Attachment::Image(Image::new(
+                ImageFormat::Png,
+                PLOT.to_vec(),
+            ))],
+        );
+        other
+            .prompt(
+                &SessionId::from("pics"),
+                &prompt,
+                &rho_ui_core::PromptKey::generate(),
+            )
+            .await
+            .expect("the prompt starts a turn");
+        let reply = idle_reply(&client, "pics").await;
+        assert!(
+            reply.contains("](plot.png)"),
+            "the reply names the plot: {reply}"
+        );
+        let timeline = client.timeline("devbox", "pics").expect("attached");
+        let fetch = |image: ImageRef| client.image("devbox", "pics", image);
+
+        let (prompt_entry, attached) = timeline
+            .rows
+            .iter()
+            .find_map(|row| match row {
+                TimelineRow::User { entry, images, .. } if !images.is_empty() => {
+                    Some((*entry, images.clone()))
+                }
+                _ => None,
+            })
+            .expect("the prompt's row names its image");
+        assert_eq!(attached.len(), 1, "{attached:?}");
+        assert_eq!(fetch(attached[0].clone()).await, Ok(PLOT.to_vec()));
+
+        let read = timeline
+            .rows
+            .iter()
+            .find_map(|row| match row {
+                TimelineRow::Work(work) => work.steps.iter().find_map(|step| match step {
+                    WorkStep::Tool(tool) if !tool.images.is_empty() => Some(tool.clone()),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .expect("read_file's step names the image it returned");
+        assert!(read.has_details, "its image opens under its line");
+        let returned = fetch(read.images[0].clone()).await.expect("the image");
+        assert!(returned.starts_with(b"\x89PNG"), "a PNG");
+
+        let reply_entry = timeline
+            .rows
+            .iter()
+            .rev()
+            .find_map(|row| match row {
+                TimelineRow::Agent { entry, .. } => Some(*entry),
+                _ => None,
+            })
+            .expect("the reply's row");
+        let file = |src: &str| ImageRef::File {
+            entry: reply_entry,
+            src: src.to_owned(),
+        };
+        assert_eq!(fetch(file("plot.png")).await, Ok(PLOT.to_vec()));
+        assert_eq!(
+            fetch(file(&format!(
+                "file://{}",
+                folder.path().join("plot.png").display()
+            )))
+            .await,
+            Ok(PLOT.to_vec()),
+            "by its absolute path"
+        );
+        assert_eq!(
+            fetch(file("missing.png")).await,
+            Err(ImageError::Unread {
+                message: "There's no file there.".to_owned()
+            })
+        );
+        assert_eq!(
+            fetch(file("https://example.com/a.png")).await,
+            Err(ImageError::Refused {
+                message: "Rho shows images from files, not https: links.".to_owned()
+            })
+        );
+        let moved = ImageRef::Held {
+            entry: prompt_entry,
+            index: 0,
+            bytes: 1,
+        };
+        assert!(
+            matches!(fetch(moved).await, Err(ImageError::Unread { .. })),
+            "another image than the row's"
+        );
+        assert!(
+            matches!(
+                client.image("devbox", "s1", file("plot.png")).await,
+                Err(ImageError::Unread { .. })
+            ),
+            "a session that isn't attached"
+        );
+    });
 }

@@ -4,7 +4,7 @@
 //! UI tests' runner, beside the app it drives. Only a `test-support` build
 //! has it, which the app never ships.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Mutex};
 
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -12,7 +12,11 @@ use rho_ui_core::{
     SessionId,
 };
 
-use crate::client::Machine;
+use crate::{client::Machine, lock};
+
+/// The picture [`FakeMachine::save_pictures_session`] puts in a session's
+/// folder: a white square on blue, 640 x 320.
+const PLOT: &[u8] = include_bytes!("testing/plot.png");
 
 /// The token the fake bridge takes: any well-formed one.
 const TOKEN: &str = "rho_daemon_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a";
@@ -23,6 +27,8 @@ const TOKEN: &str = "rho_daemon_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a
 pub struct FakeMachine {
     bridge: FakeBridge,
     daemon: FakeDaemon,
+    /// The folders of the sessions it saved, removed with it.
+    folders: Mutex<Vec<tempfile::TempDir>>,
 }
 
 #[uniffi::export]
@@ -37,7 +43,25 @@ impl FakeMachine {
         short_temp_dir();
         let daemon = FakeDaemon::start(Script::default());
         let bridge = FakeBridge::start(daemon.socket(), TOKEN);
-        Self { bridge, daemon }
+        Self {
+            bridge,
+            daemon,
+            folders: Mutex::default(),
+        }
+    }
+
+    /// Saves session `id`, titled `title`, in a folder of its own that
+    /// holds `plot.png`, the picture the prompt "pictures" names, and not
+    /// `missing.png`, the other one it names.
+    ///
+    /// # Panics
+    ///
+    /// If the OS refuses a temporary directory, or the picture in it.
+    pub fn save_pictures_session(&self, id: &str, title: &str) {
+        let folder = tempfile::tempdir().expect("a temporary directory");
+        std::fs::write(folder.path().join("plot.png"), PLOT).expect("the picture is written");
+        self.daemon.save_session(id, folder.path(), title);
+        lock(&self.folders).push(folder);
     }
 
     /// The machine to hand [`crate::Client::connect`], named `id`.
