@@ -20,10 +20,12 @@
 		3478E3C2984853F339BF28ED /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = B36C31BB77C1B820FF197762 /* Keychain.swift */; };
 		36BA74B17EB51FD0393E261B /* Markdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EBCBBFEE7EC7703C5CD46A5 /* Markdown.swift */; };
 		3C946D83ECC1BFA80200A428 /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9353C9CBA7E0F67302F9227 /* Store.swift */; };
+		42BA64789F49FD5AA43EB714 /* LeadsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F8803C611CC85FC208AC043 /* LeadsUITests.swift */; };
 		5146C79730666AB0AD587A3B /* AppRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29198F6BCABAC31E0AC85D35 /* AppRoot.swift */; };
 		584B1DA604A1A024B5CDE416 /* Harness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF9429A54941AD00B83745F /* Harness.swift */; };
 		5FBC79B0A9F487C621E3480D /* PairView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 481CAFA1ED2DE10B7C2427E3 /* PairView.swift */; };
 		683BDD37D4468D07950909A3 /* InputCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F0C44C67480F70B6B0A7D9A /* InputCard.swift */; };
+		73AC6ED34F1189579C72B9B2 /* ListFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B6199DAE68FE520353F89D6 /* ListFixtures.swift */; };
 		7BBD03312735B082614C2835 /* MachinesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34E84FDAEA3A2DDE5FDA13C5 /* MachinesView.swift */; };
 		7CD4AFFA1F2E33CC6E9E8721 /* SessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCC809285CB951995E071A50 /* SessionView.swift */; };
 		7F0AB5FBA3A99215D006E062 /* RhoMobileCore in Frameworks */ = {isa = PBXBuildFile; productRef = 74266200AAE69F2E02EBBB6B /* RhoMobileCore */; };
@@ -61,6 +63,8 @@
 /* Begin PBXFileReference section */
 		059C3BC0051018D2CC9D8C5B /* PairingUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingUITests.swift; sourceTree = "<group>"; };
 		0A1C8008A6768681959DF41C /* SessionRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRowView.swift; sourceTree = "<group>"; };
+		0B6199DAE68FE520353F89D6 /* ListFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListFixtures.swift; sourceTree = "<group>"; };
+		1F8803C611CC85FC208AC043 /* LeadsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LeadsUITests.swift; sourceTree = "<group>"; };
 		219041F53682C2DC1FB18D01 /* Fixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fixtures.swift; sourceTree = "<group>"; };
 		27479A70AC26979A0E28C713 /* ClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientTests.swift; sourceTree = "<group>"; };
 		29198F6BCABAC31E0AC85D35 /* AppRoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRoot.swift; sourceTree = "<group>"; };
@@ -134,6 +138,7 @@
 			isa = PBXGroup;
 			children = (
 				219041F53682C2DC1FB18D01 /* Fixtures.swift */,
+				0B6199DAE68FE520353F89D6 /* ListFixtures.swift */,
 				D4FD0FDAAEA2FFA5E07A0DD5 /* Mockup.swift */,
 				72C43186B268B3766259148E /* MockupCatalog.swift */,
 				2EA136B76CEA113E989209A1 /* NotificationMockups.swift */,
@@ -195,6 +200,7 @@
 			children = (
 				9BF9429A54941AD00B83745F /* Harness.swift */,
 				5EA91275AF7AAAD89385D434 /* InputUITests.swift */,
+				1F8803C611CC85FC208AC043 /* LeadsUITests.swift */,
 				059C3BC0051018D2CC9D8C5B /* PairingUITests.swift */,
 				35DEED5828E958D14949E056 /* SessionUITests.swift */,
 			);
@@ -402,6 +408,7 @@
 			files = (
 				584B1DA604A1A024B5CDE416 /* Harness.swift in Sources */,
 				178CF4FC258DC68E88DBCE1E /* InputUITests.swift in Sources */,
+				42BA64789F49FD5AA43EB714 /* LeadsUITests.swift in Sources */,
 				28A0C039997B3B0078458296 /* PairingUITests.swift in Sources */,
 				E089F5FDA7099105E20D7B6A /* SessionUITests.swift in Sources */,
 			);
@@ -418,6 +425,7 @@
 				977B12F0395842E9B03EEF78 /* Fold.swift in Sources */,
 				683BDD37D4468D07950909A3 /* InputCard.swift in Sources */,
 				3478E3C2984853F339BF28ED /* Keychain.swift in Sources */,
+				73AC6ED34F1189579C72B9B2 /* ListFixtures.swift in Sources */,
 				A6542F7557440EF8426B70B7 /* MachineBook.swift in Sources */,
 				7BBD03312735B082614C2835 /* MachinesView.swift in Sources */,
 				36BA74B17EB51FD0393E261B /* Markdown.swift in Sources */,

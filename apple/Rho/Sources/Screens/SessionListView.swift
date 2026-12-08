@@ -1,9 +1,13 @@
 import RhoMobileCore
 import SwiftUI
 
-/// Every machine's sessions, Needs-you first, then working, then the rest
-/// by recency, as `ClientEvent.sessionsChanged` ranks them. The machine
-/// filter narrows it to one machine's.
+/// Every machine's sessions, as rho-ui's sidebar lays them out
+/// (rho-ui-core's `SessionList`, through `ClientEvent.sessionsChanged`):
+/// the leads first, each a card of its own with the requests under it
+/// that wait on the person and its workstreams; then the person's own
+/// sessions, with those each started under its fold; then the Snoozed and
+/// Settled shelves, folded. The machine filter and the search narrow it in
+/// the core.
 struct SessionListView: View {
     @Environment(Store.self) private var store
 
@@ -19,17 +23,15 @@ struct SessionListView: View {
             .toolbarTitleDisplayMode(.inlineLarge)
             // Under the title, not floating over the list's last rows.
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
+            .onChange(of: query, initial: true) { store.search(query) }
+            .onChange(of: filter, initial: true) { store.filter(machine: filter) }
+            // The filter is the list's to keep: a machine removed lets it go.
+            .onChange(of: store.machines.map(\.id)) { _, ids in
+                if let filter, !ids.contains(filter) { self.filter = nil }
+            }
             .toolbar { toolbar }
             .overlay { empty }
             .sheet(item: $pairing) { PairView(start: $0) }
-    }
-
-    private var shown: [SessionRow] {
-        store.rows.filter { row in
-            filter.map { row.machine == $0 } ?? true
-                && (query.isEmpty || (row.title ?? "").localizedCaseInsensitiveContains(query)
-                    || row.project.localizedCaseInsensitiveContains(query))
-        }
     }
 
     /// The machines this list draws from.
@@ -39,7 +41,7 @@ struct SessionListView: View {
 
     /// Why some of the list may not be as the machines have it, by machine:
     /// one that isn't connected, or whose list didn't read, which keeps the
-    /// rows it read last.
+    /// sessions it read last.
     private var problems: [(machine: String, line: MachineStateLine)] {
         listed.compactMap { machine in
             if !machine.state.isConnected { return (machine.id, MachineStateLine(machine: machine)) }
@@ -57,29 +59,95 @@ struct SessionListView: View {
                     ForEach(problems, id: \.machine) { $0.line }
                 }
             }
-            section("Needs you", shown.filter { $0.activity == .needsYou })
-            section("Working", shown.filter { $0.activity == .working })
-            section("Recent", shown.filter { $0.activity == .idle })
+            // One listing for every line, so each finds its row in it.
+            let listing = store.list
+            ForEach(listing.sections, id: \.id) { section in
+                Section {
+                    ForEach(section.lines, id: \.id) { line($0.item, in: listing) }
+                } header: {
+                    if let header = section.header { self.header(header, of: section.id) }
+                }
+            }
         }
         .listStyle(.insetGrouped)
     }
 
-    @ViewBuilder private func section(_ title: String, _ rows: [SessionRow]) -> some View {
-        if !rows.isEmpty {
-            Section {
-                ForEach(rows, id: \.key) { row in
-                    NavigationLink(value: Route.session(row.key)) {
-                        SessionRowView(row: row, machine: machineLabel(row), clock: store.clock)
-                    }
+    // MARK: Headers
+
+    /// Section `id`'s header.
+    @ViewBuilder private func header(_ header: SectionHeader, of id: String) -> some View {
+        switch header {
+        case let .leads(count, waiting, done, fold, toggle):
+            FoldHeader(fold: fold, count: count, toggle: { store.toggle(toggle) }) {
+                Text("Leads")
+                // Folded, it says what waits under it, as a fold line does.
+                if fold == .closed {
+                    Tally(waiting: waiting, done: done)
                 }
-            } header: {
-                Text(title)
             }
+            .accessibilityIdentifier("leads-header")
+        case .sessions:
+            Text("Sessions")
+        case let .shelf(shelf, label, count, fold, toggle):
+            FoldHeader(fold: fold, count: count, toggle: { store.toggle(toggle) }) {
+                Label(label, systemImage: shelf.symbol)
+            }
+            .accessibilityIdentifier(id)
+        }
+    }
+
+    // MARK: Lines
+
+    @ViewBuilder private func line(_ item: ListItem, in listing: SessionListing) -> some View {
+        switch item {
+        case let .lead(ix), let .session(ix):
+            let row = listing.row(ix)
+            NavigationLink(value: Route.session(row.key)) {
+                SessionRowView(row: row, machine: machineLabel(row), clock: store.clock)
+            }
+        case let .ask(ix, _, question):
+            let row = listing.row(ix)
+            NavigationLink(value: Route.session(row.key)) {
+                AskRowView(question: question, asker: row)
+            }
+        case let .stream(ix, kind, mark):
+            let row = listing.row(ix)
+            NavigationLink(value: Route.session(row.key)) {
+                StreamRowView(row: row, kind: kind, mark: mark)
+            }
+        case let .leadDone(count, fold, toggle):
+            FoldLine(fold: fold, toggle: { store.toggle(toggle) }) {
+                Text("\(count) done")
+            }
+        case let .fold(agents, waiting, done, working, fold, toggle):
+            FoldLine(fold: fold, toggle: { store.toggle(toggle) }) {
+                Text(agents == 1 ? "1 agent" : "\(agents) agents")
+                Tally(waiting: waiting, done: done, working: working)
+            }
+        case let .settled(count, fold, toggle):
+            FoldLine(fold: fold, toggle: { store.toggle(toggle) }) {
+                Text("\(count) settled")
+            }
+        case let .child(ix):
+            let row = listing.row(ix)
+            NavigationLink(value: Route.session(row.key)) {
+                LineRowView(row: row, clock: store.clock, muted: row.away)
+                    .padding(.leading, nest)
+            }
+        case let .shelved(ix, nested):
+            let row = listing.row(ix)
+            NavigationLink(value: Route.session(row.key)) {
+                LineRowView(row: row, clock: store.clock, muted: false)
+                    .padding(.leading, nested ? nest : 0)
+            }
+        case let .more(count, toggle):
+            Button("Show \(count) more") { store.toggle(toggle) }
+                .frame(minHeight: touchTarget)
         }
     }
 
     /// A row names its machine only while the list spans several.
-    private func machineLabel(_ row: SessionRow) -> String? {
+    private func machineLabel(_ row: ListRow) -> String? {
         guard filter == nil, store.machines.count > 1 else { return nil }
         return store.machine(row.machine)?.label
     }
@@ -116,9 +184,9 @@ struct SessionListView: View {
                     .buttonStyle(.glassProminent)
                     .controlSize(.large)
             }
-        } else if shown.isEmpty && !query.isEmpty {
+        } else if store.list.sections.isEmpty && !query.isEmpty {
             ContentUnavailableView.search(text: query)
-        } else if shown.isEmpty && problems.isEmpty {
+        } else if store.list.sections.isEmpty && problems.isEmpty {
             ContentUnavailableView("No sessions", systemImage: "bubble.left.and.bubble.right")
         }
     }
@@ -154,4 +222,17 @@ extension MachineStateLine {
     init(machine: MachineSummary) {
         self.init(label: machine.label, line: machine.state.line, failed: machine.state.isFailed)
     }
+}
+
+/// How far a session another started sits in from its starter.
+private let nest: CGFloat = 16
+
+extension SessionListing {
+    /// The row an item points at.
+    func row(_ index: UInt32) -> ListRow { rows[Int(index)] }
+}
+
+extension SessionListing {
+    /// A list of nothing.
+    static let empty = SessionListing(sections: [], rows: [])
 }

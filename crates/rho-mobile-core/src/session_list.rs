@@ -1,341 +1,275 @@
-//! The session list: every machine's saved sessions and the jobs under way
-//! there, one row each, ranked for the phone.
+//! The session list: rho-ui-core's [`SessionList`], every machine's
+//! sessions in one, fed from each daemon as rho-ui's desktop feeds its
+//! sidebar, and laid out for the app as records ([`SessionListing`]): the
+//! leads first, each over its card of requests and workstreams, then the
+//! person's own sessions, with the sessions each started folded under it,
+//! then the Snoozed and Settled shelves.
 //!
 //! Each connection follows its daemon's jobs ([`follow`]) as rho-ui-core's
-//! `JobFeed` asks: refresh, show the rows, then wait for a change or a
-//! timer. A read that fails keeps the rows last read, says the list is
-//! stale ([`ListState::Stale`]), and is tried again.
-//!
-//! Interim: rho-ui's desktop ranks its sidebar with a richer, GUI-free
-//! model (`rho_ui_core::session_list::SessionList`: shelves, families of
-//! started sessions); the Client may expose that rather than [`rank`].
+//! `JobFeed` asks: refresh, list the saved sessions again when the
+//! sessions at work changed, hand both over, then wait as
+//! [`JobFeed::next_wait`] says. A read that fails keeps the list as last
+//! read, says it is stale ([`ListState::Stale`]), and is tried again.
 
 use std::{
-    cmp::Reverse,
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
-use rho_ui_core::{Daemon, DaemonError, JobActivity, JobFeed, Jobs, SessionSummary};
+use rho_ui_core::{
+    session_list::{Filter, JobSession, Named, SavedSession, SessionList},
+    Kind, MachineId, SessionId, SessionKey, SessionSummary,
+};
 
-use crate::event::ListState;
+mod follow;
+mod listing;
 
-// rho-ui-core: the job feed's loop and its poll intervals live in rho-ui's
-// desktop (`app/jobs.rs`, `JOB_POLL`, `AWAITED_POLL`), so they are
-// restated here.
+pub(crate) use follow::{follow, Freshness, Read};
+use listing::listing;
+pub use listing::{
+    ListFold, ListItem, ListLine, ListRow, ListSection, ListToggle, Mark, MarkKind, SectionHeader,
+    SessionListing,
+};
 
-/// How often a daemon that pushes nothing (before rho 3.10) is listed
-/// again, and how soon a read that failed is tried again: rho-ui's
-/// `JOB_POLL`, whose round trip measured under a millisecond.
-const JOB_POLL: Duration = Duration::from_secs(1);
-
-/// How often a daemon that pushes its jobs is asked again for the
-/// sessions' background work while one waits on some, whose end no push
-/// may announce: rho-ui's `AWAITED_POLL`.
-const AWAITED_POLL: Duration = Duration::from_secs(10);
-
-/// One session in the list.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
-pub struct SessionRow {
-    /// The machine it runs on, as the app named it in
-    /// [`crate::Machine::id`].
-    pub machine: String,
-    /// The session's ID on that machine's daemon.
-    pub id: String,
-    /// rho's title for it, or its first prompt, once it has one.
-    pub title: Option<String>,
-    /// The folder it works in, on its machine.
-    pub cwd: String,
-    /// What it is doing.
-    pub activity: Activity,
-    /// When it last changed, in Unix seconds.
-    pub updated: i64,
-}
-
-/// What a session is doing, as the list ranks it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, uniffi::Enum)]
-pub enum Activity {
-    /// It waits for a person: an approval or a question.
-    NeedsYou,
-    /// A turn runs, waits for a slot, or its background work runs.
-    Working,
-    /// Nothing runs.
-    Idle,
-}
-
-/// Sorts `rows`: Needs-you first, then working, then the rest, each newest
-/// first. Interim; see the module's comment.
-pub fn rank(rows: &mut [SessionRow]) {
-    rows.sort_by(|a, b| {
-        (a.activity, Reverse(a.updated), &a.machine, &a.id).cmp(&(
-            b.activity,
-            Reverse(b.updated),
-            &b.machine,
-            &b.id,
-        ))
-    });
-}
-
-/// `machine`'s rows: each saved session, and each job under way that the
-/// saved list lacks yet, as a new session's before it saves or a
-/// subagent's. A subagent's run that ended is left out.
-pub(crate) fn rows(machine: &str, saved: &[SessionSummary], jobs: &Jobs) -> Vec<SessionRow> {
-    let mut rows: BTreeMap<String, SessionRow> = saved
-        .iter()
-        .map(|session| {
-            let row = SessionRow {
-                machine: machine.to_owned(),
-                id: session.id().as_str().to_owned(),
-                title: session.title().map(str::to_owned),
-                cwd: session.cwd().to_string_lossy().into_owned(),
-                activity: Activity::Idle,
-                updated: i64::try_from(session.updated_at()).unwrap_or(i64::MAX),
-            };
-            (row.id.clone(), row)
-        })
-        .collect();
-    for job in &jobs.active {
-        let activity = match job.activity() {
-            JobActivity::Waiting => Activity::NeedsYou,
-            JobActivity::Working
-            | JobActivity::Asking
-            | JobActivity::Background
-            | JobActivity::Queued(_) => Activity::Working,
-            JobActivity::Ended(_) => Activity::Idle,
-        };
-        let id = job.session().as_str();
-        match rows.get_mut(id) {
-            Some(row) => {
-                row.activity = activity;
-                row.updated = row.updated.max(job.updated());
-                if row.title.is_none() {
-                    row.title = job.title().map(str::to_owned);
-                }
-            }
-            None if activity == Activity::Idle => {}
-            None => {
-                rows.insert(
-                    id.to_owned(),
-                    SessionRow {
-                        machine: machine.to_owned(),
-                        id: id.to_owned(),
-                        title: job.title().map(str::to_owned),
-                        cwd: job.cwd().to_string_lossy().into_owned(),
-                        activity,
-                        updated: job.updated(),
-                    },
-                );
-            }
-        }
-    }
-    rows.into_values().collect()
-}
-
-/// One machine's part of the list: its rows as last read, and why the
-/// latest read failed, if it did.
+/// Every machine's sessions in rho-ui-core's [`SessionList`], with what
+/// the app last saw of it.
 #[derive(Debug, Default)]
-pub(crate) struct MachineList {
-    rows: Vec<SessionRow>,
-    stale: Option<String>,
+pub(crate) struct Sessions {
+    list: SessionList,
+    workspaces: Workspaces,
+    /// The machine the person keeps the list to, if any.
+    only: Option<String>,
+    shown: SessionListing,
 }
 
-/// What a read changed of a [`MachineList`], for the app.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct ListRead {
-    /// Whether its rows changed.
-    pub(crate) rows: bool,
-    /// Whether they are current now, when that changed.
-    pub(crate) state: Option<ListState>,
-}
-
-impl MachineList {
-    pub(crate) fn rows(&self) -> &[SessionRow] {
-        &self.rows
+impl Sessions {
+    /// The listing as last rebuilt.
+    pub(crate) fn listing(&self) -> &SessionListing {
+        &self.shown
     }
 
-    /// Whether the latest read failed.
-    pub(crate) fn is_stale(&self) -> bool {
-        self.stale.is_some()
-    }
-
-    /// Takes a read: rows read replace the machine's, and a read that
-    /// failed, why in rho's words, keeps them.
-    pub(crate) fn read(&mut self, read: Result<Vec<SessionRow>, String>) -> ListRead {
-        let (rows, failed) = match read {
-            Ok(rows) => {
-                let changed = self.rows != rows;
-                self.rows = rows;
-                (changed, None)
-            }
-            Err(message) => (false, Some(message)),
-        };
-        let state = (self.stale != failed).then(|| match &failed {
-            None => ListState::Current,
-            Some(message) => ListState::Stale {
-                message: message.clone(),
-            },
-        });
-        self.stale = failed;
-        ListRead { rows, state }
-    }
-}
-
-/// Follows the job list on `daemon`, with the saved sessions, and gives
-/// `report` each read of `machine`'s rows, or why it failed, until the
-/// connection ends.
-pub(crate) async fn follow(
-    daemon: &Daemon,
-    machine: &str,
-    report: impl Fn(Result<Vec<SessionRow>, String>),
-) {
-    let failed = |error: &DaemonError| report(Err(error.to_string()));
-    let mut feed = loop {
-        match daemon.follow_jobs().await {
-            Ok(feed) => break feed,
-            // The connection's loop says it ended.
-            Err(DaemonError::Closed) => return,
-            Err(error) => {
-                failed(&error);
-                sleep(Some(JOB_POLL)).await;
-            }
-        }
-    };
-    let mut saved = Saved::default();
-    loop {
-        let refused = match saved.read(machine, daemon, &mut feed).await {
-            Ok(rows) => {
-                report(Ok(rows));
-                false
-            }
-            Err(DaemonError::Closed) => return,
-            Err(error) => {
-                failed(&error);
-                true
-            }
-        };
-        // A daemon that pushes is asked again only for the background work
-        // it doesn't push; one that refused a read, or pushes nothing,
-        // every [`JOB_POLL`], without pushes hurrying a refused read.
-        let timer = if refused || !feed.is_pushed() {
-            Some(JOB_POLL)
-        } else {
-            feed.awaits_background().then_some(AWAITED_POLL)
-        };
-        let woke = tokio::select! {
-            changed = feed.changed(), if !refused => Some(changed),
-            () = sleep(timer) => None,
-        };
-        match woke {
-            Some(Err(_)) => return,
-            Some(Ok(())) => {}
-            None => feed.elapsed(),
-        }
-    }
-}
-
-/// Sleeps for `wait`, or forever.
-async fn sleep(wait: Option<Duration>) {
-    match wait {
-        Some(wait) => tokio::time::sleep(wait).await,
-        None => std::future::pending().await,
-    }
-}
-
-/// The saved sessions as last listed, and the jobs under way then.
-#[derive(Default)]
-struct Saved {
-    sessions: Vec<SessionSummary>,
-    /// The sessions working when they were listed; none before the first.
-    working: Option<BTreeSet<String>>,
-}
-
-impl Saved {
-    /// Reads what is due of `feed`, and the saved sessions when the
-    /// sessions at work changed, as a turn that started or ended may have
-    /// saved one: `machine`'s rows. What failed stays due.
-    async fn read(
-        &mut self,
-        machine: &str,
-        daemon: &Daemon,
-        feed: &mut JobFeed,
-    ) -> Result<Vec<SessionRow>, DaemonError> {
-        feed.refresh().await?;
-        let jobs = feed.jobs();
-        let working: BTreeSet<String> = jobs
+    /// Takes a read of `machine`'s daemon, as rho-ui's desktop feeds its
+    /// sidebar: what its children are and which sessions are Done, then
+    /// its jobs, then its saved sessions.
+    // rho-ui-core: making `JobSession`s of a daemon's `Jobs` and
+    // `SavedSession`s of its `SessionSummary`s is rho-ui's (`sidebar.rs`
+    // `set_jobs`, `set_saved`), restated here and below.
+    pub(crate) fn read(&mut self, machine: &str, read: Read) {
+        let machine = MachineId::from(machine);
+        let key = |id: &SessionId| SessionKey::new(machine.clone(), id.clone());
+        let Read { jobs, saved } = read;
+        let children = jobs
+            .children
+            .iter()
+            .map(|(id, child)| (key(id), child.clone()))
+            .collect();
+        self.list.set_children(&machine, children);
+        let seen = jobs
+            .seen
+            .iter()
+            .map(|(id, seen)| (key(id), *seen))
+            .collect();
+        self.list.set_seen(&machine, seen);
+        let active = jobs
             .active
             .iter()
-            .map(|job| job.session().as_str().to_owned())
+            .map(|job| JobSession {
+                workspace: self.workspaces.index(&machine, job.cwd()),
+                id: key(job.session()),
+                cwd: job.cwd().to_path_buf(),
+                title: job.title().map(Arc::from),
+                activity: job.activity(),
+                turn_elapsed: job.turn_elapsed(),
+                parent: job.parent().map(key),
+                runtime: job.runtime(),
+                updated: job.updated(),
+                asks: job.person_requests().to_vec(),
+            })
             .collect();
-        if self.working.as_ref() != Some(&working) {
-            self.sessions = daemon.list_sessions().await?;
-            self.working = Some(working);
+        self.list
+            .set_jobs(&machine, active, Instant::now(), now_unix());
+        if let Some(saved) = saved {
+            self.set_saved(&machine, saved);
         }
-        Ok(rows(machine, &self.sessions, &jobs))
     }
+
+    /// Replaces `machine`'s saved sessions with a fresh listing.
+    fn set_saved(&mut self, machine: &MachineId, saved: Vec<SessionSummary>) {
+        let key = |id: &SessionId| SessionKey::new(machine.clone(), id.clone());
+        let saved = saved
+            .into_iter()
+            .map(|session| SavedSession {
+                id: key(session.id()),
+                workspace: self.workspaces.index(machine, session.cwd()),
+                added: (session.added_dirs().iter())
+                    .map(|dir| self.workspaces.index(machine, dir))
+                    .collect(),
+                cwd: session.cwd().to_path_buf(),
+                title: session.title().map(Arc::from),
+                updated: i64::try_from(session.updated_at()).unwrap_or(i64::MAX),
+                mark: session.mark(),
+                parent: session.parent().map(key),
+                kind: session.agent().map_or(Kind::Session, Kind::of),
+                runtime: session.runtime(),
+                agent: session.agent().map(str::to_owned),
+            })
+            .collect();
+        self.list.set_saved(machine, saved);
+    }
+
+    /// Drops every session of `machine`, removed from the app.
+    pub(crate) fn remove_machine(&mut self, machine: &str) {
+        self.list.remove_machine(&MachineId::from(machine));
+    }
+
+    /// Opens, folds or pages what `toggle` names.
+    pub(crate) fn toggle(&mut self, toggle: &ListToggle) {
+        let key = |machine: &str, session: &str| {
+            SessionKey::new(MachineId::from(machine), SessionId::from(session))
+        };
+        match toggle {
+            ListToggle::Leads => self.list.toggle_leads(),
+            ListToggle::Fold { machine, session } => {
+                self.list.toggle_fold(&key(machine, session));
+            }
+            ListToggle::Settled { machine, session } => {
+                self.list.toggle_settled(&key(machine, session));
+            }
+            ListToggle::Shelf { shelf } => self.list.toggle(*shelf),
+            ListToggle::More { shelf } => self.list.show_more(*shelf),
+        }
+    }
+
+    /// Searches for `query` from the next rebuild: titles, and the names
+    /// of the projects sessions work in.
+    pub(crate) fn search(&mut self, query: &str) {
+        self.list.set_query(query);
+    }
+
+    /// Keeps the list to `machine`'s sessions, or with `None`, every
+    /// machine's, from the next rebuild.
+    pub(crate) fn keep_to(&mut self, machine: Option<String>) {
+        self.only = machine;
+    }
+
+    /// Rebuilds the list of `machines`, every machine the app has, and
+    /// returns the listing if it changed.
+    pub(crate) fn rebuild<'m>(
+        &mut self,
+        machines: impl IntoIterator<Item = &'m str>,
+    ) -> Option<SessionListing> {
+        let mut filter = Filter::default();
+        if let Some(only) = &self.only {
+            let machines: Vec<MachineId> = machines.into_iter().map(MachineId::from).collect();
+            filter.only_machine(&MachineId::from(only.as_str()), &machines);
+        }
+        self.list.set_filter(filter);
+        // rho-ui-core: the pull requests a session's agent watches, and
+        // their states for a workstream's rollup, are read by rho-ui's
+        // desktop (`pull_requests.rs`, `PullRequests::mark`); the phone
+        // reads none yet.
+        let named = self.workspaces.named();
+        self.list.rebuild(now_unix(), &HashSet::new(), named);
+        let listing = listing(&self.list, named);
+        if listing == self.shown {
+            return None;
+        }
+        self.shown = listing.clone();
+        Some(listing)
+    }
+}
+
+/// The folders sessions work in, each with an index the list keys by, as
+/// rho-ui's `Workspaces` gives them.
+#[derive(Debug, Default)]
+struct Workspaces(Vec<Workspace>);
+
+#[derive(Debug)]
+struct Workspace {
+    machine: MachineId,
+    path: PathBuf,
+    /// Its folder's name, which names its project.
+    name: String,
+}
+
+impl Workspaces {
+    /// The index of folder `path` on `machine`, added if new.
+    fn index(&mut self, machine: &MachineId, path: &Path) -> usize {
+        let known = |workspace: &Workspace| workspace.machine == *machine && workspace.path == path;
+        if let Some(ix) = self.0.iter().position(known) {
+            return ix;
+        }
+        let name = path
+            .file_name()
+            .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy());
+        self.0.push(Workspace {
+            machine: machine.clone(),
+            path: path.to_path_buf(),
+            name: name.into_owned(),
+        });
+        self.0.len() - 1
+    }
+
+    // rho-ui-core: the workspaces and the projects they name are rho-ui's
+    // (`workspaces.rs`, `project_stack::session_workspaces`, `distinct`),
+    // which read each folder's repository: there, a worktree is named by
+    // its repository and a scratch folder names no project. The phone
+    // names each by its folder.
+    /// The names and folders of the projects a session of a kind works in,
+    /// by its own folder and its added directories, as rho-ui's
+    /// `project_stack::session_workspaces` finds them: a lead's own folder
+    /// is in no project, and its projects are its added directories.
+    // rho-ui-core: a plain session's added directories name its projects
+    // only where they are the person's own (rho-ui's `Projects`), which
+    // the phone doesn't know, so they name none here.
+    fn named<'a>(&'a self) -> impl Fn(Kind, Option<usize>, &[usize]) -> Named<'a> + Copy + 'a {
+        move |kind: Kind, own: Option<usize>, added: &[usize]| {
+            let own = own.filter(|_| kind != Kind::Lead);
+            let added = if kind == Kind::Lead { added } else { &[] };
+            own.into_iter()
+                .chain(added.iter().copied())
+                .filter_map(|ix| self.0.get(ix))
+                .map(|workspace| (workspace.name.as_str(), workspace.path.as_path()))
+                .collect()
+        }
+    }
+}
+
+/// The time now, in Unix seconds.
+fn now_unix() -> i64 {
+    let since = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn row(id: &str, activity: Activity, updated: i64) -> SessionRow {
-        SessionRow {
-            machine: "m".to_owned(),
-            id: id.to_owned(),
-            title: None,
-            cwd: "/".to_owned(),
-            activity,
-            updated,
-        }
-    }
-
-    /// Activity outranks recency, and recency orders within each.
+    /// A lead's own folder names no project; its added directories do. A
+    /// plain session is named by its own folder alone.
     #[test]
-    fn needs_you_then_working_then_newest() {
-        let mut rows = vec![
-            row("idle-new", Activity::Idle, 30),
-            row("working", Activity::Working, 1),
-            row("idle-old", Activity::Idle, 10),
-            row("waits-old", Activity::NeedsYou, 2),
-            row("waits-new", Activity::NeedsYou, 20),
-        ];
-        rank(&mut rows);
-        let order: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
-        assert_eq!(
-            order,
-            ["waits-new", "waits-old", "working", "idle-new", "idle-old"]
-        );
-    }
-
-    /// A read that fails keeps the rows last read and says the list is
-    /// stale, once; the next good read says it is current again.
-    #[test]
-    fn a_failed_read_keeps_the_rows_and_says_stale() {
-        let mut list = MachineList::default();
-        let rows = vec![row("s1", Activity::Working, 1)];
-        assert_eq!(
-            list.read(Ok(rows.clone())),
-            ListRead {
-                rows: true,
-                state: None
-            },
-        );
-        let stale = ListState::Stale {
-            message: "the daemon refused".to_owned(),
+    fn a_lead_is_named_by_its_projects() {
+        let mut workspaces = Workspaces::default();
+        let machine = MachineId::from("devbox");
+        let home = workspaces.index(&machine, Path::new("/home/m/.rho/leads/ship"));
+        let ui = workspaces.index(&machine, Path::new("/home/m/rho-ui"));
+        let core = workspaces.index(&machine, Path::new("/home/m/rho"));
+        assert_eq!(workspaces.index(&machine, Path::new("/home/m/rho-ui")), ui);
+        let naming = workspaces.named();
+        let names = |kind: Kind, own: Option<usize>, added: &[usize]| {
+            naming(kind, own, added)
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>()
         };
-        for state in [Some(stale), None] {
-            assert_eq!(
-                list.read(Err("the daemon refused".to_owned())),
-                ListRead { rows: false, state },
-            );
-            assert_eq!(list.rows(), rows, "not an empty list");
-        }
         assert_eq!(
-            list.read(Ok(rows)),
-            ListRead {
-                rows: false,
-                state: Some(ListState::Current)
-            },
+            names(Kind::Lead, Some(home), &[ui, core]),
+            ["rho-ui", "rho"]
         );
+        assert_eq!(names(Kind::Session, Some(ui), &[core]), ["rho-ui"]);
     }
 }

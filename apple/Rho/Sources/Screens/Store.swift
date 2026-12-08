@@ -9,15 +9,11 @@ struct SessionKey: Hashable {
     let id: String
 }
 
-extension SessionRow {
-    var key: SessionKey { SessionKey(machine: machine, id: id) }
-}
-
 /// A paired machine as the app lists it: what it keeps of the machine
 /// (`SavedMachine`), with its connection's state. The core's `Machine`
 /// holds the token and no label.
 struct MachineSummary: Identifiable, Hashable {
-    /// The core's `Machine.id`, which `SessionRow.machine` names.
+    /// The core's `Machine.id`, which `ListRow.machine` names.
     let id: String
     /// What the pairing string named it.
     var label: String
@@ -38,8 +34,8 @@ struct MachineSummary: Identifiable, Hashable {
 @MainActor @Observable
 final class Store {
     var machines: [MachineSummary]
-    /// Ranked as `ClientEvent.sessionsChanged` gives them.
-    var rows: [SessionRow]
+    /// The session list, as `ClientEvent.sessionsChanged` gives it.
+    var list: SessionListing
     /// Why each machine's rows may be out of date, in rho's words, while
     /// reading its list fails: its rows stand as last read
     /// (`ClientEvent.sessionListState`).
@@ -76,7 +72,7 @@ final class Store {
 
     init(
         machines: [MachineSummary] = [],
-        rows: [SessionRow] = [],
+        list: SessionListing = .empty,
         staleLists: [String: String] = [:],
         timelines: [SessionKey: SessionTimeline] = [:],
         detached: [SessionKey: DetachReason] = [:],
@@ -86,7 +82,7 @@ final class Store {
         offersDevices: Bool
     ) {
         self.machines = machines
-        self.rows = rows
+        self.list = list
         self.staleLists = staleLists
         self.timelines = timelines
         self.detached = detached
@@ -134,8 +130,8 @@ final class Store {
         switch event {
         case let .connection(machine, state):
             set(state, of: machine)
-        case let .sessionsChanged(rows):
-            self.rows = rows
+        case let .sessionsChanged(list):
+            self.list = list
         case let .sessionListState(machine, .stale(message)):
             staleLists[machine] = message
         case let .sessionListState(machine, .current):
@@ -195,14 +191,14 @@ final class Store {
         machines.first { $0.id == id }
     }
 
-    func row(_ key: SessionKey) -> SessionRow? {
-        rows.first { $0.key == key }
+    func row(_ key: SessionKey) -> ListRow? {
+        list.rows.first { $0.key == key }
     }
 
     /// How many sessions need you, leaving out `except`: what the back
     /// button counts.
     func needsYou(except: SessionKey? = nil) -> Int {
-        rows.count { $0.activity == .needsYou && $0.key != except }
+        list.rows.count { $0.status?.kind == .needsYou && $0.key != except }
     }
 
     /// The time now, as the screens show it.
@@ -318,7 +314,6 @@ final class Store {
     /// Forgets `machine`, its token and its sessions, and disconnects it.
     func remove(machine: String) {
         machines.removeAll { $0.id == machine }
-        rows.removeAll { $0.machine == machine }
         staleLists[machine] = nil
         timelines = timelines.filter { $0.key.machine != machine }
         detached = detached.filter { $0.key.machine != machine }
@@ -327,6 +322,23 @@ final class Store {
         guard let client else { return }
         client.remove(id: machine)
         MachineBook.forget(machine)
+    }
+
+    // MARK: The session list
+
+    /// Opens, folds or pages what `toggle` names; the list comes again.
+    func toggle(_ toggle: ListToggle) {
+        client?.toggle(toggle: toggle)
+    }
+
+    /// Keeps the list to the sessions `query` matches.
+    func search(_ query: String) {
+        client?.search(query: query)
+    }
+
+    /// Keeps the list to `machine`'s sessions, or every machine's.
+    func filter(machine: String?) {
+        client?.filter(machine: machine)
     }
 
     func revoke(_ device: String, on machine: String) {

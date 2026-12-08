@@ -8,6 +8,7 @@ use std::{
     collections::HashMap,
     io::Read,
     net::TcpListener,
+    path::Path,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -16,14 +17,15 @@ use std::{
 };
 
 use rho_mobile_core::{
-    Activity, BridgeRefusal, Client, ClientError, ClientEvent, ConnectionFailure, ConnectionState,
-    DetachReason, InputForm, InputReply, Lead, Machine, OptionKind, PromptKey, Resume, RowSpan,
-    SearchLine, SessionTimeline, TimelineRow, ToolBody, ToolFact, ToolKind, Turn, TurnState,
+    BridgeRefusal, Client, ClientError, ClientEvent, ConnectionFailure, ConnectionState,
+    DetachReason, InputForm, InputReply, Lead, ListFold, ListItem, ListToggle, Machine, MarkKind,
+    OptionKind, PromptKey, Resume, RowSpan, SearchLine, SectionHeader, SessionListing,
+    SessionTimeline, Shelf, StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn, TurnState,
     WorkStep,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
-    fake_daemon::{Answers, FakeDaemon, JobLists, Script, TuiJob, TUI_SESSION},
+    fake_daemon::{Answers, FakeDaemon, JobLists, Pose, Script, Started, TuiJob, TUI_SESSION},
     BridgeTarget, Daemon, DaemonTarget, SessionId,
 };
 use smol::block_on;
@@ -213,6 +215,80 @@ fn turn(rows: (u32, u32), working: Option<(u32, u32)>, secs: u64) -> Turn {
     }
 }
 
+/// What session `id` of `list` is doing, by its row's mark; `None` for one
+/// at rest, or not listed.
+fn status(list: &SessionListing, id: &str) -> Option<MarkKind> {
+    let row = list.rows.iter().find(|row| row.id == id)?;
+    row.status.as_ref().map(|mark| mark.kind)
+}
+
+/// Every line `list` draws, top to bottom.
+fn items(list: &SessionListing) -> impl Iterator<Item = &ListItem> {
+    list.sections
+        .iter()
+        .flat_map(|section| section.lines.iter().map(|line| &line.item))
+}
+
+/// The ID of `list`'s session at index `ix`.
+fn id(list: &SessionListing, ix: u32) -> &str {
+    list.rows[usize::try_from(ix).expect("an index")]
+        .id
+        .as_str()
+}
+
+/// The sessions `list`'s lines draw as `pick` picks them, by ID, in order.
+fn drawn(list: &SessionListing, pick: impl Fn(&ListItem) -> Option<u32>) -> Vec<&str> {
+    items(list)
+        .filter_map(|item| pick(item).map(|ix| id(list, ix)))
+        .collect()
+}
+
+/// `list`'s sections by ID, in order.
+fn sections(list: &SessionListing) -> Vec<&str> {
+    list.sections
+        .iter()
+        .map(|section| section.id.as_str())
+        .collect()
+}
+
+/// The IDs of the lines of `list`'s section `id`; none if it lists none.
+fn lines(list: &SessionListing, id: &str) -> Vec<String> {
+    list.sections
+        .iter()
+        .find(|section| section.id == id)
+        .map_or_else(Vec::new, |section| {
+            section.lines.iter().map(|line| line.id.clone()).collect()
+        })
+}
+
+/// What heads `list`'s section `id`, if it lists it.
+fn header<'a>(list: &'a SessionListing, id: &str) -> Option<&'a SectionHeader> {
+    let section = list.sections.iter().find(|section| section.id == id)?;
+    section.header.as_ref()
+}
+
+/// The sessions `list` draws at the top level: the leads and the active
+/// sessions.
+fn top(list: &SessionListing) -> Vec<&str> {
+    drawn(list, |item| match *item {
+        ListItem::Lead { row } | ListItem::Session { row } => Some(row),
+        _ => None,
+    })
+}
+
+/// The next list in which `want` holds.
+async fn listed(
+    client: &Client,
+    what: &str,
+    want: impl Fn(&SessionListing) -> bool,
+) -> SessionListing {
+    until(client, what, |event| match event {
+        ClientEvent::SessionsChanged { list } if want(&list) => Some(list),
+        _ => None,
+    })
+    .await
+}
+
 /// The next question the session asks.
 async fn asked(client: &Client) -> rho_mobile_core::InputPrompt {
     until(client, "a request", |event| match event {
@@ -223,10 +299,11 @@ async fn asked(client: &Client) -> rho_mobile_core::InputPrompt {
 }
 
 /// The client connects through the bridge with the token handed in, and
-/// lists the machine's sessions: one waiting on a person first, then one
-/// working, then the rest, newest first.
+/// lists the machine's sessions as rho-ui's sidebar does, as an inbox: one
+/// waiting on a person first, one working by itself after; the quiet ones
+/// settled on their own, under a folded shelf.
 #[test]
-fn connects_and_lists_needs_you_first() {
+fn connects_and_lists_sessions_as_the_desktop_does() {
     let machine = Machine1::start(Script {
         tui_job: TuiJob::Running,
         ..Script::default()
@@ -242,32 +319,28 @@ fn connects_and_lists_needs_you_first() {
             .prompt("devbox", "s1", "list files", &PromptKey::new())
             .await
             .expect("the prompt starts a turn");
-        let rows = until(&client, "s1 needs you", |event| match event {
-            ClientEvent::SessionsChanged { rows }
-                if rows
-                    .iter()
-                    .any(|row| row.id == "s1" && row.activity == Activity::NeedsYou) =>
-            {
-                Some(rows)
-            }
-            _ => None,
+        let list = listed(&client, "s1 needs you", |list| {
+            status(list, "s1") == Some(MarkKind::NeedsYou)
         })
         .await;
-        let order: Vec<(&str, Activity)> = rows
-            .iter()
-            .map(|row| (row.id.as_str(), row.activity))
-            .collect();
-        assert_eq!(order[0], ("s1", Activity::NeedsYou), "{order:?}");
-        assert_eq!(order[1], (TUI_SESSION, Activity::Working), "{order:?}");
+        assert_eq!(top(&list), ["s1", TUI_SESSION], "{list:#?}");
+        assert_eq!(status(&list, TUI_SESSION), Some(MarkKind::Working));
+        assert_eq!(sections(&list), ["sessions", "shelf-settled"], "{list:#?}");
         assert!(
-            order[2..]
-                .iter()
-                .all(|(_, activity)| *activity == Activity::Idle),
-            "{order:?}"
+            matches!(
+                header(&list, "shelf-settled"),
+                Some(SectionHeader::Shelf {
+                    shelf: Shelf::Settled,
+                    count: 1,
+                    fold: ListFold::Closed,
+                    ..
+                })
+            ),
+            "old, quiet since January, settled on its own: {list:#?}"
         );
-        assert!(order.iter().any(|(id, _)| *id == "old"), "{order:?}");
-        assert!(rows.iter().all(|row| row.machine == "devbox"));
-        assert_eq!(client.sessions(), rows, "the list as it stands");
+        assert!(list.rows.iter().any(|row| row.id == "old"));
+        assert!(list.rows.iter().all(|row| row.machine == "devbox"));
+        assert_eq!(client.sessions(), list, "the list as it stands");
     });
 }
 
@@ -1111,28 +1184,37 @@ fn several_machines_share_one_list() {
         })
         .expect("a valid machine");
     block_on(async {
-        let rows = until(&client, "both machines' rows", |event| match event {
-            ClientEvent::SessionsChanged { rows }
-                if rows.iter().any(|row| row.machine == "devbox")
-                    && rows.iter().any(|row| row.machine == "laptop") =>
-            {
-                Some(rows)
-            }
-            _ => None,
+        let list = listed(&client, "both machines' sessions", |list| {
+            list.rows.iter().any(|row| row.machine == "devbox")
+                && list.rows.iter().any(|row| row.machine == "laptop")
         })
         .await;
+        let working = list.rows.iter().find(|row| row.id == TUI_SESSION);
         assert_eq!(
-            (
-                rows[0].machine.as_str(),
-                rows[0].id.as_str(),
-                rows[0].activity
-            ),
-            ("laptop", TUI_SESSION, Activity::Working),
-            "{rows:?}"
+            working.map(|row| (
+                row.machine.as_str(),
+                row.status.as_ref().map(|mark| mark.kind)
+            )),
+            Some(("laptop", Some(MarkKind::Working))),
+            "{list:#?}"
         );
+        assert_eq!(top(&list), [TUI_SESSION]);
+
+        // Kept to the devbox, the list draws none of the laptop's.
+        client.filter(Some("devbox".to_owned()));
+        let list = listed(&client, "the devbox's sessions", |list| {
+            top(list).is_empty()
+        })
+        .await;
+        assert_eq!(sections(&list), ["shelf-settled"], "{list:#?}");
+        assert!(matches!(
+            header(&list, "shelf-settled"),
+            Some(SectionHeader::Shelf { count: 2, .. })
+        ));
     });
     client.remove("laptop");
-    assert!(client.sessions().iter().all(|row| row.machine == "devbox"));
+    let rows = client.sessions().rows;
+    assert!(rows.iter().all(|row| row.machine == "devbox"), "{rows:?}");
 }
 
 /// A first connect whose deadline passes while a try's handshake is under
@@ -1182,15 +1264,8 @@ fn a_daemon_that_pushes_nothing_is_listed_again() {
             .prompt("devbox", "s1", "list files", &PromptKey::new())
             .await
             .expect("the prompt starts a turn");
-        until(&client, "s1 needs you", |event| match event {
-            ClientEvent::SessionsChanged { rows }
-                if rows
-                    .iter()
-                    .any(|row| row.id == "s1" && row.activity == Activity::NeedsYou) =>
-            {
-                Some(())
-            }
-            _ => None,
+        listed(&client, "s1 needs you", |list| {
+            status(list, "s1") == Some(MarkKind::NeedsYou)
         })
         .await;
     });
@@ -1398,31 +1473,12 @@ fn a_removed_machine_lists_nothing_more() {
             ..second.machine(TOKEN)
         })
         .expect("a valid machine");
+    let laptop = |list: &SessionListing| list.rows.iter().any(|row| row.machine == "laptop");
     block_on(async {
-        until(&client, "the laptop's rows", |event| match event {
-            ClientEvent::SessionsChanged { rows }
-                if rows.iter().any(|row| row.machine == "laptop") =>
-            {
-                Some(())
-            }
-            _ => None,
-        })
-        .await;
+        listed(&client, "the laptop's sessions", laptop).await;
         client.remove("laptop");
         // The list remove sends, after any sent before it with the laptop's.
-        until(
-            &client,
-            "the list without the laptop",
-            |event| match event {
-                ClientEvent::SessionsChanged { rows }
-                    if rows.iter().all(|row| row.machine != "laptop") =>
-                {
-                    Some(())
-                }
-                _ => None,
-            },
-        )
-        .await;
+        listed(&client, "the list without the laptop", |list| !laptop(list)).await;
         // A read already sent may still land.
         smol::Timer::after(Duration::from_millis(200)).await;
         let lists = second.fake.job_lists();
@@ -1433,9 +1489,9 @@ fn a_removed_machine_lists_nothing_more() {
         };
         let listed = async {
             loop {
-                if let ClientEvent::SessionsChanged { rows } = client.next_event().await {
-                    if rows.iter().any(|row| row.machine == "laptop") {
-                        return Some(rows);
+                if let ClientEvent::SessionsChanged { list } = client.next_event().await {
+                    if laptop(&list) {
+                        return Some(list);
                     }
                 }
             }
@@ -1444,5 +1500,246 @@ fn a_removed_machine_lists_nothing_more() {
         assert_eq!(listed, None, "rows of a removed machine");
         assert_eq!(second.fake.job_lists(), lists, "it isn't read any more");
     });
-    assert!(client.sessions().iter().all(|row| row.machine == "devbox"));
+    assert!(!laptop(&client.sessions()));
+}
+
+/// A lead's tree lists as rho-ui's sidebar lists it: the lead and the
+/// person's own session at the top, the orchestrator the lead started in
+/// the lead's card as its workstream, and a worker's question as the
+/// lead's ask. The workers show nowhere on their own.
+#[test]
+fn a_lead_lists_its_workstreams_and_asks_not_its_workers() {
+    let machine = Machine1::start(Script::default());
+    let fake = &machine.fake;
+    fake.save_lead("lead", Path::new("/leads/ship"), "Ship the phone", &[]);
+    fake.start_session("lead", "orch", "Wire the list", Started::Idle);
+    fake.set_agent("orch", "orchestrator");
+    for worker in ["w1", "w2"] {
+        fake.start_session("orch", worker, &format!("Worker {worker}"), Started::Idle);
+        fake.set_agent(worker, "pr-worker");
+    }
+    fake.pose("w1", Pose::Question("Merge #12 first?"));
+    fake.save_session("mine", Path::new("/w/a"), "My own session");
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        let list = listed(&client, "the worker's question", |list| {
+            items(list).any(|item| matches!(item, ListItem::Ask { .. }))
+        })
+        .await;
+        assert_eq!(top(&list), ["lead", "mine"], "{list:#?}");
+        // The lead's card, under the leads' header, then the person's own
+        // session under its own.
+        assert_eq!(sections(&list), ["leads", "sessions", "shelf-settled"]);
+        assert!(matches!(
+            header(&list, "leads"),
+            Some(SectionHeader::Leads {
+                count: 1,
+                waiting: 1,
+                ..
+            })
+        ));
+        let streams = drawn(&list, |item| match *item {
+            ListItem::Stream {
+                row,
+                kind: StreamKind::Orchestrator,
+                ..
+            } => Some(row),
+            _ => None,
+        });
+        assert_eq!(streams, ["orch"], "the lead's one workstream");
+        let asks: Vec<(&str, &str)> = items(&list)
+            .filter_map(|item| match item {
+                ListItem::Ask { row, question, .. } => Some((id(&list, *row), question.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(asks, [("w1", "Merge #12 first?")]);
+        let elsewhere = drawn(&list, |item| match *item {
+            ListItem::Child { row } | ListItem::Shelved { row, .. } => Some(row),
+            _ => None,
+        });
+        assert!(elsewhere.is_empty(), "{elsewhere:?}");
+        let ask = items(&list)
+            .find_map(|item| match item {
+                ListItem::Ask { input, .. } => Some(format!("ask-devbox/w1-{input}")),
+                _ => None,
+            })
+            .expect("the worker's ask");
+        let card: Vec<&str> = list.sections[0]
+            .lines
+            .iter()
+            .map(|line| line.id.as_str())
+            .collect();
+        assert_eq!(
+            card,
+            ["lead-devbox/lead", ask.as_str(), "stream-devbox/orch",],
+            "{list:#?}"
+        );
+        assert!(
+            list.rows.iter().any(|row| row.id == "w2"),
+            "listed, not drawn"
+        );
+    });
+}
+
+/// Quiet sessions settle on their own, under the Settled shelf's header,
+/// folded; a tap opens it, and a search keeps to the sessions it matches.
+#[test]
+fn quiet_sessions_settle_under_a_folded_shelf() {
+    let machine = Machine1::start(Script::default());
+    machine
+        .fake
+        .save_session("fresh", Path::new("/w/tally"), "Sort tally ties");
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        let list = listed(&client, "the first list", |list| !top(list).is_empty()).await;
+        assert_eq!(top(&list), ["fresh"]);
+        let Some(SectionHeader::Shelf {
+            label,
+            count: 2,
+            fold: ListFold::Closed,
+            toggle,
+            ..
+        }) = header(&list, "shelf-settled")
+        else {
+            panic!("a folded shelf of two: {list:#?}");
+        };
+        assert_eq!(label, "Settled");
+        client.toggle(toggle);
+        let list = listed(&client, "the shelf open", |list| {
+            items(list).any(|item| matches!(item, ListItem::Shelved { .. }))
+        })
+        .await;
+        let shelved = drawn(&list, |item| match *item {
+            ListItem::Shelved { row, nested: false } => Some(row),
+            _ => None,
+        });
+        assert_eq!(shelved, ["s1", "old"], "newest first");
+
+        client.search("TALLY");
+        let list = listed(&client, "the search", |list| top(list) == ["fresh"]).await;
+        assert!(
+            items(&list).all(|item| !matches!(item, ListItem::Shelved { .. })),
+            "{list:#?}"
+        );
+    });
+}
+
+/// The list's folds open and close as the app toggles them: the leads'
+/// cards under their header, a family under its starter, and a shelf a
+/// page at a time.
+#[test]
+fn folds_open_and_shelves_page_as_toggled() {
+    let machine = Machine1::start(Script {
+        past_sessions: 30,
+        ..Script::default()
+    });
+    let fake = &machine.fake;
+    fake.save_lead("lead", Path::new("/leads/ship"), "Ship the phone", &[]);
+    fake.save_lead("other", Path::new("/leads/cut"), "Cut a release", &[]);
+    fake.save_session("mine", Path::new("/w/a"), "My own session");
+    fake.start_session("mine", "sub", "Look it up", Started::Idle);
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        let list = listed(&client, "the family", |list| {
+            items(list).any(|item| matches!(item, ListItem::Fold { .. }))
+        })
+        .await;
+        // Each lead a card of its own, the first under the leads' header.
+        let mut cards: Vec<String> = list.sections[..2]
+            .iter()
+            .flat_map(|section| section.lines.iter().map(|line| line.id.clone()))
+            .collect();
+        cards.sort();
+        assert_eq!(
+            cards,
+            ["lead-devbox/lead", "lead-devbox/other"],
+            "{list:#?}"
+        );
+        let first = lines(&list, "leads");
+        assert_eq!(first.len(), 1, "a card under the header");
+        let second = cards.iter().find(|card| **card != first[0]);
+        assert_eq!(Some(&list.sections[1].id), second, "{list:#?}");
+        assert_eq!(list.sections[1].header, None, "a card of its own");
+        assert_eq!(
+            lines(&list, "sessions"),
+            ["session-devbox/mine", "fold-devbox/mine"],
+            "the family folded"
+        );
+
+        let fold = items(&list).find_map(|item| match item {
+            ListItem::Fold { toggle, .. } => Some(toggle.clone()),
+            _ => None,
+        });
+        assert_eq!(
+            fold,
+            Some(ListToggle::Fold {
+                machine: "devbox".to_owned(),
+                session: "mine".to_owned(),
+            })
+        );
+        client.toggle(&fold.expect("the fold"));
+        let list = listed(&client, "the family open", |list| {
+            lines(list, "sessions").len() == 3
+        })
+        .await;
+        assert_eq!(lines(&list, "sessions")[2], "child-devbox/sub");
+
+        let Some(SectionHeader::Leads { toggle, .. }) = header(&list, "leads") else {
+            panic!("the leads' header: {list:#?}");
+        };
+        client.toggle(toggle);
+        let list = listed(&client, "the leads folded", |list| {
+            lines(list, "leads").is_empty()
+        })
+        .await;
+        assert!(matches!(
+            header(&list, "leads"),
+            Some(SectionHeader::Leads {
+                count: 2,
+                fold: ListFold::Closed,
+                ..
+            })
+        ));
+        assert_eq!(sections(&list), ["leads", "sessions", "shelf-settled"]);
+
+        // "s1", "old" and the 30 past sessions: a page of them, then the
+        // rest a tap away.
+        let Some(SectionHeader::Shelf { toggle, .. }) = header(&list, "shelf-settled") else {
+            panic!("the Settled shelf's header: {list:#?}");
+        };
+        client.toggle(toggle);
+        let list = listed(&client, "the shelf open", |list| {
+            !lines(list, "shelf-settled").is_empty()
+        })
+        .await;
+        let settled = lines(&list, "shelf-settled");
+        assert_eq!(settled.len(), 26, "{settled:?}");
+        assert_eq!(settled.last().map(String::as_str), Some("more-settled"));
+        let more = items(&list).find_map(|item| match item {
+            ListItem::More {
+                count: 7,
+                toggle:
+                    toggle @ ListToggle::More {
+                        shelf: Shelf::Settled,
+                    },
+            } => Some(toggle.clone()),
+            _ => None,
+        });
+        client.toggle(&more.expect("seven more"));
+        let list = listed(&client, "the next page", |list| {
+            lines(list, "shelf-settled").len() == 32
+        })
+        .await;
+        assert!(!items(&list).any(|item| matches!(item, ListItem::More { .. })));
+    });
 }

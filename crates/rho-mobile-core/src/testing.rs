@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use rho_ui_core::{
     fake_bridge::FakeBridge,
-    fake_daemon::{FakeDaemon, Script},
+    fake_daemon::{FakeDaemon, Pose, Script, Started},
     SessionId,
 };
 
@@ -87,6 +87,41 @@ impl FakeMachine {
     /// If the session has no open request: the test has a bug.
     pub fn decline_elsewhere(&self, session: &str) {
         self.daemon.decline_elsewhere(session);
+    }
+
+    /// Saves session `id`, titled `title`, in a project folder of its own,
+    /// changed now.
+    pub fn save_session(&self, id: &str, title: &str) {
+        let folder = std::env::temp_dir().join("projects").join(id);
+        self.daemon.save_session(id, &folder, title);
+    }
+
+    /// Saves lead `id`, titled `title`, in a folder of its own and given
+    /// no project, as a lead the person started on the desktop.
+    pub fn save_lead(&self, id: &str, title: &str) {
+        let folder = std::env::temp_dir().join("leads").join(id);
+        self.daemon.save_lead(id, &folder, title, &[]);
+    }
+
+    /// Has session `parent` start session `id`, titled `title` and running
+    /// as agent `agent`, such as `orchestrator` or `pr-worker`, as rho's
+    /// `sessions` tool does; its first turn ended.
+    ///
+    /// # Panics
+    ///
+    /// If the daemon has no session `parent`: the test has a bug.
+    pub fn start_session(&self, parent: &str, id: &str, title: &str, agent: &str) {
+        self.daemon.start_session(parent, id, title, Started::Idle);
+        self.daemon.set_agent(id, agent);
+    }
+
+    /// Has session `id`'s turn ask the person `question`.
+    ///
+    /// # Panics
+    ///
+    /// If the daemon has no session `id`: the test has a bug.
+    pub fn ask(&self, id: &str, question: &str) {
+        self.daemon.pose(id, Pose::Question(question));
     }
 
     /// Its version-1 pairing string, on the machine `name`: the token it
