@@ -444,11 +444,12 @@ final class Store {
 
     /// Starts `opening` on `machine` with `prompt` as its first, as rho-ui's
     /// desktop starts a draft: opens the session, follows it, and sends the
-    /// prompt (`send`), returning once its turn began. One that nothing
-    /// went to is let go (`Client.letGo`), and its daemon discards it; one
-    /// whose prompt failed stops being followed. Going to the background
-    /// waits for all of it, as for one call: a session saved nowhere yet
-    /// doesn't outlive its connection.
+    /// prompt, returning once its turn began. Going to the background waits
+    /// for all of it, as for one call. The prompt goes once: a session saved
+    /// nowhere yet doesn't outlive its connection, so a cut fails the start.
+    /// One whose prompt never went, or that its daemon refused, is let go
+    /// (`Client.letGo`), with the folder made for it; one whose prompt was
+    /// cut may have started, so it only stops being followed.
     func start(_ opening: Opening, on machine: String, prompt: String) async throws -> SessionKey {
         guard let client, let hold else { return SessionKey(machine: machine, id: "new") }
         return try await hold.onWire {
@@ -461,21 +462,17 @@ final class Store {
             // and the session's screen finds it followed.
             watched.insert(key)
             following.insert(key)
+            var sent = false
             do {
                 try Task.checkCancellation()
                 try await client.attach(machine: machine, session: opened.session)
                 try Task.checkCancellation()
+                sent = true
+                try await client.prompt(machine: machine, session: opened.session, text: prompt, key: PromptKey())
             } catch {
-                watched.remove(key)
-                following.remove(key)
-                timelines[key] = nil
-                await client.letGo(machine: machine, opened: opened)
-                throw error
-            }
-            do {
-                try await send(prompt, to: key)
-            } catch {
+                let refused = if case .Daemon? = error as? ClientError { true } else { false }
                 unwatch(key)
+                if !sent || refused { await client.letGo(machine: machine, opened: opened) }
                 throw error
             }
             return key

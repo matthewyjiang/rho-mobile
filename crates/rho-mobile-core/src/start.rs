@@ -179,7 +179,7 @@ impl Client {
         subfolders.sort_by_cached_key(|subfolder| subfolder.name.to_lowercase());
         Ok(Folders {
             path: path_text(&real),
-            project: choices::project_of(host, &real).await?,
+            project: choices::project_of(host, &real).await,
             subfolders,
         })
     }

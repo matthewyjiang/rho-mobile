@@ -4,6 +4,7 @@
 //! its models.
 
 use std::{
+    cmp::Reverse,
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
@@ -81,17 +82,18 @@ pub(super) async fn read(daemon: &Daemon) -> Result<StartChoices, ClientError> {
     let (saved, runtimes) = futures::future::try_join(saved, runtimes(daemon)).await?;
     let Some(host) = daemon.host() else {
         return Ok(StartChoices {
-            projects: folders_of(&saved),
+            projects: folders_of(&saved, None),
             runtimes,
             home: None,
         });
     };
     let info = host.info().await.map_err(host_error)?;
     let rho_home = Path::new(info.rho_home.as_str());
-    // Folders that can't be read as repositories still offer themselves.
+    // Folders the daemon won't read as repositories still offer
+    // themselves; a connection gone fails it all, to be read again.
     let projects = match projects(host, rho_home, &saved).await {
-        Ok(projects) => projects,
-        Err(_) => folders_of(&saved),
+        Err(ClientError::Daemon { .. }) => folders_of(&saved, Some(rho_home)),
+        read => read?,
     };
     Ok(StartChoices {
         projects,
@@ -186,22 +188,22 @@ async fn projects(
     let found = found_in(host, &clones).await;
     // The newest, so a long history doesn't run git that many times.
     let mut recent: Vec<(&PathBuf, &i64)> = used.iter().collect();
-    recent.sort_by(|a, b| b.1.cmp(a.1));
+    recent.sort_by_key(|(_, at)| Reverse(**at));
     let mut folders: Vec<PathBuf> = recent
         .into_iter()
         .take(MOST_FOLDERS)
         .map(|(folder, _)| folder.clone())
         .collect();
-    folders.extend(
-        found
-            .into_iter()
-            .filter(|folder| !used.contains_key(folder)),
-    );
+    let found: Vec<PathBuf> = found
+        .into_iter()
+        .filter(|folder| !folders.contains(folder))
+        .collect();
+    folders.extend(found);
     let read = host.repos(&folders, Vec::new()).await.map_err(host_error)?;
     let mut projects: BTreeMap<PathBuf, Project> = BTreeMap::new();
     for (folder, read) in folders.iter().zip(read) {
         let path = PathBuf::from(read.project.as_str());
-        if path.starts_with(rho_home) && !path.starts_with(&clones) {
+        if !offered(&path, rho_home) {
             continue;
         }
         let project = projects.entry(path).or_insert_with_key(|path| Project {
@@ -237,23 +239,30 @@ async fn found_in(host: &Host, clones: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether `project` is one to offer: none the rho home keeps for itself
+/// (worktrees, leads' folders, scratch), but its clone folder's.
+fn offered(project: &Path, rho_home: &Path) -> bool {
+    !project.starts_with(rho_home) || project.starts_with(rho_home.join("projects"))
+}
+
 /// The project choosing `folder` starts in, as rho-ui adds a folder: for
-/// one in a git repository, its main checkout.
-pub(super) async fn project_of(host: &Host, folder: &Path) -> Result<Project, ClientError> {
+/// one in a git repository, its main checkout; the folder itself where it
+/// can't be read as one.
+pub(super) async fn project_of(host: &Host, folder: &Path) -> Project {
     let read = host
         .repos(&[folder.to_path_buf()], Vec::new())
         .await
-        .map_err(host_error)?;
+        .unwrap_or_default();
     let (path, git) = read.into_iter().next().map_or_else(
         || (folder.to_path_buf(), false),
         |read| (PathBuf::from(read.project.as_str()), read.repo.is_some()),
     );
-    Ok(Project {
+    Project {
         name: folder_name(&path),
         path: path_text(&path),
         git,
         used: None,
-    })
+    }
 }
 
 /// When a session last worked in each folder `saved` work in, in Unix
@@ -272,12 +281,13 @@ fn last_used(saved: &[SessionSummary]) -> BTreeMap<PathBuf, i64> {
 }
 
 /// The folders `saved` work in, where they can't be read as repositories,
-/// as on a daemon before rho 3.11: each its own project, which may be a
-/// git repository, so a new worktree is offered and its daemon says if
-/// not.
-fn folders_of(saved: &[SessionSummary]) -> Vec<Project> {
+/// as on a daemon before rho 3.11, but those `rho_home` keeps for itself:
+/// each its own project, which may be a git repository, so a new worktree
+/// is offered and its daemon says if not.
+fn folders_of(saved: &[SessionSummary], rho_home: Option<&Path>) -> Vec<Project> {
     let projects = last_used(saved)
         .into_iter()
+        .filter(|(path, _)| rho_home.is_none_or(|rho_home| offered(path, rho_home)))
         .map(|(path, at)| Project {
             path: path_text(&path),
             name: folder_name(&path),
