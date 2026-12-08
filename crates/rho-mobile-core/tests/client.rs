@@ -414,11 +414,23 @@ fn prompts_and_answers_an_approval() {
         let request = asked(&client).await;
         assert_eq!(request.title, "Run `ls`?");
         assert!(request.for_person);
-        let InputForm::Choices { choices, .. } = &request.form else {
+        let InputForm::Choices {
+            choices,
+            text,
+            plan,
+        } = &request.form
+        else {
             panic!("an approval is answered by choosing: {request:?}");
         };
+        assert!(!plan, "a command, not a plan");
         assert_eq!(choices[0].id, "allow-once");
         assert_eq!(choices[0].kind, OptionKind::Accept);
+        let text = text.as_ref().expect("a box for the reason to deny");
+        assert_eq!(
+            text.enter.as_deref(),
+            Some("deny"),
+            "the reason goes with Deny"
+        );
         let timeline = client.timeline("devbox", "s1").expect("attached");
         assert_eq!(timeline.inputs, vec![request.clone()]);
         let prompt = timeline.turns.len() - 1;
@@ -671,6 +683,118 @@ fn a_requests_id_is_the_daemons_in_every_client() {
             .answer("devbox", "s1", seen.id, InputReply::Decline)
             .await;
         assert_eq!(unknown, Err(ClientError::UnknownInput { input: seen.id }));
+    });
+}
+
+/// Connects `client` to `machine`, attaches session `s1`, and sends
+/// `prompt`, whose turn asks something. Returns the request.
+async fn ask(client: &Client, machine: &Machine1, prompt: &str) -> rho_mobile_core::InputPrompt {
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    connected(client).await;
+    client.attach("devbox", "s1").await.expect("s1 attaches");
+    client
+        .prompt("devbox", "s1", prompt, &PromptKey::new())
+        .await
+        .expect("the prompt starts a turn");
+    asked(client).await
+}
+
+/// An approval's text box is the reason for its Deny alone: a denial
+/// carries what was typed there to the tool.
+#[test]
+fn a_denial_carries_its_reason() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    block_on(async {
+        let request = ask(&client, &machine, "list files").await;
+        let InputForm::Choices {
+            text: Some(text), ..
+        } = &request.form
+        else {
+            panic!("an approval with a box for the reason: {request:?}");
+        };
+        let deny = text.enter.clone().expect("the reason goes with one answer");
+        client
+            .answer(
+                "devbox",
+                "s1",
+                request.id,
+                InputReply::Choice {
+                    id: deny,
+                    text: "too risky".to_owned(),
+                },
+            )
+            .await
+            .expect("the denial lands");
+        assert_eq!(idle_reply(&client, "s1").await, "you chose deny: too risky");
+    });
+}
+
+/// A plan approval's text box is feedback that goes with any answer, so
+/// it names none, and Keep planning carries it too.
+#[test]
+fn a_plans_feedback_goes_with_any_answer() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    block_on(async {
+        let request = ask(&client, &machine, "plan").await;
+        assert_eq!(
+            request.description.as_deref(),
+            Some("1. Read the parser\n2. Split it in two")
+        );
+        let InputForm::Choices {
+            choices,
+            text: Some(text),
+            plan: true,
+        } = &request.form
+        else {
+            panic!("a plan approval with a box for feedback: {request:?}");
+        };
+        assert_eq!(text.hint, "Feedback (optional)");
+        assert_eq!(text.enter, None, "feedback goes with any answer");
+        let ids: Vec<&str> = choices.iter().map(|choice| choice.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["approve-allow_edits", "approve-auto", "keep-planning"]
+        );
+        client
+            .answer(
+                "devbox",
+                "s1",
+                request.id,
+                InputReply::Choice {
+                    id: "keep-planning".to_owned(),
+                    text: "split step 2".to_owned(),
+                },
+            )
+            .await
+            .expect("the answer lands");
+        assert_eq!(
+            idle_reply(&client, "s1").await,
+            "you chose keep_planning: split step 2"
+        );
+    });
+}
+
+/// A request another client answers, as from the desktop, closes here
+/// too: the app's card for it goes.
+#[test]
+fn a_request_answered_elsewhere_closes() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    block_on(async {
+        let request = ask(&client, &machine, "list files").await;
+        machine.fake.decline_elsewhere("s1");
+        until(&client, "the request resolved", |event| match event {
+            ClientEvent::InputResolved { input, .. } if input == request.id => Some(()),
+            _ => None,
+        })
+        .await;
+        assert_eq!(idle_reply(&client, "s1").await, "you declined");
+        let timeline = client.timeline("devbox", "s1").expect("attached");
+        assert!(timeline.inputs.is_empty(), "{:?}", timeline.inputs);
     });
 }
 
