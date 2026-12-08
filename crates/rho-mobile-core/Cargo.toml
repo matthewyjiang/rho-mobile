@@ -38,8 +38,6 @@ rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 rho-mobile-core = { path = ".", features = ["test-support"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 smol = "2"
-# A turn-times file to write and read again (`turn_times.rs`).
-tempfile = "3"
 # rho-ui-core's fake daemon and bridge.
 rho-ui-core = { workspace = true, features = ["test-support"] }
 # Paused time for the first connect's deadline (`link.rs`).

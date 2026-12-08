@@ -10,7 +10,6 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
     future::Future,
-    path::Path,
     sync::{Arc, Mutex, MutexGuard},
 };
 
@@ -31,7 +30,6 @@ use crate::{
     snapshot::InputPrompt,
     timeline::{SessionTimeline, TurnState},
     transcript::Transcript,
-    turn_times::TurnTimes,
 };
 
 /// A machine to connect to: its daemon's WebSocket bridge, and the token
@@ -163,27 +161,33 @@ const _: () = {
 
 #[uniffi::export]
 impl Client {
-    /// A client connected to nothing yet, which keeps the times of the
-    /// turns it watches for this run alone.
+    /// A client connected to nothing yet.
     ///
     /// # Panics
     ///
     /// If the OS refuses this process a thread.
     #[uniffi::constructor]
     pub fn new() -> Self {
-        Self::keeping(TurnTimes::default())
-    }
-
-    /// A client connected to nothing yet, which keeps the times of the
-    /// turns it watches in the file at `path`, such as one in the app's
-    /// Application Support, and shows those it kept there before.
-    ///
-    /// # Panics
-    ///
-    /// If the OS refuses this process a thread.
-    #[uniffi::constructor]
-    pub fn with_turn_times(path: &str) -> Self {
-        Self::keeping(TurnTimes::at(Path::new(path)))
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("rho-mobile-client")
+            .enable_time()
+            .build()
+            .expect("the OS lets this process start a thread");
+        let (sender, events) = mpsc::unbounded_channel();
+        let inner = Arc::new(Inner {
+            handle: runtime.handle().clone(),
+            machines: Mutex::new(Machines {
+                events: Events(sender),
+                entries: BTreeMap::new(),
+            }),
+            timing: Mutex::new(link::Timing::default()),
+        });
+        Self {
+            inner,
+            events: AsyncMutex::new(events),
+            runtime: Some(runtime),
+        }
     }
 
     /// Connects to `machine`, and keeps it connected: it is dialed again
@@ -291,7 +295,8 @@ impl Client {
     /// last told them, each row as its entries stand now, with its turn's
     /// state as last told and the requests open now. Until the first
     /// attach's replay catches up it has no rows; while a later attach
-    /// replays, it keeps the rows the session showed before.
+    /// replays, it keeps the rows the session showed before, and the turn
+    /// that ran shows the daemon's time so far, as rho-ui's desktop does.
     ///
     /// # Errors
     ///
@@ -416,32 +421,6 @@ impl Client {
         };
     }
 
-    /// A client connected to nothing yet, keeping turn times in
-    /// `turn_times`.
-    fn keeping(turn_times: TurnTimes) -> Self {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .thread_name("rho-mobile-client")
-            .enable_time()
-            .build()
-            .expect("the OS lets this process start a thread");
-        let (sender, events) = mpsc::unbounded_channel();
-        let inner = Arc::new(Inner {
-            handle: runtime.handle().clone(),
-            machines: Mutex::new(Machines {
-                events: Events(sender),
-                entries: BTreeMap::new(),
-            }),
-            timing: Mutex::new(link::Timing::default()),
-            turn_times: Arc::new(turn_times),
-        });
-        Self {
-            inner,
-            events: AsyncMutex::new(events),
-            runtime: Some(runtime),
-        }
-    }
-
     fn connect_target(&self, id: &str, target: BridgeTarget) {
         let (commands, received) = mpsc::unbounded_channel();
         let mut machines = lock(&self.inner.machines);
@@ -452,10 +431,7 @@ impl Client {
             target: DaemonTarget::Bridge(target),
             commands,
             task: Mutex::new(None),
-            state: Mutex::new(LinkState::new(
-                machines.link_events(),
-                Arc::clone(&self.inner.turn_times),
-            )),
+            state: Mutex::new(LinkState::new(machines.link_events())),
         });
         let task = self.inner.spawn(link::drive(
             Arc::clone(&self.inner),
@@ -525,8 +501,6 @@ pub(crate) struct Inner {
     handle: tokio::runtime::Handle,
     machines: Mutex<Machines>,
     pub(crate) timing: Mutex<link::Timing>,
-    /// The turn times every session reads and records.
-    turn_times: Arc<TurnTimes>,
 }
 
 /// Where the app's events go. Each lock's data holds one, and an event is
@@ -667,18 +641,16 @@ struct LinkState {
     connection: Option<ConnectionState>,
     daemon: Option<Daemon>,
     sessions: BTreeMap<String, Open>,
-    turn_times: Arc<TurnTimes>,
 }
 
 impl LinkState {
-    fn new(events: Events, turn_times: Arc<TurnTimes>) -> Self {
+    fn new(events: Events) -> Self {
         Self {
             events,
             gone: false,
             connection: None,
             daemon: None,
             sessions: BTreeMap::new(),
-            turn_times,
         }
     }
 
@@ -696,7 +668,7 @@ impl LinkState {
             .ok_or_else(|| ClientError::NotConnected {
                 machine: machine.to_owned(),
             })?;
-        let open = Open::new(session, Arc::clone(&self.turn_times));
+        let open = Open::new(session);
         self.sessions.insert(session.to_owned(), open);
         Ok(daemon)
     }
@@ -976,7 +948,7 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
 /// A session the app follows.
 struct Open {
     session: Session,
-    /// Its rows and turns, and its turns' times.
+    /// Its rows and turns.
     transcript: Transcript,
     /// Where its events left off when the connection ended.
     cursor: Option<Cursor>,
@@ -989,10 +961,10 @@ struct Open {
 }
 
 impl Open {
-    fn new(session: &str, turn_times: Arc<TurnTimes>) -> Self {
+    fn new(session: &str) -> Self {
         Self {
             session: Session::new(SessionId::from(session)),
-            transcript: Transcript::new(turn_times),
+            transcript: Transcript::default(),
             cursor: None,
             resume: None,
             shown_state: None,
