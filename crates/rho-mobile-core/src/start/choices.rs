@@ -88,8 +88,13 @@ pub(super) async fn read(daemon: &Daemon) -> Result<StartChoices, ClientError> {
     };
     let info = host.info().await.map_err(host_error)?;
     let rho_home = Path::new(info.rho_home.as_str());
+    // Folders that can't be read as repositories still offer themselves.
+    let projects = match projects(host, rho_home, &saved).await {
+        Ok(projects) => projects,
+        Err(_) => folders_of(&saved),
+    };
     Ok(StartChoices {
-        projects: projects(host, rho_home, &saved).await?,
+        projects,
         runtimes,
         home: Some(info.home.as_str().to_owned()),
     })
@@ -179,7 +184,14 @@ async fn projects(
     let clones = rho_home.join("projects");
     let used = last_used(saved);
     let found = found_in(host, &clones).await;
-    let mut folders: Vec<PathBuf> = used.keys().cloned().collect();
+    // The newest, so a long history doesn't run git that many times.
+    let mut recent: Vec<(&PathBuf, &i64)> = used.iter().collect();
+    recent.sort_by(|a, b| b.1.cmp(a.1));
+    let mut folders: Vec<PathBuf> = recent
+        .into_iter()
+        .take(MOST_FOLDERS)
+        .map(|(folder, _)| folder.clone())
+        .collect();
     folders.extend(
         found
             .into_iter()
@@ -203,6 +215,10 @@ async fn projects(
     }
     Ok(ordered(projects.into_values().collect()))
 }
+
+/// The most folders [`projects`] reads as repositories, the newest: a few
+/// weeks of a busy person's sessions, worktrees included.
+const MOST_FOLDERS: usize = 100;
 
 /// The folders in `clones`, the clone folder, but hidden ones: projects
 /// for as long as they are there. None if it can't be read.
@@ -255,9 +271,10 @@ fn last_used(saved: &[SessionSummary]) -> BTreeMap<PathBuf, i64> {
     used
 }
 
-/// The folders `saved` work in, on a daemon that reads no repositories
-/// (before rho 3.11): each its own project, which may be a git
-/// repository, so a new worktree is offered and its daemon says if not.
+/// The folders `saved` work in, where they can't be read as repositories,
+/// as on a daemon before rho 3.11: each its own project, which may be a
+/// git repository, so a new worktree is offered and its daemon says if
+/// not.
 fn folders_of(saved: &[SessionSummary]) -> Vec<Project> {
     let projects = last_used(saved)
         .into_iter()

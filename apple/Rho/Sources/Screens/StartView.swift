@@ -51,6 +51,12 @@ private struct StartSheet: ViewModifier {
     }
 }
 
+/// Which read of a machine's choices the sheet waits for.
+private struct Reading: Hashable {
+    let machine: String?
+    let `try`: Int
+}
+
 /// Starts a session or a lead, as rho-ui's desktop does from its draft:
 /// the machine it runs on, the project it works in (a lead's, those it
 /// reaches), in the project's checkout or a new worktree, what runs it and
@@ -90,6 +96,10 @@ struct StartView: View {
     @State private var unread: String?
     /// Folders browsed to, offered first among the projects.
     @State private var browsed: [Project] = []
+    /// Counts the tries at reading the machine's choices.
+    @State private var reads = 0
+    /// The start on its way.
+    @State private var startTask: Task<Void, Never>?
     @FocusState private var composing: Bool
     /// Whether the last session started in a new worktree: rho-ui offers
     /// the same for the next, across runs too.
@@ -147,8 +157,13 @@ struct StartView: View {
                 if kind == .session, let choices {
                     runtimeSection(choices)
                 }
-                if let problem = setup.problem ?? unread ?? refused {
+                if let problem = setup.problem ?? refused {
                     Section { ProblemLabel(problem) }
+                } else if let unread {
+                    Section {
+                        ProblemLabel(unread)
+                        Button("Try again") { reads += 1 }
+                    }
                 }
             }
             .disabled(setup.starting)
@@ -156,8 +171,12 @@ struct StartView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", systemImage: "xmark") { dismiss() }
-                        .disabled(setup.starting)
+                    // Gives up a start on its way too: one waiting for its
+                    // machine to come back may wait long.
+                    Button("Cancel", systemImage: "xmark") {
+                        startTask?.cancel()
+                        dismiss()
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -168,7 +187,7 @@ struct StartView: View {
             .navigationDestination(for: StartPage.self) { page($0) }
         }
         .interactiveDismissDisabled(setup.starting)
-        .task(id: setup.machine) { await load() }
+        .task(id: Reading(machine: setup.machine, try: reads)) { await load() }
         .onChange(of: setup.machine) { moved() }
         // A session's runtime picks its models.
         .onChange(of: setup.runtime) { setup.model = nil }
@@ -292,11 +311,15 @@ struct StartView: View {
         guard let machine = setup.machine else { return }
         choices = nil
         unread = nil
+        // Another machine's, or another try's, may come after: it goes.
+        let current = { !Task.isCancelled && machine == setup.machine }
         do {
             let read = try await store.startChoices(on: machine)
+            guard current() else { return }
             choices = read
             if kind == .session, setup.project == nil { setup.project = read.projects.first }
         } catch {
+            guard current() else { return }
             unread = store.words(of: error)
         }
     }
@@ -326,14 +349,17 @@ struct StartView: View {
         setup.starting = true
         setup.problem = nil
         composing = false
-        Task {
+        startTask = Task {
             defer { setup.starting = false }
             do {
                 let key = try await store.start(opening, on: machine, prompt: text)
+                // Cancelled once its turn began: it runs, from the list.
+                guard !Task.isCancelled else { return store.unwatch(key) }
                 if kind == .session { inWorktree = setup.checkout == .newWorktree }
                 started(key)
                 dismiss()
             } catch {
+                guard !Task.isCancelled else { return }
                 setup.problem = store.words(of: error)
             }
         }

@@ -41,8 +41,8 @@ pub use snapshot::{
     InputForm, InputOption, InputPrompt, OptionKind, QuestionOption, QuestionPrompt, TextBox,
 };
 pub use start::{
-    prompt_hint, start_title, Folders, ModelPick, NewSession, Project, RuntimeChoice, StartChoices,
-    Subfolder,
+    prompt_hint, start_title, Folders, ModelPick, NewSession, Opened, Project, RuntimeChoice,
+    StartChoices, Subfolder,
 };
 #[cfg(feature = "test-support")]
 pub use testing::{FakeDevice, FakeMachine};

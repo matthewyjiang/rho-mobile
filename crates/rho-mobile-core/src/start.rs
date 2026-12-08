@@ -103,6 +103,18 @@ pub struct Subfolder {
     pub git: bool,
 }
 
+/// A session [`Client::open_session`] or [`Client::open_lead`] opened,
+/// which saved nothing yet: follow it and send its first prompt, or give it
+/// up with [`Client::let_go`].
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Opened {
+    /// Its ID.
+    pub session: String,
+    /// The folder made for it, a lead's; `None` for a session in a folder
+    /// that was there.
+    pub folder: Option<String>,
+}
+
 /// What the sheet starting a session of `kind` is titled, in rho-ui's
 /// words: "New session", "New lead".
 #[uniffi::export]
@@ -172,10 +184,10 @@ impl Client {
         })
     }
 
-    /// Opens a new session on `machine` as `new` sets it up, and returns
-    /// its ID. Nothing follows it yet: [`Self::attach`] it, then send its
-    /// first [`Self::prompt`], which saves it. One the app lets go first
-    /// ([`Self::detach`]) its daemon discards.
+    /// Opens a new session on `machine` as `new` sets it up. Nothing
+    /// follows it yet: [`Self::attach`] it, then send its first
+    /// [`Self::prompt`], which saves it; or give it up with
+    /// [`Self::let_go`].
     ///
     /// # Errors
     ///
@@ -187,7 +199,7 @@ impl Client {
         &self,
         machine: &str,
         new: NewSession,
-    ) -> Result<String, ClientError> {
+    ) -> Result<Opened, ClientError> {
         let daemon = self.daemon(machine)?;
         let setup = daemon
             .new_session(Path::new(&new.folder), new.checkout, new.runtime)
@@ -209,13 +221,16 @@ impl Client {
                 return Err(error.into());
             }
         }
-        Ok(id.as_str().to_owned())
+        Ok(Opened {
+            session: id.as_str().to_owned(),
+            folder: None,
+        })
     }
 
-    /// Opens a new lead on `machine`, as rho-ui's desktop does, and returns
-    /// its ID: in a folder of its own in the rho home's `leads`, named
-    /// from `first_prompt`, whose tools reach `projects` too. Follow it and
-    /// send `first_prompt` as [`Self::open_session`] says.
+    /// Opens a new lead on `machine`, as rho-ui's desktop does: in a folder
+    /// of its own in the rho home's `leads`, named from `first_prompt`,
+    /// whose tools reach `projects` too. Follow it and send `first_prompt`
+    /// as [`Self::open_session`] says.
     ///
     /// # Errors
     ///
@@ -227,7 +242,7 @@ impl Client {
         machine: &str,
         projects: Vec<String>,
         first_prompt: &str,
-    ) -> Result<String, ClientError> {
+    ) -> Result<Opened, ClientError> {
         let daemon = self.daemon(machine)?;
         let host = daemon.host().ok_or_else(too_old)?;
         let info = host.info().await.map_err(host_error)?;
@@ -239,12 +254,31 @@ impl Client {
             .map_err(host_error)?;
         let projects: Vec<PathBuf> = projects.into_iter().map(PathBuf::from).collect();
         match daemon.new_lead(&dir, &projects).await {
-            Ok(setup) => Ok(setup.id().as_str().to_owned()),
+            Ok(setup) => Ok(Opened {
+                session: setup.id().as_str().to_owned(),
+                folder: Some(path_text(&dir)),
+            }),
             Err(error) => {
                 // So a try again takes its name; best effort, as rho-ui's.
                 let _ = host.remove_empty_folder(&dir).await;
                 Err(error.into())
             }
+        }
+    }
+
+    /// Gives up `opened` on `machine` before its first prompt went: stops
+    /// following it, so its daemon discards it, unsaved, with a worktree
+    /// made for it while still clean, and removes the folder made for it
+    /// while that is empty, so a try again takes its name, as rho-ui's
+    /// desktop gives up a start. Best effort: a machine gone meanwhile
+    /// discards it itself.
+    pub async fn let_go(&self, machine: &str, opened: Opened) {
+        let _ = self.detach(machine, &opened.session).await;
+        let (Ok(daemon), Some(folder)) = (self.daemon(machine), opened.folder) else {
+            return;
+        };
+        if let Some(host) = daemon.host() {
+            let _ = host.remove_empty_folder(Path::new(&folder)).await;
         }
     }
 }
@@ -281,6 +315,9 @@ fn subfolders(
 fn host_error(error: HostError) -> ClientError {
     match error {
         HostError::Daemon(error) => error.into(),
+        HostError::Unknown => ClientError::Daemon {
+            message: "rho there answered in a way this app doesn't know; update the app".to_owned(),
+        },
         other => ClientError::Daemon {
             message: other.to_string(),
         },

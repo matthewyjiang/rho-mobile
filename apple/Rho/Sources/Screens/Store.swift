@@ -444,29 +444,42 @@ final class Store {
 
     /// Starts `opening` on `machine` with `prompt` as its first, as rho-ui's
     /// desktop starts a draft: opens the session, follows it, and sends the
-    /// prompt (`send`), returning once its turn began. One that doesn't get
-    /// that far is let go, and its daemon discards it, unsaved.
+    /// prompt (`send`), returning once its turn began. One that nothing
+    /// went to is let go (`Client.letGo`), and its daemon discards it; one
+    /// whose prompt failed stops being followed. Going to the background
+    /// waits for all of it, as for one call: a session saved nowhere yet
+    /// doesn't outlive its connection.
     func start(_ opening: Opening, on machine: String, prompt: String) async throws -> SessionKey {
         guard let client, let hold else { return SessionKey(machine: machine, id: "new") }
-        let id = try await hold.onWire {
-            switch opening {
+        return try await hold.onWire {
+            let opened = switch opening {
             case let .session(new): try await client.openSession(machine: machine, new: new)
             case let .lead(projects): try await client.openLead(machine: machine, projects: projects, firstPrompt: prompt)
             }
+            let key = SessionKey(machine: machine, id: opened.session)
+            // Followed before its first prompt, so its turn streams in live
+            // and the session's screen finds it followed.
+            watched.insert(key)
+            following.insert(key)
+            do {
+                try Task.checkCancellation()
+                try await client.attach(machine: machine, session: opened.session)
+                try Task.checkCancellation()
+            } catch {
+                watched.remove(key)
+                following.remove(key)
+                timelines[key] = nil
+                await client.letGo(machine: machine, opened: opened)
+                throw error
+            }
+            do {
+                try await send(prompt, to: key)
+            } catch {
+                unwatch(key)
+                throw error
+            }
+            return key
         }
-        let key = SessionKey(machine: machine, id: id)
-        // Followed before its first prompt, so its turn streams in live and
-        // the session's screen finds it followed.
-        watched.insert(key)
-        following.insert(key)
-        do {
-            try await hold.onWire { try await client.attach(machine: machine, session: id) }
-            try await send(prompt, to: key)
-        } catch {
-            unwatch(key)
-            throw error
-        }
-        return key
     }
 
     /// What `start` opens.

@@ -261,7 +261,8 @@ fn starts_a_session_in_a_new_worktree_on_the_model_picked() {
                 },
             )
             .await
-            .expect("the session opens");
+            .expect("the session opens")
+            .session;
         assert_eq!(machine.fake.worktrees(), 1, "the daemon added a worktree");
         let cwd = machine.fake.cwd(&id).expect("the daemon has it");
         assert!(cwd.starts_with("/rho/worktrees"), "it works there: {cwd:?}");
@@ -295,7 +296,8 @@ fn starts_a_session_in_its_project_on_another_runtime() {
                 },
             )
             .await
-            .expect("the session opens");
+            .expect("the session opens")
+            .session;
         assert_eq!(machine.fake.asked_runtime(), Some(Runtime::Antigravity));
         assert_eq!(machine.fake.engine(&id), Some(Runtime::Antigravity));
         assert_eq!(machine.fake.worktrees(), 0);
@@ -316,7 +318,8 @@ fn starts_a_lead_in_a_folder_named_from_its_first_prompt() {
         let id = client
             .open_lead("devbox", vec![path(&machine.project())], first)
             .await
-            .expect("the lead opens");
+            .expect("the lead opens")
+            .session;
         assert_eq!(machine.fake.agent(&id).as_deref(), Some("lead"));
         let folder = machine.rho_home().join("leads/ship-the-parser-fix");
         assert_eq!(machine.fake.cwd(&id), Some(folder.clone()));
@@ -334,7 +337,8 @@ fn starts_a_lead_in_a_folder_named_from_its_first_prompt() {
         let again = client
             .open_lead("devbox", Vec::new(), first)
             .await
-            .expect("another lead opens");
+            .expect("another lead opens")
+            .session;
         assert_eq!(
             machine.fake.cwd(&again),
             Some(machine.rho_home().join("leads/ship-the-parser-fix-2"))
@@ -357,6 +361,37 @@ fn a_lead_that_wont_open_leaves_no_folder() {
             "{refused:?}"
         );
         assert!(!machine.rho_home().join("leads/ship-it").exists());
+    });
+}
+
+/// A lead given up before its first prompt, as when following it
+/// failed, stops being followed and takes its empty folder with it, so a
+/// try again takes its name.
+#[test]
+fn a_lead_given_up_leaves_no_folder() {
+    let machine = Machine::start();
+    block_on(async {
+        let client = machine.client().await;
+        let opened = client
+            .open_lead("devbox", Vec::new(), "Ship it")
+            .await
+            .expect("the lead opens");
+        let folder = machine.rho_home().join("leads/ship-it");
+        assert_eq!(opened.folder, Some(path(&folder)));
+        client
+            .attach("devbox", &opened.session)
+            .await
+            .expect("it attaches");
+        assert_eq!(machine.fake.followers(&opened.session), 1);
+
+        client.let_go("devbox", opened.clone()).await;
+        assert_eq!(machine.fake.followers(&opened.session), 0, "let go");
+        assert!(!folder.exists(), "its folder went");
+        let again = client
+            .open_lead("devbox", Vec::new(), "Ship it")
+            .await
+            .expect("another lead opens");
+        assert_eq!(again.folder, Some(path(&folder)), "the same name");
     });
 }
 
