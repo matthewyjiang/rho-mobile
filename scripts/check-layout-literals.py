@@ -109,7 +109,7 @@ def line_number(text: str, index: int) -> int:
 def allowed(lines: list[str], line: int) -> bool:
     here = lines[line - 1]
     before = lines[line - 2] if line > 1 else ""
-    return "// layout:" in here or "// layout:" in before
+    return any(re.search(r"// layout:\s*\S", source) for source in (here, before))
 
 
 def balanced_call(text: str, open_paren: int) -> int:
@@ -193,17 +193,23 @@ def check(sources: Path) -> list[str]:
 def self_test() -> int:
     literal = "import SwiftUI\nstruct Bad: View { var body: some View { Text(\"x\").padding(12) } }\n"
     marked = "import SwiftUI\nstruct Ok: View { var body: some View { Text(\"x\").padding(12) } } // layout: test fixture\n"
+    unreasoned = "import SwiftUI\nstruct Bad: View { var body: some View { Text(\"x\").padding(12) } } // layout:\n"
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         bad = root / "Bad.swift"
         good = root / "Good.swift"
+        empty = root / "Empty.swift"
         bad.write_text(literal)
         good.write_text(marked)
+        empty.write_text(unreasoned)
         if not hits_in(bad):
             print("self-test failed: a literal did not fail", file=sys.stderr)
             return 1
         if hits_in(good):
             print("self-test failed: a marked literal failed", file=sys.stderr)
+            return 1
+        if not hits_in(empty):
+            print("self-test failed: a marker without a reason did not fail", file=sys.stderr)
             return 1
     return 0
 
