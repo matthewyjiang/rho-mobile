@@ -74,6 +74,7 @@ struct MessageParser: MarkupParser {
     func attributedString(for input: String) throws -> AttributedString {
         var parsed = try AttributedStringMarkdownParser(baseURL: nil, syntaxExtensions: [.math])
             .attributedString(for: input)
+        parsed = prices(in: parsed)
         let pictures = parsed.runs.compactMap { run -> (Range<AttributedString.Index>, URL)? in
             guard let url = run.imageURL, run.link == nil else { return nil }
             return (run.range, url)
@@ -82,6 +83,39 @@ struct MessageParser: MarkupParser {
             parsed[range].link = PictureLink.url(src: url.absoluteString)
         }
         return parsed
+    }
+
+    /// Textual's math pattern takes any two dollars, so prices such as
+    /// "$10 or $20" lose their signs. Put back as prose each false formula,
+    /// under the rule rho-ui uses: no whitespace inside the dollars, and no
+    /// digit after the closing one.
+    private func prices(in parsed: AttributedString) -> AttributedString {
+        var output = AttributedString()
+        for run in parsed.runs {
+            let slice = parsed[run.range]
+            guard let attachment = run.attributes[keyPath: \.textual.attachment],
+                  String(slice.characters[...]) == "\u{FFFC}",
+                  !isFormula(attachment.description, next: character(after: run.range, in: parsed))
+            else {
+                output.append(slice)
+                continue
+            }
+            var attributes = run.attributes
+            attributes[keyPath: \.textual.attachment] = nil
+            output.append(AttributedString(attachment.description, attributes: attributes))
+        }
+        return output
+    }
+
+    private func character(after range: Range<AttributedString.Index>, in parsed: AttributedString) -> Character? {
+        guard range.upperBound < parsed.endIndex else { return nil }
+        return parsed.characters[range.upperBound]
+    }
+
+    private func isFormula(_ source: String, next: Character?) -> Bool {
+        let inner = source.trimmingCharacters(in: CharacterSet(charactersIn: "$"))
+        guard let first = inner.first, let last = inner.last else { return false }
+        return !first.isWhitespace && !last.isWhitespace && !(next?.isNumber ?? false)
     }
 }
 
