@@ -123,12 +123,17 @@ extension XCTestCase {
         add(shot)
     }
 
-    /// Types `text` in the composer and sends it.
-    func send(_ app: XCUIApplication, _ text: String) {
+    /// Types `text` in the composer, once it shows.
+    func compose(_ app: XCUIApplication, _ text: String) {
         let composer = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: wait), "the composer")
         composer.tap()
         typeText(text, into: composer)
+    }
+
+    /// Types `text` in the composer and sends it.
+    func send(_ app: XCUIApplication, _ text: String) {
+        compose(app, text)
         let send = app.buttons["Send"]
         XCTAssertTrue(send.isEnabled, "connected, it sends")
         send.tap()

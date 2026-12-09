@@ -26,11 +26,10 @@ struct Composer: View {
     /// How far a button's circle sits in from the field's edge.
     private static let inset: CGFloat = 10
 
-    /// The square each button fills: its circle with the inset around it,
-    /// never under a 44 pt target. The field's end is rounded by half of
-    /// it, so the last button's circle shares its corner's centre: inset
-    /// alike from the bottom and the trailing edge, and on one line from
-    /// the top too.
+    /// The square the last button fills: its circle with the inset around
+    /// it, never under a 44 pt target. The field's end is rounded by half
+    /// of it, so that circle shares its corner's centre: inset alike from
+    /// the bottom and the trailing edge, and on one line from the top too.
     private var end: CGFloat { max(touchTarget, glyph + 2 * Self.inset) }
 
     var body: some View {
@@ -43,16 +42,24 @@ struct Composer: View {
                 .contentShape(.rect)
                 .onTapGesture { focus.wrappedValue = true }
             if let stop {
-                GlyphButton(title: stop.title, symbol: "stop.circle.fill", tint: .rhoDanger, glyph: glyph, side: end, action: stop.run)
-                    .disabled(!stop.enabled)
+                // Beside Send, as tall but only as wide as its circle: the
+                // field keeps its width at AX sizes.
+                GlyphButton(
+                    title: stop.title, symbol: "stop.circle.fill", tint: .rhoDanger, glyph: glyph,
+                    target: CGSize(width: max(touchTarget, glyph), height: end), action: stop.run
+                )
+                .disabled(!stop.enabled)
             }
             if let busy {
                 ProgressView()
                     .frame(width: end, height: end)
                     .accessibilityLabel(busy)
             } else if let send {
-                GlyphButton(title: send.title, symbol: "arrow.up.circle.fill", tint: .accentColor, glyph: glyph, side: end, action: send.run)
-                    .disabled(!send.enabled)
+                GlyphButton(
+                    title: send.title, symbol: "arrow.up.circle.fill", tint: .accentColor, glyph: glyph,
+                    target: CGSize(width: end, height: end), action: send.run
+                )
+                .disabled(!send.enabled)
             }
         }
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: end / 2, style: .circular))
@@ -62,14 +69,14 @@ struct Composer: View {
 }
 
 /// A composer's round button: a filled circle `glyph` across, centred in
-/// a square target `side` across. Gray while it can't be pressed.
+/// its `target`. Gray while it can't be pressed.
 private struct GlyphButton: View {
     let title: String
     /// A filled circle's symbol, such as `arrow.up.circle.fill`.
     let symbol: String
     let tint: Color
     let glyph: CGFloat
-    let side: CGFloat
+    let target: CGSize
     let action: @MainActor () -> Void
     @Environment(\.isEnabled) private var enabled
 
@@ -81,7 +88,7 @@ private struct GlyphButton: View {
                 .font(.system(size: glyph))
                 .symbolRenderingMode(.palette)
                 .foregroundStyle(.white, enabled ? tint : Color(uiColor: .systemGray3))
-                .frame(width: side, height: side)
+                .frame(width: target.width, height: target.height)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

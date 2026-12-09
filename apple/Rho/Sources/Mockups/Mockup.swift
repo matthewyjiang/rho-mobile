@@ -296,11 +296,11 @@ extension Mockup {
         // The prompt being written, the keyboard up: one line, then three.
         Mockup(id: "11-new-session-typing", seed: starting(with(newSession) {
             $0.prompt = fixFlake
-            $0.composing = true
+            $0.focusPrompt = true
         })),
         Mockup(id: "11-new-session-lines", seed: starting(with(newSession) {
             $0.prompt = threeLines
-            $0.composing = true
+            $0.focusPrompt = true
         })),
         Mockup(id: "11-new-session-projects", seed: starting(with(newSession) { $0.pages = [.projects] })),
         Mockup(id: "11-new-session-browse", seed: starting(with(newSession) {

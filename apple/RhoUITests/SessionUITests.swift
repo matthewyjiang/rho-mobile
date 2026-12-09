@@ -65,20 +65,23 @@ final class SessionUITests: XCTestCase {
     func testSendSitsConcentricWithTheComposersEnd() {
         let sizes: [UIContentSizeCategory] = [.large, .accessibilityLarge, .accessibilityExtraExtraExtraLarge]
         executionTimeAllowance = 180 * Double(sizes.count)
+        // The one-line field's height at the size before: each larger size
+        // makes it taller, so the size took.
+        var smaller: CGFloat = 0
         for size in sizes {
             withFakeMachine { fake in
                 let app = follow(fake, textSize: size)
                 let bar = app.descendants(matching: .any).matching(identifier: "Composer bar").firstMatch
                 let field = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
-                XCTAssertTrue(field.waitForExistence(timeout: wait), "the composer")
-                field.tap()
-                typeText("move", into: field)
+                compose(app, "move")
                 let send = app.buttons["Send"]
                 XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: wait), "connected, it sends")
 
                 // The field is as tall as its end is round: the button's
                 // centre is the corner's.
                 let line = bar.frame
+                XCTAssertGreaterThan(line.height, smaller, "\(size): the text size took")
+                smaller = line.height
                 let inset = line.maxX - send.frame.midX
                 XCTAssertEqual(inset, line.height / 2, accuracy: 1, "\(size): one line, concentric with the end")
                 XCTAssertEqual(send.frame.midY, line.midY, accuracy: 1, "\(size): one line, centred")
