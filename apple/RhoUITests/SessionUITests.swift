@@ -57,6 +57,87 @@ final class SessionUITests: XCTestCase {
         }
     }
 
+    /// The composer's last button sits concentric with its rounded end, as
+    /// Messages draws Send, at the default text size and at AX5:
+    /// - Send, on one line: centred on the field, its circle inset alike
+    ///   from the top, the bottom and the trailing edge; on three lines, at
+    ///   the field's foot, inset as on one.
+    /// - While a turn runs: Stop alone, as Send; with a steer typed, Steer
+    ///   at the end and Stop beside it, centred alike.
+    func testTheComposersButtonSitsConcentricWithItsEnd() {
+        executionTimeAllowance = 180 * Double(Self.textSizes.count)
+        // The one-line field's height at the size before: each larger size
+        // makes it taller, so the size took.
+        var smaller: CGFloat = 0
+        for size in Self.textSizes {
+            withFakeMachine { fake in
+                let app = follow(fake, textSize: size)
+                let bar = composerBar(app)
+                let field = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
+                compose(app, "move")
+                let sendButton = app.buttons["Send"]
+                XCTAssertTrue(sendButton.wait(for: \.isEnabled, toEqual: true, timeout: wait), "connected, it sends")
+
+                let line = bar.frame
+                XCTAssertGreaterThan(line.height, smaller, "\(size): the text size took")
+                smaller = line.height
+                let inset = assertConcentric(sendButton, in: bar, "\(size): Send")
+                keep(app, "composer-one-line-\(size.rawValue)")
+
+                field.typeText("\nwith one object per tally\nand say so")
+                eventually("\(size): three lines") { bar.frame.height > line.height + 1 }
+                let lines = bar.frame
+                XCTAssertEqual(lines.maxX - sendButton.frame.midX, inset, accuracy: 1, "\(size): three lines, the trailing inset")
+                XCTAssertEqual(lines.maxY - sendButton.frame.midY, inset, accuracy: 1, "\(size): three lines, at the foot")
+                keep(app, "composer-three-lines-\(size.rawValue)")
+
+                // Sent, the draft starts a turn that waits for `ls` to be
+                // allowed, as the fake daemon's turn does for any prompt but
+                // its named ones. Once its card shows the keyboard goes,
+                // which the draft and "Sending" went before: Stop is alone.
+                sendButton.tap()
+                XCTAssertTrue(app.buttons["Allow once"].waitForExistence(timeout: wait), "the card: \(app.debugDescription)")
+                XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: wait), "the keyboard went")
+                let stop = app.buttons["Stop"]
+                XCTAssertTrue(stop.exists, "the turn runs: \(app.debugDescription)")
+                assertConcentric(stop, in: bar, "\(size): Stop")
+                keep(app, "composer-stop-\(size.rawValue)")
+
+                compose(app, "also")
+                let steer = app.buttons["Steer"]
+                XCTAssertTrue(steer.waitForExistence(timeout: wait), "a steer to send: \(app.debugDescription)")
+                assertConcentric(steer, in: bar, "\(size): Steer")
+                XCTAssertEqual(stop.frame.midY, steer.frame.midY, accuracy: 1, "\(size): Stop beside Steer")
+                XCTAssertLessThan(stop.frame.maxX, steer.frame.midX, "\(size): Stop before Steer")
+                keep(app, "composer-steer-\(size.rawValue)")
+            }
+        }
+    }
+
+    /// The default text size and AX5: the end's size follows the glyph's
+    /// linearly, so the two ends of the range stand for those between.
+    private static let textSizes: [UIContentSizeCategory] = [.large, .accessibilityExtraExtraExtraLarge]
+
+    /// The composer's glass: the field and its buttons.
+    private func composerBar(_ app: XCUIApplication) -> XCUIElement {
+        let bar = app.descendants(matching: .any).matching(identifier: "Composer bar").firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: wait), "the composer")
+        return bar
+    }
+
+    /// Asserts `button` sits concentric with the end of a one-line `bar`:
+    /// the bar is as tall as its end is round, and the button's centre is
+    /// the corner's. Returns that inset, from the bottom and the trailing
+    /// edge.
+    @discardableResult
+    private func assertConcentric(_ button: XCUIElement, in bar: XCUIElement, _ what: String) -> CGFloat {
+        let end = bar.frame
+        let inset = end.maxX - button.frame.midX
+        XCTAssertEqual(inset, end.height / 2, accuracy: 1, "\(what): one line, concentric with the end")
+        XCTAssertEqual(button.frame.midY, end.midY, accuracy: 1, "\(what): one line, centred")
+        return inset
+    }
+
     /// In the background the app closes its connection; meanwhile the
     /// session goes on. Back in the foreground the app dials again, and the
     /// session catches up from where it left off (a tail, not a replay).

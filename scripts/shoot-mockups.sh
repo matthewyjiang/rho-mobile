@@ -6,6 +6,10 @@
 #   scripts/shoot-mockups.sh <out dir> [name-prefix ...]
 #
 # DERIVED=<dir> keeps the build there, so a second run builds less.
+# JOBS=<n> caps xcodebuild's parallel jobs.
+# SIZES="large accessibility-large ..." picks the text sizes, as simctl
+# names them (`xcrun simctl ui <device> content_size`): large is the
+# default, unsuffixed, accessibility-large -ax, any other -<size>.
 #
 # Builds the Debug app, which holds the mockups, against the RhoMobileCore
 # package scripts/build-xcframework.sh wrote. Needs Xcode and the
@@ -51,7 +55,7 @@ boot() {
 xcrun simctl shutdown "$udid" 2>/dev/null || true
 boot
 
-xcodebuild build -project apple/Rho.xcodeproj -scheme Rho -configuration Debug \
+xcodebuild build -project apple/Rho.xcodeproj -scheme Rho -configuration Debug ${JOBS:+-jobs "$JOBS"} \
   -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" >"$log" 2>&1 ||
   { grep -E 'error' "$log" | head -20; cp "$log" "$out/build.log"; echo "build failed: $out/build.log" >&2; exit 1; }
 app=$derived/Build/Products/Debug-iphonesimulator/rho.app
@@ -88,8 +92,14 @@ for name in $names; do
     ((match)) || continue
   fi
   for appearance in light dark; do
-    shoot "$name" "$appearance" large ""
-    shoot "$name" "$appearance" accessibility-large "-ax"
+    for size in ${SIZES:-large accessibility-large}; do
+      case $size in
+        large) suffix="" ;;
+        accessibility-large) suffix="-ax" ;;
+        *) suffix="-$size" ;;
+      esac
+      shoot "$name" "$appearance" "$size" "$suffix"
+    done
   done
   # iOS keeps the prompt up, over every app, until it is answered or the
   # device restarts.

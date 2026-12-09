@@ -83,6 +83,9 @@ struct StartView: View {
         var starting = false
         /// Why the last start failed, in rho's words.
         var problem: String?
+        /// Whether the sheet opens with the keyboard up on the prompt: the
+        /// mockups'.
+        var focusPrompt = false
     }
 
     /// Takes the session started, before the sheet closes.
@@ -101,6 +104,7 @@ struct StartView: View {
     /// The start on its way.
     @State private var startTask: Task<Void, Never>?
     @FocusState private var composing: Bool
+    private let focusPrompt: Bool
     /// Whether the last session started in a new worktree: rho-ui offers
     /// the same for the next, across runs too.
     @AppStorage(StartView.worktreeKey) private var inWorktree = false
@@ -112,6 +116,7 @@ struct StartView: View {
             setup.checkout = UserDefaults.standard.bool(forKey: Self.worktreeKey) ? .newWorktree : .local
         }
         _setup = State(initialValue: setup)
+        focusPrompt = setup.focusPrompt
         self.started = started
     }
 
@@ -187,6 +192,10 @@ struct StartView: View {
             .navigationDestination(for: StartPage.self) { page($0) }
         }
         .interactiveDismissDisabled(setup.starting)
+        .onAppear {
+            // Focus can't start set; this is the mockups' keyboard.
+            if focusPrompt { composing = true }
+        }
         .task(id: Reading(machine: setup.machine, try: reads)) { await load() }
         .onChange(of: setup.machine) { moved() }
         // A session's runtime picks its models.
