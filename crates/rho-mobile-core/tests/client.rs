@@ -30,8 +30,8 @@ use rho_ui_core::{
         Answers, Delivered, FakeDaemon, JobLists, NextHandoff, Pose, Script, SessionLists, Started,
         TuiJob, COMPACTED, LEAD_CARDS, TUI_SESSION,
     },
-    BridgeTarget, Daemon, DaemonTarget, ModelRef, NewSessionMark, OptionChange, SessionId,
-    SessionMark,
+    BridgeTarget, Daemon, DaemonId, DaemonIdentity, DaemonTarget, ModelRef, NewSessionMark,
+    OptionChange, SessionId, SessionMark,
 };
 use smol::block_on;
 
@@ -1386,6 +1386,91 @@ fn several_machines_share_one_list() {
     client.remove("laptop");
     let rows = client.sessions().rows;
     assert!(rows.iter().all(|row| row.machine == "devbox"), "{rows:?}");
+}
+
+/// A session a lead on one machine started on another, through rho's
+/// linked machines, folds under that lead as rho-ui's desktop folds it:
+/// the worker's daemon names its starter by the daemon the lead's machine's
+/// hello names, not as a session of its own. A move of the family marks
+/// each session in its own machine's daemon.
+#[test]
+fn a_session_started_from_another_machine_folds_under_its_starter() {
+    let workstation = Machine1::start(Script::default());
+    let mac = Machine1::start(Script::default());
+    let workstation_id =
+        DaemonId::new("00000000-0000-4000-8000-000000000001").expect("a daemon's id");
+    let mac_id = DaemonId::new("00000000-0000-4000-8000-000000000002").expect("a daemon's id");
+    (workstation.fake).set_identity(DaemonIdentity::new(workstation_id.clone(), "workstation"));
+    mac.fake.set_identity(DaemonIdentity::new(mac_id, "mac"));
+    mac.fake.start_from(
+        (&workstation_id, "s1"),
+        "worker",
+        "Build the Swift app",
+        Started::Working,
+    );
+    let client = Client::new();
+    client
+        .connect(&workstation.machine(TOKEN))
+        .expect("a valid machine");
+    client
+        .connect(&Machine {
+            id: "mac".to_owned(),
+            ..mac.machine(TOKEN)
+        })
+        .expect("a valid machine");
+    block_on(async {
+        let list = listed(&client, "the worker's family", |list| {
+            lines(list, "sessions").contains(&"fold-devbox/s1".to_owned())
+        })
+        .await;
+        assert_eq!(
+            lines(&list, "sessions"),
+            ["session-devbox/s1", "fold-devbox/s1"],
+            "the worker folds under its starter, not on its own: {list:#?}"
+        );
+        assert!(
+            items(&list).any(|item| matches!(item, ListItem::Fold { working: 1, .. })),
+            "the fold counts it at work: {list:#?}"
+        );
+        client.toggle(&ListToggle::Fold {
+            machine: "devbox".to_owned(),
+            session: "s1".to_owned(),
+        });
+        let list = listed(&client, "the family open", |list| {
+            lines(list, "sessions").len() == 3
+        })
+        .await;
+        assert_eq!(lines(&list, "sessions")[2], "child-mac/worker");
+
+        client
+            .steer("mac", "worker", "that's enough")
+            .await
+            .expect("the steer ends the worker's turn");
+        let family_move = |list: &SessionListing| {
+            let row = list
+                .rows
+                .iter()
+                .find(|row| (row.machine.as_str(), row.id.as_str()) == ("devbox", "s1"))?;
+            (row.moves.iter())
+                .find(|step| matches!(step, SessionMove::Settle | SessionMove::Restore))
+                .copied()
+        };
+        let list = listed(&client, "the family at rest", |list| {
+            family_move(list).is_some()
+        })
+        .await;
+        let step = family_move(&list).expect("a move of the family");
+        client
+            .move_session("devbox", "s1", step)
+            .await
+            .expect("each daemon keeps its sessions' marks");
+        let (lead, worker) = (workstation.fake.mark("s1"), mac.fake.mark("worker"));
+        let kind = |mark: &Option<SessionMark>| mark.as_ref().map(std::mem::discriminant);
+        assert!(
+            lead.is_some() && kind(&lead) == kind(&worker),
+            "the lead {lead:?} and the worker {worker:?} move together"
+        );
+    });
 }
 
 /// A first connect whose deadline passes while a try's handshake is under

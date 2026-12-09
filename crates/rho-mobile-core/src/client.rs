@@ -17,8 +17,8 @@ use std::{
 
 use rho_ui_core::{
     session_list::Activity, Answer, BridgeAddress, BridgeTarget, Continuity, Cursor, Daemon,
-    DaemonEvent, DaemonTarget, Delay, Detached, Form, Kind, Prompt, RunState, Session, SessionId,
-    SessionKey, TurnInstant,
+    DaemonEvent, DaemonTarget, Delay, Detached, Form, Kind, NewSessionMark, Prompt, RunState,
+    Session, SessionId, SessionKey, TurnInstant,
 };
 use tokio::{
     sync::{mpsc, Mutex as AsyncMutex, Notify},
@@ -290,38 +290,45 @@ impl Client {
 
     /// Moves session `session` of `machine` as `to` says, one of its row's
     /// [`crate::ListRow::moves`], and its family with it: the list shows
-    /// the move at once, and the session's daemon keeps it, so every client
-    /// shows the same. Once the daemon took the marks, or refused one, its
-    /// sessions are listed again, which replaces what the list showed with
-    /// what it saved. A second move right after may show undone for a
-    /// moment, until the listing after it lands.
+    /// the move at once, and each session's daemon keeps its mark, so every
+    /// client shows the same: a family may run on several machines. Once a
+    /// daemon took its marks, or refused one, its sessions are listed
+    /// again, which replaces what the list showed with what it saved. A
+    /// second move right after may show undone for a moment, until the
+    /// listing after it lands.
     ///
     /// # Errors
     ///
-    /// If the machine isn't connected, or the daemon refuses, as one from
-    /// before session marks does: the list shows the sessions as the
-    /// daemon has them.
+    /// If the machine, or another its family runs on, isn't connected, or a
+    /// daemon refuses, as one from before session marks does: the list
+    /// shows the sessions as their daemons have them, those of a machine
+    /// not connected as they were.
     pub async fn move_session(
         &self,
         machine: &str,
         session: &str,
         to: SessionMove,
     ) -> Result<(), ClientError> {
-        let link = self.inner.machine(machine)?;
-        let daemon = link.daemon(machine)?;
-        let marks = self
-            .inner
-            .change_list(|sessions| sessions.mark(machine, session, to));
+        // Its own machine is connected, before the list shows the move.
+        self.inner.machine(machine)?.daemon(machine)?;
+        let marks = {
+            let mut machines = lock(&self.inner.machines);
+            let connected: Vec<String> = (machines.entries.iter())
+                .filter(|(id, entry)| entry.link.daemon(id).is_ok())
+                .map(|(id, _)| id.clone())
+                .collect();
+            let marks = machines.sessions.mark(machine, session, to, |machine| {
+                connected.iter().any(|id| id == machine)
+            });
+            machines.emit_list();
+            marks
+        };
         let mut marked = Ok(());
-        for (id, mark) in marks {
-            marked = daemon.mark_session(&id, mark).await;
-            if marked.is_err() {
-                break;
-            }
+        for (machine, marks) in marks {
+            let on = self.inner.mark_on(&machine, marks).await;
+            marked = marked.and(on);
         }
-        // As rho-ui's desktop does, whatever the marks came to.
-        link.relist.notify_one();
-        marked.map_err(ClientError::from)
+        marked
     }
 
     /// Puts session `session` of `machine` on screen, in place of any
@@ -801,6 +808,28 @@ impl Inner {
         changed
     }
 
+    /// Saves `marks`, of sessions of `machine`, in its daemon, one after
+    /// another until one is refused, then lists its sessions again, as
+    /// rho-ui's desktop does whatever the marks came to.
+    async fn mark_on(
+        &self,
+        machine: &str,
+        marks: Vec<(SessionId, NewSessionMark)>,
+    ) -> Result<(), ClientError> {
+        let link = self.machine(machine)?;
+        let daemon = link.daemon(machine);
+        let marked = async {
+            let daemon = daemon?;
+            for (id, mark) in marks {
+                daemon.mark_session(&id, mark).await?;
+            }
+            Ok(())
+        }
+        .await;
+        link.relist.notify_one();
+        marked
+    }
+
     fn machine(&self, id: &str) -> Result<Arc<MachineLink>, ClientError> {
         lock(&self.machines)
             .entries
@@ -1119,9 +1148,11 @@ impl MachineLink {
         daemon: Daemon,
         open: Vec<(String, Option<Cursor>)>,
     ) {
-        // As rho-ui's desktop does on each connection: its daemon may read
-        // them now, as an upgraded one.
-        lock(&inner.machines).sessions.ask_anew(&machine.id);
+        // As rho-ui's desktop does on each connection: which daemon it is,
+        // as its hello names it, and its folders asked about again, as an
+        // upgraded daemon may read them now.
+        let identity = daemon.info().identity().map(|identity| &identity.id);
+        inner.change_list(|sessions| sessions.connected(&machine.id, identity));
         let attaches = open.into_iter().map(|(id, cursor)| {
             let (inner, machine, daemon) = (&inner, &machine, &daemon);
             async move { machine.reattach(inner, daemon, &id, cursor).await }
