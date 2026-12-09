@@ -160,10 +160,9 @@ async fn suspended(machine: &MachineLink, commands: &mut mpsc::UnboundedReceiver
 /// through does. Any other failure ends it.
 ///
 /// Each try is as bounded as rho-ui-core makes it: reaching the bridge by
-/// [`CONNECT_TIMEOUT`], and the handshake by its own deadline, as rho-ui's
-/// desktop relies on.
-// rho-ui-core: no bound on a bridge try's name lookup, nor on the machine
-// info a hello without it asks for after the handshake.
+/// [`CONNECT_TIMEOUT`], its name lookup and handshake by their deadlines,
+/// and the machine info a hello without it asks for after the handshake, as
+/// rho-ui's desktop relies on.
 async fn dial(
     target: &DaemonTarget,
     wait: Duration,

@@ -4,9 +4,12 @@
 //! one pairs another by a one-time code, which the new device redeems on
 //! the bridge ([`crate::pair`]).
 
-use std::fmt;
+use std::{
+    fmt,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
-use rho_ui_core::{DeviceError, DevicePairResponse};
+use rho_ui_core::{DeviceError, DevicePairResponse, PAIRING_CODE_TTL_SECS};
 
 use crate::{client::Client, event::ClientError};
 
@@ -56,11 +59,10 @@ pub struct PairingCode {
     /// `rho_pair_2_…`: the bridge's address, the code and the machine's
     /// name.
     pub pairing: String,
-    /// Unix seconds after which the code is no longer good, by the
-    /// daemon's clock.
-    // rho-ui-core: the code's time to live, or its seconds left, so a phone
-    // whose clock is off from the daemon's counts down, and expires the
-    // copied code, right.
+    /// Unix seconds after which the code is no longer good, on this
+    /// device's clock, counted from when the daemon was asked as rho-ui's
+    /// desktop does: the daemon's own `expires_at` is on its clock, which
+    /// may be off.
     pub expires_at: i64,
 }
 
@@ -87,10 +89,16 @@ pub struct PairedDevices {
     pub revokes_on_the_bridge: bool,
 }
 
-impl From<DevicePairResponse> for PairingCode {
-    fn from(response: DevicePairResponse) -> Self {
+impl PairingCode {
+    fn minted(response: DevicePairResponse, asked: SystemTime) -> Self {
+        let expires = asked + std::time::Duration::from_secs(PAIRING_CODE_TTL_SECS);
+        let expires_at = expires
+            .duration_since(UNIX_EPOCH)
+            .map_or(i64::MAX, |since| {
+                i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+            });
         Self {
-            expires_at: unix_seconds(response.expires_at),
+            expires_at,
             pairing: response.pairing,
         }
     }
@@ -145,7 +153,8 @@ impl Client {
     /// As [`Self::devices`].
     pub async fn pair_device(&self, machine: &str) -> Result<PairingCode, ClientError> {
         let daemon = self.daemon(machine)?;
-        Ok(daemon.pair_device().await?.into())
+        let asked = SystemTime::now();
+        Ok(PairingCode::minted(daemon.pair_device().await?, asked))
     }
 
     /// Unpairs device `name` of `machine`, as [`Self::devices`] names it,

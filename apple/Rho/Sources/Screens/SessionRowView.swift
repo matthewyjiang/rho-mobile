@@ -138,14 +138,23 @@ struct RowStatus: View {
     }
 }
 
-/// A mark's icon and word, in its color, as rho-ui draws a status.
+/// A mark's icon and word, in its color, with how far a workstream got
+/// before it, muted, as rho-ui draws a rollup.
 struct MarkLabel: View {
     let mark: Mark
 
     var body: some View {
-        Label(mark.word, systemImage: mark.kind.symbol)
-            .labelStyle(.titleAndIcon)
-            .foregroundStyle(mark.kind.color)
+        HStack(spacing: 4) {
+            if let progress = mark.progress {
+                Text(progress)
+                    .foregroundStyle(.secondary)
+                Text("·")
+                    .foregroundStyle(.secondary)
+            }
+            Label(mark.word, systemImage: mark.kind.symbol)
+                .labelStyle(.titleAndIcon)
+                .foregroundStyle(mark.kind.color)
+        }
     }
 }
 

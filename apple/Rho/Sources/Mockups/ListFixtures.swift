@@ -40,13 +40,13 @@ extension Fixtures {
                     by: row(SessionKey(machine: workstation, id: "w-focus"), ["rho-mobile"], "Fix the composer's focus", .needsYou, ago: 1)
                 )
                 card.stream(.orchestrator, mark(.needsYou), row(SessionKey(machine: workstation, id: "o-wire"), ["rho-mobile"], "Wire the iPhone screens to the core", .working, ago: 1))
-                card.stream(.orchestrator, mark(.working), row(SessionKey(machine: workstation, id: "o-marks"), ["rho-mobile"], "Settle, snooze and pin from the phone", .working, ago: 0))
+                card.stream(.orchestrator, Mark(kind: .working, progress: "1 of 2 merged", word: "Working"), row(SessionKey(machine: workstation, id: "o-marks"), ["rho-mobile"], "Settle, snooze and pin from the phone", .working, ago: 0))
                 card.stream(.worker, mark(.working), row(SessionKey(machine: workstation, id: "w-chip"), ["rho-mobile"], "Count the back button's chip", .working, ago: 0))
                 card.line("done-\(lead.key)", .leadDone(count: 2, fold: .closed, toggle: .settled(machine: lead.row.machine, session: lead.row.id)))
             }
             list.card(row(release, ["rho", "rho-ui"], "Coordinating the next rho-ui and rho releases", .working, ago: 0)) { card, _ in
                 card.stream(.orchestrator, mark(.idle), row(SessionKey(machine: devbox, id: "o-notes"), ["rho"], "Write the release notes", nil, ago: 40))
-                card.stream(.worker, Mark(kind: .queued, word: "Queued · next up"), row(SessionKey(machine: devbox, id: "w-bump"), ["rho"], "Bump the protocol version", mark: Mark(kind: .queued, word: "Queued · next up"), ago: 5))
+                card.stream(.worker, Mark(kind: .queued, progress: nil, word: "Queued · next up"), row(SessionKey(machine: devbox, id: "w-bump"), ["rho"], "Bump the protocol version", mark: Mark(kind: .queued, progress: nil, word: "Queued · next up"), ago: 5))
             }
         }
         if !leads.isEmpty { list.section("sessions", .sessions) }
@@ -71,11 +71,11 @@ extension Fixtures {
         list.session(row(blog, ["blog"], "Add estimated reading time to post titles", .needsYou, ago: 4))
         list.session(row(tool, ["tool"], "Set up the new tool", .needsYou, ago: 6))
         list.session(row(SessionKey(machine: workstation, id: "s-csv"), ["csvpeek"], "Add --columns option to csvpeek", .done, ago: 34))
-        list.session(row(SessionKey(machine: devbox, id: "s-waitfor"), ["waitfor"], "Clarify and simplify parse_duration parsing", nil, ago: 33))
+        list.session(row(SessionKey(machine: devbox, id: "s-waitfor"), ["waitfor"], "Clarify and simplify parse_duration parsing", mark: mark(.watching), ago: 33))
         list.session(row(tally, ["tally"], "Sort tally ties alphabetically and add a test", .working, ago: 0)) { list, starter in
             list.line("fold-\(starter.key)", .fold(agents: 2, waiting: 0, done: 0, working: 1, fold: .open, toggle: starter.fold))
             list.child(row(SessionKey(machine: workstation, id: "c-ties"), ["tally"], "Measure how often words tie", .working, ago: 0))
-            list.child(row(SessionKey(machine: workstation, id: "c-sort"), ["tally"], "Bisect the old sort", mark: Mark(kind: .finished, word: "Done"), ago: 12))
+            list.child(row(SessionKey(machine: workstation, id: "c-sort"), ["tally"], "Bisect the old sort", mark: Mark(kind: .finished, progress: nil, word: "Done"), ago: 12))
         }
         list.session(row(SessionKey(machine: workstation, id: "s-list"), ["rho-ui"], "Move the session list model into rho-ui-core", .working, ago: 2))
         list.session(row(SessionKey(machine: devbox, id: "s-dot"), ["dotfiles"], "Add git branch to tmux status bar", nil, ago: 48)) { list, starter in
@@ -91,10 +91,11 @@ extension Fixtures {
         case .needsYou: "Needs you"
         case .working: "Working"
         case .done: "Done"
+        case .watching: "Watching"
         case .idle: "Idle"
         default: "\(kind)"
         }
-        return Mark(kind: kind, word: word)
+        return Mark(kind: kind, progress: nil, word: word)
     }
 
     /// The projects in words, as the core's `project_names` says them.

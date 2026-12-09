@@ -22,10 +22,11 @@ use std::{
 
 use rho_ui_core::{
     session_list::{
-        Activity, Filter, JobSession, LiveSession, SavedSession, SessionList, UNTITLED,
+        Activity, Filter, JobSession, LiveSession, RemoteSession, SavedSession, SessionList,
+        UNTITLED,
     },
     DaemonId, GitFolder, Kind, MachineId, NewSessionMark, Runtime, SessionId, SessionKey,
-    SessionMark,
+    SessionMark, SessionPullRequests,
 };
 
 mod agents;
@@ -36,7 +37,7 @@ mod workspaces;
 
 use agents::agents;
 pub use agents::{AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart};
-pub(crate) use follow::{follow, Freshness, Read};
+pub(crate) use follow::{follow, Freshness, PullRequestList, Read};
 use listing::listing;
 pub use listing::{
     ListFold, ListItem, ListLine, ListRow, ListSection, ListToggle, Mark, MarkKind, SectionHeader,
@@ -51,6 +52,12 @@ use workspaces::Workspaces;
 pub(crate) struct Sessions {
     list: SessionList,
     workspaces: Workspaces,
+    /// Every session's pull requests as its machine's daemon last said,
+    /// replaced whole by each answer or event, never merged.
+    // rho-ui-core: rho-ui's desktop keeps and forgets these by machine
+    // (`pull_requests.rs`, `PullRequests`); rho-ui-core reads a session's,
+    // but has no GUI-free store of every machine's yet.
+    pull_requests: HashMap<SessionKey, SessionPullRequests>,
     /// The machine the person keeps the list to, if any.
     only: Option<String>,
     shown: SessionListing,
@@ -75,7 +82,15 @@ impl Sessions {
     pub(crate) fn read(&mut self, machine: &str, read: Read) {
         let machine = MachineId::from(machine);
         let key = |id: &SessionId| SessionKey::new(machine.clone(), id.clone());
-        let Read { jobs, saved } = read;
+        let Read {
+            jobs,
+            saved,
+            pull_requests,
+            failed: _,
+        } = read;
+        if let Some(pull_requests) = pull_requests {
+            self.read_pull_requests(&machine, pull_requests);
+        }
         let children = jobs
             .children
             .iter()
@@ -114,16 +129,31 @@ impl Sessions {
 
     /// Replaces `machine`'s saved sessions with a fresh listing. A session
     /// one of another machine's started folds under that one while its own
-    /// daemon's job names it (`parent_address`). The sessions `machine`'s
-    /// started elsewhere, as its daemon last heard of them
-    /// (`listing.remote`), aren't listed.
-    // rho-ui-core: rho-ui lays `remote` over the rows (`set_remote`), which
-    // keeps a worker under its starter once its job ends, but also gives
-    // a session no daemon the app reaches a row that opens nothing, which
-    // the app can't tell apart yet; asked for as a way to take the one
-    // without the other.
+    /// daemon's job names it (`parent_address`); the sessions `machine`'s
+    /// started elsewhere lay over their own daemons' rows as rho-ui-core's
+    /// `set_remote` merges them.
     fn set_saved(&mut self, machine: &MachineId, listing: rho_ui_core::SessionListing) {
         let key = |id: &SessionId| SessionKey::new(machine.clone(), id.clone());
+        let remote = listing
+            .remote
+            .into_iter()
+            .map(|session| {
+                let there = self.list.machine_of(&session.address.machine);
+                RemoteSession {
+                    workspace: self.workspaces.index(&there, &session.cwd),
+                    parent: key(&SessionId::from(session.parent.clone())),
+                    machine: Arc::from(session.machine.as_str()),
+                    title: session.title.as_deref().map(Arc::from),
+                    updated: i64::try_from(session.updated_at).unwrap_or(i64::MAX),
+                    detached_since: session
+                        .detached_since
+                        .map(|since| i64::try_from(since).unwrap_or(i64::MAX)),
+                    address: session.address,
+                    cwd: session.cwd,
+                }
+            })
+            .collect();
+        self.list.set_remote(machine, remote);
         let saved = listing
             .sessions
             .into_iter()
@@ -147,9 +177,47 @@ impl Sessions {
         self.list.set_saved(machine, saved);
     }
 
+    /// Takes the pull requests `read` of `machine`'s sessions answered,
+    /// each replacing what the machine said of that session, never merged.
+    fn read_pull_requests(&mut self, machine: &MachineId, read: PullRequestList) {
+        for (session, set) in read.sets {
+            let key = SessionKey::new(machine.clone(), session);
+            if self.pull_requests.get(&key) != Some(&set) {
+                self.pull_requests.insert(key, set);
+            }
+        }
+    }
+
+    /// Takes what an event says session `key`'s pull requests are now,
+    /// replacing what its machine said, never merging it.
+    pub(crate) fn replace_pull_requests(&mut self, key: &SessionKey, set: SessionPullRequests) {
+        if self.pull_requests.get(key) != Some(&set) {
+            self.pull_requests.insert(key.clone(), set);
+        }
+    }
+
+    /// Every session whose agent watches a pull request, as the daemons
+    /// last said.
+    fn watching(&self) -> HashSet<SessionKey> {
+        self.pull_requests
+            .iter()
+            .filter(|(_, set)| set.linked.iter().any(|linked| linked.watched))
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
+    /// Drops what `machine`'s last connection read of pull requests, as
+    /// rho-ui's desktop does when one ends.
+    pub(crate) fn disconnected(&mut self, machine: &str) {
+        let machine = MachineId::from(machine);
+        self.pull_requests.retain(|key, _| key.machine != machine);
+    }
+
     /// Drops every session of `machine`, removed from the app.
     pub(crate) fn remove_machine(&mut self, machine: &str) {
-        self.list.remove_machine(&MachineId::from(machine));
+        let machine = MachineId::from(machine);
+        self.list.remove_machine(&machine);
+        self.pull_requests.retain(|key, _| key.machine != machine);
     }
 
     /// Opens, folds or pages what `toggle` names.
@@ -208,6 +276,7 @@ impl Sessions {
         agents(
             &self.list,
             self.workspaces.named(),
+            &self.pull_requests,
             &session_key(machine, session),
         )
     }
@@ -256,6 +325,9 @@ impl Sessions {
         let machine = MachineId::from(machine);
         self.list.set_daemon(&machine, daemon);
         self.workspaces.ask_anew(&machine);
+        // What an earlier connection read went with it, as on the desktop:
+        // this one's first list answers afresh.
+        self.pull_requests.retain(|key, _| key.machine != machine);
     }
 
     /// Names `machine`'s `folders` by their projects, as its daemon read
@@ -328,16 +400,14 @@ impl Sessions {
             filter.only_machine(&MachineId::from(only.as_str()), &machines);
         }
         self.list.set_filter(filter);
-        // rho-ui-core: the pull requests a session's agent watches, and
-        // their states for a workstream's rollup, are read by rho-ui's
-        // desktop (`pull_requests.rs`, `PullRequests::mark`); the phone
-        // reads none yet.
         let named = self.workspaces.named();
-        self.list.rebuild(now_unix(), &HashSet::new(), named);
-        let listing = listing(&self.list, named);
+        let watching = self.watching();
+        self.list.rebuild(now_unix(), &watching, named);
+        let prs = &self.pull_requests;
+        let listing = listing(&self.list, named, prs);
         self.agents_shown.retain(|key, _| followed.contains(key));
         let agents: HashMap<_, _> = (followed.iter())
-            .map(|key| (key.clone(), agents(&self.list, named, key)))
+            .map(|key| (key.clone(), agents(&self.list, named, prs, key)))
             .collect();
         if listing == self.shown && agents == self.agents_shown {
             return None;

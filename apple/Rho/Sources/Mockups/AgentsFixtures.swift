@@ -25,18 +25,18 @@ extension Fixtures {
     )
     private static let icons = row(
         SessionKey(machine: workstation, id: "w-icons"), ["rho-mobile"], "Redraw the tool icons",
-        mark: Mark(kind: .queued, word: "Queued · next up"), ago: 0
+        mark: Mark(kind: .queued, progress: nil, word: "Queued · next up"), ago: 0
     )
     private static let diff = row(
         SessionKey(machine: workstation, id: "w-diff"), ["rho-mobile"], "Show a step's diff", nil, ago: 50
     )
     private static let explorer = row(
         SessionKey(machine: workstation, id: "a-explore"), ["rho-mobile"], "Find how the desktop folds a turn",
-        mark: Mark(kind: .finished, word: "Done"), ago: 20
+        mark: Mark(kind: .finished, progress: nil, word: "Done"), ago: 20
     )
     private static let probe = row(
         SessionKey(machine: workstation, id: "a-probe"), ["rho-mobile"], "Find where a step's diff comes from",
-        mark: Mark(kind: .finished, word: "Done"), ago: 40
+        mark: Mark(kind: .finished, progress: nil, word: "Done"), ago: 40
     )
 
     /// The Ship lead's tree, as its Agents tab lists it.
@@ -107,7 +107,7 @@ extension Fixtures {
         ))
         agents.end(.inProgress)
         agents.agent(.delegated, row(
-            SessionKey(machine: workstation, id: "c-sort"), ["tally"], "Bisect the old sort", mark: Mark(kind: .finished, word: "Done"), ago: 12
+            SessionKey(machine: workstation, id: "c-sort"), ["tally"], "Bisect the old sort", mark: Mark(kind: .finished, progress: nil, word: "Done"), ago: 12
         ))
         agents.end(.finished)
         return agents.listing()
