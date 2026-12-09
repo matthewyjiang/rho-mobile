@@ -103,6 +103,10 @@ pub struct ListRow {
     /// The projects it works in, by folder name: its own folder, or a
     /// lead's projects; none for a lead given none.
     pub projects: Vec<String>,
+    /// [`Self::projects`] in words, as rho-ui's sidebar names them: one
+    /// alone, two as `rho-ui + rho`, more as `rho-ui + 2 more`; empty with
+    /// none.
+    pub project_names: String,
     /// What it is doing, as its row says it at its right; `None` when the
     /// row says only its age.
     pub status: Option<Mark>,
@@ -458,6 +462,7 @@ pub(super) fn list_row<'a>(
         id: row.id.id.as_str().to_owned(),
         title: row.title().to_string(),
         plain_title: row.display_title().to_string(),
+        project_names: project_names(&projects),
         projects,
         status: row.status().map(status_mark),
         pinned: row.pinned.is_some(),
@@ -670,7 +675,41 @@ pub(super) fn phase_mark(phase: Phase) -> Mark {
     }
 }
 
+// rho-ui-core: naming a session's projects together is rho-ui's
+// (`project_stack::names`), restated here.
+/// `projects` in words: one alone, two as `rho-ui + rho`, more as
+/// `rho-ui + 2 more`; empty with none.
+pub(super) fn project_names(projects: &[String]) -> String {
+    match projects {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, second] => format!("{first} + {second}"),
+        [first, rest @ ..] => format!("{first} + {} more", rest.len()),
+    }
+}
+
 /// A count for the app, which no list comes near overflowing.
 pub(super) fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::project_names;
+
+    /// A session's projects read as rho-ui's sidebar reads them: two by
+    /// name, more counted, rather than a list cut off mid-word.
+    #[test]
+    fn projects_are_named_as_the_sidebar_names_them() {
+        let named = |projects: &[&str]| {
+            project_names(&projects.iter().map(|&p| p.to_owned()).collect::<Vec<_>>())
+        };
+        assert_eq!(named(&[]), "");
+        assert_eq!(named(&["rho-ui"]), "rho-ui");
+        assert_eq!(named(&["rho", "rho-ui"]), "rho + rho-ui");
+        assert_eq!(
+            named(&["rho-mobile", "rho-ui", "rho"]),
+            "rho-mobile + 2 more"
+        );
+    }
 }

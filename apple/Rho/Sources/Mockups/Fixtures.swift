@@ -257,7 +257,36 @@ enum Fixtures {
         since: 12
     )
 
+    /// The Ship lead, after its orchestrator reported that it needs a
+    /// decision: the report's card, the turn rho began to read it, and the
+    /// lead's reply.
+    static let shipReported = timeline(
+        [
+            user("Wire the phone's screens to the core, and take each PR to green."),
+            work("Started 1 session", lead: .sessions, [tool("sessions(new · Wire the iPhone screens to the core)", .other)]),
+            agent("The orchestrator is on it. I'll pick it up when it reports."),
+            card("Needs a decision · Wire the iPhone screens to the core", .notable, .warning, detail: shipReport),
+            wake,
+            agent("The orchestrator asks whether **#12** merges before the signing PR. I'd take #12 first: the signing PR rebases onto it cleanly."),
+        ],
+        state: .idle,
+        took: [12, 6]
+    )
+
+    /// The orchestrator's report, as it wrote it.
+    static let shipReport = """
+    Both new PRs are queued and their workers have started; nothing needs a reorder.
+
+    **Where it stands:** #12 passed its hand-back list and 4 review rounds. It now has the build slot to rebase onto `main` and re-run its checks.
+
+    **Order:** #12 → signing → the leads list → images.
+
+    - Merge #12 first? Its rebase is clean.
+    - Or hold it for the signing PR, which touches the same project file.
+    """
+
     static let timelines: [SessionKey: SessionTimeline] = [
+        shipLead: shipReported,
         tally: tallyRunning,
         flaky: flakyAsking,
         blog: blogAsking,
@@ -315,7 +344,13 @@ extension Fixtures {
         delay: TurnDelay? = nil, took: [TimeInterval?] = []
     ) -> SessionTimeline {
         let rows = numbered(rows)
-        let prompts = rows.indices.filter { if case .user = rows[$0] { true } else { false } }
+        // A prompt opens a turn, and so does a wake.
+        let prompts = rows.indices.filter {
+            switch rows[$0] {
+            case .user, .wake: true
+            default: false
+            }
+        }
         let turns = prompts.enumerated().map { n, prompt in
             let end = n + 1 < prompts.count ? prompts[n + 1] : rows.count
             let lastWork = (prompt + 1 ..< end).last { if case .work = rows[$0] { true } else { false } }
@@ -365,8 +400,12 @@ extension Fixtures {
                     }
                 }
                 return .work(work)
-            case .notice, .compaction, .child, .wake, .surface:
-                preconditionFailure("the fixtures write messages and work alone")
+            case let .notice(_, lines, detail):
+                return .notice(entry: take(), lines: lines, detail: detail)
+            case let .wake(_, returned, explained):
+                return .wake(entry: take(), returned: returned, explained: explained)
+            case .compaction, .child, .surface:
+                preconditionFailure("the fixtures write messages, notices, wakes and work alone")
             }
         }
     }
@@ -376,6 +415,14 @@ extension Fixtures {
 
     /// A reply, numbered by `timeline`.
     static func agent(_ text: String) -> TimelineRow { .agent(entry: 0, text: text) }
+
+    /// A card rho sent: one event, and its body.
+    static func card(_ text: String, _ urgency: Urgency, _ tone: NoticeTone, detail: String?) -> TimelineRow {
+        .notice(entry: 0, lines: [NoticeLine(text: text, urgency: urgency, tone: tone)], detail: detail)
+    }
+
+    /// A turn rho began of its own, as a card above says why.
+    static let wake = TimelineRow.wake(entry: 0, returned: 0, explained: true)
 
     /// A thought, its line and its whole text.
     static func thought(_ line: String, _ text: String) -> WorkStep { .thought(entry: 0, line: line, text: text) }

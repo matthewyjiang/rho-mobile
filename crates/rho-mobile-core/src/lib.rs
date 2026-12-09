@@ -31,7 +31,8 @@ pub use pairing::{pair, PairFailure, PairedMachine};
 pub use rho_ui_core::{
     session_list::{shelf::Shelf, StreamKind},
     BridgeRefusal, CertificateProblem, Checkout, ChildRole, ConnectionFailure, KeychainError, Kind,
-    Lead, OutputKind, RestartCost, RetryReason, Runtime, Summary, ToolFact, ToolKind,
+    Lead, NoticeTone, OutputKind, RestartCost, RetryReason, Runtime, Summary, ToolFact, ToolKind,
+    Urgency,
 };
 pub use session_list::{
     AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart, ListFold, ListItem, ListLine,
@@ -48,9 +49,9 @@ pub use start::{
 #[cfg(feature = "test-support")]
 pub use testing::{FakeDevice, FakeMachine};
 pub use timeline::{
-    running_text, took_text, BadEnding, DeferredOutput, FileDiff, RowSpan, RunningTurn, SearchLine,
-    SessionTimeline, TextRange, TimelineChange, TimelineRow, ToolBody, ToolState, ToolStep, Turn,
-    TurnDelay, TurnState, WorkRow, WorkStep,
+    running_text, took_text, BadEnding, DeferredOutput, FileDiff, NoticeLine, RowSpan, RunningTurn,
+    SearchLine, SessionTimeline, TextRange, TimelineChange, TimelineRow, ToolBody, ToolState,
+    ToolStep, Turn, TurnDelay, TurnState, WorkRow, WorkStep,
 };
 pub use words::certificate_words;
 

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use rho_ui_core::{
     fake_bridge::FakeBridge,
-    fake_daemon::{FakeDaemon, Pose, Script, SessionLists, Started},
+    fake_daemon::{Delivered, FakeDaemon, Pose, Script, SessionLists, Started, LEAD_CARDS},
     SessionId,
 };
 
@@ -111,6 +111,22 @@ impl FakeMachine {
     /// has a bug.
     pub fn deliver(&self, session: &str, reply: &str) {
         self.daemon.deliver(&SessionId::from(session), reply);
+    }
+
+    /// Runs a turn of the daemon's own in idle session `session` that
+    /// delivers a report of a session it started, as rho delivers one to a
+    /// lead: "w2", "TACO loader", reports it is done (rho-ui-core's
+    /// `LEAD_CARDS`). Then the reply `reply`.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::deliver`].
+    pub fn deliver_report(&self, session: &str, reply: &str) {
+        self.daemon.deliver_messages(
+            &SessionId::from(session),
+            &[Delivered::Card(&LEAD_CARDS[1])],
+            reply,
+        );
     }
 
     /// Declines session `session`'s open request as another client would,

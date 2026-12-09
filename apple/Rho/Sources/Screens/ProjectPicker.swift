@@ -63,7 +63,7 @@ struct ProjectsView: View {
             }
         } label: {
             HStack(spacing: 12) {
-                ProjectBadge(project: project.name)
+                ProjectStack(projects: [project.name])
                 VStack(alignment: .leading, spacing: 2) {
                     Text(project.name)
                         .foregroundStyle(.primary)

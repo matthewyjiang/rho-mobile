@@ -14,12 +14,17 @@ struct SessionRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                if let first = row.projects.first {
-                    ProjectBadge(project: first)
+                // Each part shows whole or not at all, never cut mid-word:
+                // the machine gives way first, then the projects' names,
+                // down to the first one's, which the badges still show.
+                ViewThatFits(in: .horizontal) {
+                    if let machine { projectLine(names: row.projectNames, machine: machine) }
+                    projectLine(names: row.projectNames, machine: nil)
+                    if row.projects.count > 1 { projectLine(names: row.projects[0], machine: nil) }
+                    projectLine(names: nil, machine: nil)
                 }
-                // One line, cut at its end: the machine gives way before the
-                // projects, and both before the status.
-                Text("\(Text(row.projects.joined(separator: ", ")).foregroundStyle(.secondary))\(machineText)")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(projectsLabel)
                 Spacer(minLength: 8)
                 RowStatus(row: row, clock: clock)
                     .fixedSize()
@@ -35,11 +40,32 @@ struct SessionRowView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var machineText: Text {
-        guard let machine else { return Text(verbatim: "") }
-        let gap = row.projects.isEmpty ? "" : "  "
-        let icon = Text(Image(systemName: "desktopcomputer")).accessibilityLabel("on")
-        return Text("\(gap)\(icon) \(machine)").foregroundStyle(.tertiary)
+    /// The line with `names` beside the badges, and `machine` if any.
+    private func projectLine(names: String?, machine: String?) -> some View {
+        HStack(spacing: 8) {
+            if !row.projects.isEmpty {
+                ProjectStack(projects: row.projects)
+            }
+            if let names, !names.isEmpty {
+                Text(names)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+            }
+            if let machine {
+                Label(machine, systemImage: "desktopcomputer")
+                    .labelStyle(.titleAndIcon)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize()
+            }
+        }
+    }
+
+    /// What VoiceOver reads of the line, whichever part of it shows: every
+    /// project, and the machine.
+    private var projectsLabel: String {
+        let projects = row.projects.joined(separator: ", ")
+        guard let machine else { return projects }
+        return projects.isEmpty ? "on \(machine)" : "\(projects), on \(machine)"
     }
 }
 

@@ -27,11 +27,13 @@ struct SessionListView: View {
                 PairFirst(pairing: $pairing)
             } else {
                 list
-                    // Under the title, not floating over the list's last rows.
-                    .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
                     .overlay { empty }
             }
         }
+        // Under the title, not floating over the list's last rows. On the
+        // screen from the start, even with nothing to search: added once the
+        // first machine paired, it went to the foot of the screen instead.
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
         .navigationTitle("Sessions")
         .toolbarTitleDisplayMode(.inlineLarge)
         .onChange(of: query, initial: true) { store.search(query) }

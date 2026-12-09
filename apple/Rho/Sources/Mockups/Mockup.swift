@@ -122,6 +122,8 @@ struct Mockup: Identifiable {
             open: steps.open.union([.step(edits.steps[0].entry)])
         )), change: done),
         Mockup(id: "04-session-keyboard", path: [tally], seed: Seed(draft: jsonFlag, focusComposer: true), change: done),
+        // The keyboard up for nothing typed yet: Send greyed.
+        Mockup(id: "04-session-composing", path: [tally], seed: Seed(focusComposer: true), change: done),
         // Opened, before the attach's replay is in.
         Mockup(id: "04-session-attaching", path: [tally]) { $0.timelines[Fixtures.tally] = nil },
         Mockup(id: "04-session-sending", path: [tally], seed: Seed(draft: jsonFlag, sending: true), change: done),
@@ -134,7 +136,16 @@ struct Mockup: Identifiable {
             done(store)
             store.detached[Fixtures.tally] = .deleted
         },
+        // A lead's transcript with its orchestrator's report: one row,
+        // then opened, its body under it.
+        Mockup(id: "04-session-report", path: [.session(Fixtures.shipLead)]),
+        Mockup(id: "04-session-report-open", path: [.session(Fixtures.shipLead)], seed: Seed(folds: reportOpen)),
     ]
+
+    /// The Ship lead's report, open.
+    static let reportOpen = Folds(open: Set(Fixtures.shipReported.rows.compactMap { row in
+        if case let .notice(entry, _, _) = row { .notice(entry) } else { nil }
+    }))
 
     // MARK: 5. Approval
 

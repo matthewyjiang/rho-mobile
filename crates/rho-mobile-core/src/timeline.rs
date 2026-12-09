@@ -15,8 +15,9 @@ use std::{
 };
 
 use rho_ui_core::{
-    presentation, summary, worst_ending, Entry, Lead, OutputKind, RetryReason, Row, Step, Summary,
-    ToolBody as CardBody, ToolCall, ToolContent, ToolFact, ToolKind, ToolStatus,
+    presentation, summary, worst_ending, Entry, Lead, Notice, NoticeTone, NotificationSubject,
+    OutputKind, RetryReason, Row, Step, Summary, ToolBody as CardBody, ToolCall, ToolContent,
+    ToolFact, ToolKind, ToolStatus, Urgency,
 };
 
 use crate::snapshot::InputPrompt;
@@ -186,14 +187,17 @@ pub enum TimelineRow {
         /// The reply as streamed so far.
         text: String,
     },
-    /// A notice from the agent, as plain text.
+    /// A notice, or a card rho sent, such as a session's report to the
+    /// session that started it, as rho-ui's rail draws it: a line for each
+    /// event it tells of, and its body, which opens under them.
     Notice {
         /// The entry it is.
         entry: u32,
-        /// What it says.
-        title: String,
-        /// More about it.
-        description: Option<String>,
+        /// Its lines: one per event a card tells of, or its title from a
+        /// rho that doesn't say. None for an entry a replay rewound.
+        lines: Vec<NoticeLine>,
+        /// Its body, in Markdown, as a card's report or result.
+        detail: Option<String>,
     },
     /// The model's context was compacted: what came before reaches the
     /// model only as a summary.
@@ -221,6 +225,10 @@ pub enum TimelineRow {
         entry: u32,
         /// How many subagents' results began it.
         returned: u32,
+        /// Whether a card right above it says why rho went on, as a
+        /// report does: it draws no line of its own, only its turn's
+        /// header (rho-ui's `is_explained_wake`).
+        explained: bool,
     },
     /// A surface a `ui` call showed, which only the desktop draws.
     Surface {
@@ -229,6 +237,19 @@ pub enum TimelineRow {
     },
     /// Consecutive tool calls and thoughts.
     Work(WorkRow),
+}
+
+/// One line of a [`TimelineRow::Notice`]: an event it tells of, as rho-ui's
+/// rail draws it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NoticeLine {
+    /// The event in words, one line of plain text, such as "Needs a
+    /// decision · Wire the list".
+    pub text: String,
+    /// What it asks of the reader: whether its dot is filled.
+    pub urgency: Urgency,
+    /// How it reads: its dot's color, where its urgency leaves room.
+    pub tone: NoticeTone,
 }
 
 /// A run of tool calls and thoughts, which shows as one line.
@@ -468,6 +489,33 @@ pub enum OutputKind {
     Diff,
 }
 
+/// What a [`Notice`] asks of the reader, least first.
+#[uniffi::remote(Enum)]
+pub enum Urgency {
+    /// Progress, or work stopped on purpose: safe to fold away.
+    Routine,
+    /// Worth a look: finished work, a pull request that moved.
+    Notable,
+    /// A question waits, or something failed that needs a fix.
+    NeedsYou,
+}
+
+/// How a [`Notice`], or one event it tells of, reads, as rho's tone says:
+/// the color it shows in. What it asks of the reader is its [`Urgency`].
+#[uniffi::remote(Enum)]
+pub enum NoticeTone {
+    /// Routine news.
+    Neutral,
+    /// Something went well: work finished, checks passed.
+    Success,
+    /// Something may need attention.
+    Warning,
+    /// Something failed.
+    Error,
+    /// Something to look at, as a question is.
+    Accent,
+}
+
 /// Why a turn asks the provider again.
 #[uniffi::remote(Enum)]
 pub enum RetryReason {
@@ -486,9 +534,10 @@ pub enum RetryReason {
 }
 
 impl TimelineRow {
-    pub(crate) fn of(row: &Row, entries: &[Entry]) -> Self {
+    /// `row`, under the rows `above` it, from `entries`.
+    pub(crate) fn of(row: &Row, above: &[Row], entries: &[Entry]) -> Self {
         match row {
-            Row::Message(ix) => Self::message(*ix, entries.get(*ix)),
+            Row::Message(ix) => Self::message(*ix, above, entries),
             Row::Work(run) => Self::Work(WorkRow::of(
                 run.start,
                 entries.get(run.clone()).unwrap_or_default(),
@@ -499,9 +548,9 @@ impl TimelineRow {
     /// The row of message `entry`, entry `ix`. A row built before the
     /// session's entries were rewound, as for a replay, may outlive its
     /// entry until the replay catches up: it shows as an empty notice.
-    fn message(ix: usize, entry: Option<&Entry>) -> Self {
+    fn message(ix: usize, above: &[Row], entries: &[Entry]) -> Self {
         let at = index(ix);
-        match entry {
+        match entries.get(ix) {
             Some(Entry::User(message)) => Self::User {
                 entry: at,
                 text: message.text().to_owned(),
@@ -512,8 +561,8 @@ impl TimelineRow {
             },
             Some(Entry::Notice(notice)) => Self::Notice {
                 entry: at,
-                title: notice.title().to_owned(),
-                description: notice.description().map(str::to_owned),
+                lines: lines(notice),
+                detail: detail(notice).map(str::to_owned),
             },
             Some(Entry::Compaction(compaction)) => Self::Compaction {
                 entry: at,
@@ -527,6 +576,7 @@ impl TimelineRow {
             Some(Entry::Wake(wake)) => Self::Wake {
                 entry: at,
                 returned: index(wake.returned()),
+                explained: explained(above, entries),
             },
             Some(Entry::Surface(_)) => Self::Surface { entry: at },
             // `Timeline` puts every step in a work row.
@@ -535,11 +585,86 @@ impl TimelineRow {
             }
             None => Self::Notice {
                 entry: at,
-                title: String::new(),
-                description: None,
+                lines: Vec::new(),
+                detail: None,
             },
         }
     }
+}
+
+// rho-ui-core: a card's rows are rho-ui's (`rail.rs`, `Card::of_notice`),
+// restated here: asked for as `Notice::lines`, for both clients.
+/// `notice`'s lines, as rho-ui's rail's `Card::of_notice` makes them: one
+/// per event it tells of, each as urgent and in the tone rho says of it,
+/// or its title alone from a rho that doesn't say.
+fn lines(notice: &Notice) -> Vec<NoticeLine> {
+    let items = notice.items().iter().map(|item| NoticeLine {
+        text: item.text.clone(),
+        urgency: notice.item_urgency(item),
+        tone: notice.item_tone(item),
+    });
+    let lines: Vec<NoticeLine> = items.collect();
+    if lines.is_empty() {
+        return vec![NoticeLine {
+            text: notice.title().to_owned(),
+            urgency: notice.urgency(),
+            tone: notice.tone(),
+        }];
+    }
+    lines
+}
+
+// rho-ui-core: a card's Markdown opens with rho's routing line,
+// "<session> → parent · <session>", which the typed card's own body
+// (`display`'s `markdown_body`) leaves out; rho-ui-core keeps that body only
+// for a child's card that absorbs it. Until it gives every card its body,
+// the line goes here, where it names the session the card is about.
+/// `notice`'s body, without the routing line a card about a session opens
+/// with: the session's id, sent to its starter.
+fn detail(notice: &Notice) -> Option<&str> {
+    let detail = notice.description()?;
+    let body = notice
+        .items()
+        .iter()
+        .find_map(|item| match &item.subject {
+            NotificationSubject::Session { id } => without_routing(detail, id.as_str()),
+            _ => None,
+        })
+        .unwrap_or(detail);
+    Some(body).filter(|body| !body.trim().is_empty())
+}
+
+/// `detail` past its first line, when that line routes it from session
+/// `id`: `<id> → …`.
+fn without_routing<'a>(detail: &'a str, id: &str) -> Option<&'a str> {
+    let (first, rest) = detail.split_once('\n').unwrap_or((detail, ""));
+    first
+        .strip_prefix(id)
+        .is_some_and(|after| after.starts_with(" → "))
+        .then(|| rest.trim_start_matches('\n'))
+}
+
+// rho-ui-core: whether a wake is explained is rho-ui's
+// (`transcript.rs`, `is_explained_wake`, over `rail.rs`'s `Railed`),
+// restated here: asked for on rho-ui-core's `Timeline`.
+/// Whether a card in the run of rail rows right above a wake, `above`'s
+/// last rows, says why rho went on: rho-ui's `is_explained_wake`. The run
+/// holds notices and the messages someone other than the person sent; a
+/// plain notice says nothing of why rho went on.
+fn explained(above: &[Row], entries: &[Entry]) -> bool {
+    let railed = |row: &Row| match row {
+        Row::Message(ix) => match entries.get(*ix) {
+            Some(Entry::Notice(notice)) => Some(notice.is_card()),
+            Some(Entry::User(message)) if message.origin().is_some() => Some(false),
+            _ => None,
+        },
+        Row::Work(_) => None,
+    };
+    above
+        .iter()
+        .rev()
+        .map_while(railed)
+        .any(|explains| explains)
 }
 
 impl WorkRow {
@@ -680,4 +805,24 @@ pub(crate) fn span(range: Range<usize>) -> RowSpan {
 /// An index or count for the app, which a session never outgrows.
 pub(crate) fn index(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_routing;
+
+    /// A card about a session opens with rho's routing line, which names
+    /// the session by its id: its body starts after it. A body that opens
+    /// otherwise, as one routed from elsewhere, stays whole.
+    #[test]
+    fn a_reports_body_leaves_out_its_routing_line() {
+        let id = "7e50be2f-3e29-42e6-9750-be2a3260604e";
+        let detail = format!("{id} → parent · {id}\n**Where it stands:** green.");
+        assert_eq!(
+            without_routing(&detail, id),
+            Some("**Where it stands:** green.")
+        );
+        assert_eq!(without_routing("github → session\nMerged.", id), None);
+        assert_eq!(without_routing(&format!("{id} is done.\nMore."), id), None);
+    }
 }

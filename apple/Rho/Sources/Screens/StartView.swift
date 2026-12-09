@@ -181,8 +181,8 @@ struct StartView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 composer
-                    .padding(.horizontal)
-                    .padding(.bottom, 8)
+                    .padding([.horizontal, .bottom])
+                    .padding(.top, 8)
             }
             .navigationDestination(for: StartPage.self) { page($0) }
         }

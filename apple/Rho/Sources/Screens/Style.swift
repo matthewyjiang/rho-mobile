@@ -33,9 +33,13 @@ extension UIColor {
 
 /// A project's badge, as the desktop draws it (rho-ui `badge.rs`): its
 /// initials on a tile tinted by one of twelve OkLCH hues, picked from them.
+// rho-ui-core: the desktop shows a project's own icon in place of its
+// initials (rho-ui `project_icon.rs`: spotted in `GitFolder::icon`, read
+// through the daemon, drawn with resvg); reading and drawing it is
+// rho-ui's, which the phone has no way to do yet.
 struct ProjectBadge: View {
     let project: String
-    @ScaledMetric(relativeTo: .subheadline) private var side = 22.0
+    let side: CGFloat
 
     var body: some View {
         let initials = Self.initials(project)
@@ -64,6 +68,30 @@ struct ProjectBadge: View {
 
     private static func hash(_ text: String) -> UInt64 {
         text.utf8.reduce(14_695_981_039_346_656_037) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 }
+    }
+}
+
+/// The projects a session works in, as the desktop draws them (rho-ui
+/// `project_stack.rs`): one badge, or up to three overlapped, the first on
+/// top, each cut from the next by a ring of the surface under them.
+struct ProjectStack: View {
+    let projects: [String]
+    /// The color under the stack.
+    var surface = Color(uiColor: .secondarySystemGroupedBackground)
+    @ScaledMetric(relativeTo: .subheadline) private var side = 22.0
+
+    var body: some View {
+        let ring = side * 0.07
+        // Each starts 55% of a badge after the one before it.
+        HStack(spacing: -side * 0.45) {
+            ForEach(Array(projects.prefix(3).enumerated()), id: \.offset) { n, project in
+                // One badge stands as it is; stacked, each is ringed.
+                ProjectBadge(project: project, side: side)
+                    .background(projects.count > 1 ? surface : .clear, in: .rect(cornerRadius: side / 4 + ring).inset(by: -ring))
+                    .zIndex(Double(-n))
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
