@@ -42,11 +42,13 @@ struct Composer: View {
                 .contentShape(.rect)
                 .onTapGesture { focus.wrappedValue = true }
             if let stop {
-                // Beside Send, as tall but only as wide as its circle: the
-                // field keeps its width at AX sizes.
+                // Last, it fills the end as Send does; before Send or the
+                // spinner, it is as tall but only as wide as its circle, so
+                // the field keeps its width at AX sizes.
+                let last = send == nil && busy == nil
                 GlyphButton(
                     title: stop.title, symbol: "stop.circle.fill", tint: .rhoDanger, glyph: glyph,
-                    target: CGSize(width: max(touchTarget, glyph), height: end), action: stop.run
+                    target: CGSize(width: last ? end : max(touchTarget, glyph), height: end), action: stop.run
                 )
                 .disabled(!stop.enabled)
             }
