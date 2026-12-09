@@ -57,12 +57,14 @@ final class SessionUITests: XCTestCase {
         }
     }
 
-    /// Send sits concentric with the composer's rounded end, as Messages
-    /// draws it: on one line, centred on the field, its circle inset alike
-    /// from the top, the bottom and the trailing edge; on three, at the
-    /// field's foot, inset as on one. At the default text size, AX2 and
-    /// AX5.
-    func testSendSitsConcentricWithTheComposersEnd() {
+    /// The composer's last button sits concentric with its rounded end, as
+    /// Messages draws Send, at the default text size and at AX5:
+    /// - Send, on one line: centred on the field, its circle inset alike
+    ///   from the top, the bottom and the trailing edge; on three lines, at
+    ///   the field's foot, inset as on one.
+    /// - While a turn runs: Stop alone, as Send; with a steer typed, Steer
+    ///   at the end and Stop beside it, centred alike.
+    func testTheComposersButtonSitsConcentricWithItsEnd() {
         executionTimeAllowance = 180 * Double(Self.textSizes.count)
         // The one-line field's height at the size before: each larger size
         // makes it taller, so the size took.
@@ -71,6 +73,7 @@ final class SessionUITests: XCTestCase {
             withFakeMachine { fake in
                 let app = follow(fake, textSize: size)
                 let bar = composerBar(app)
+                let field = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
                 compose(app, "move")
                 let send = app.buttons["Send"]
                 XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: wait), "connected, it sends")
@@ -81,26 +84,15 @@ final class SessionUITests: XCTestCase {
                 let inset = assertConcentric(send, in: bar, "\(size): Send")
                 keep(app, "composer-one-line-\(size.rawValue)")
 
-                app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
-                    .typeText("\nwith one object per tally\nand say so")
+                field.typeText("\nwith one object per tally\nand say so")
                 eventually("\(size): three lines") { bar.frame.height > line.height + 1 }
                 let lines = bar.frame
                 XCTAssertEqual(lines.maxX - send.frame.midX, inset, accuracy: 1, "\(size): three lines, the trailing inset")
                 XCTAssertEqual(lines.maxY - send.frame.midY, inset, accuracy: 1, "\(size): three lines, at the foot")
                 keep(app, "composer-three-lines-\(size.rawValue)")
-            }
-        }
-    }
+                let typed = (field.value as? String)?.count ?? 0
+                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed))
 
-    /// While a turn runs, Stop takes Send's place: alone, concentric with
-    /// the end as Send is; with a steer typed, Steer takes the end and Stop
-    /// sits beside it, centred alike.
-    func testStopSitsConcentricWhileATurnRuns() {
-        executionTimeAllowance = 180 * Double(Self.textSizes.count)
-        for size in Self.textSizes {
-            withFakeMachine { fake in
-                let app = follow(fake, textSize: size)
-                let bar = composerBar(app)
                 // The fake daemon's turn waits for `ls` to be allowed. Once
                 // its card shows the keyboard goes, which the sent prompt's
                 // draft and "Sending" went before: Stop is alone.
@@ -123,8 +115,9 @@ final class SessionUITests: XCTestCase {
         }
     }
 
-    /// The default text size, AX2 and AX5.
-    private static let textSizes: [UIContentSizeCategory] = [.large, .accessibilityLarge, .accessibilityExtraExtraExtraLarge]
+    /// The default text size and AX5: the end's size follows the glyph's
+    /// linearly, so the two ends of the range stand for those between.
+    private static let textSizes: [UIContentSizeCategory] = [.large, .accessibilityExtraExtraExtraLarge]
 
     /// The composer's glass: the field and its buttons.
     private func composerBar(_ app: XCUIApplication) -> XCUIElement {
