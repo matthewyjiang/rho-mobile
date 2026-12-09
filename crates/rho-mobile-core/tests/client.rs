@@ -27,10 +27,11 @@ use rho_mobile_core::{
 use rho_ui_core::{
     fake_bridge::FakeBridge,
     fake_daemon::{
-        Answers, Delivered, FakeDaemon, JobLists, Pose, Script, SessionLists, Started, TuiJob,
-        LEAD_CARDS, TUI_SESSION,
+        Answers, Delivered, FakeDaemon, JobLists, NextHandoff, Pose, Script, SessionLists, Started,
+        TuiJob, COMPACTED, LEAD_CARDS, TUI_SESSION,
     },
-    BridgeTarget, Daemon, DaemonTarget, NewSessionMark, SessionId, SessionMark,
+    BridgeTarget, Daemon, DaemonTarget, ModelRef, NewSessionMark, OptionChange, SessionId,
+    SessionMark,
 };
 use smol::block_on;
 
@@ -767,6 +768,58 @@ fn a_wake_turns_time_outlasts_a_restart() {
         assert_eq!(resume, Resume::Reset);
         assert_eq!(after.rows, before.rows);
         assert_eq!(after.turns, before.turns, "the wake's turn keeps its time");
+    });
+}
+
+/// A model change rho hands off shows as rho-ui's desktop shows it: nothing
+/// while the summary is written, then the compaction it is, with the
+/// context's size before and after. It changes in place, through the
+/// events the app draws from.
+#[test]
+fn a_finished_handoff_shows_as_its_compaction() {
+    let machine = Machine1::start(Script::default());
+    let id = SessionId::from("s1");
+    block_on(async {
+        let client = Client::new();
+        let timeline = run_a_turn(&client, &machine, "s1").await;
+        // The row after the turn's.
+        let row = timeline.rows.len();
+        let mut shown = Some((timeline.rows, timeline.turns));
+        machine.fake.hand_off_model_changes(&id);
+        machine.fake.script_handoff(&id, NextHandoff::Holds);
+        let other = machine.other_client().await;
+        let (changed, ()) = futures::join!(
+            other.set_option(&id, OptionChange::Model(ModelRef::new("fake", "large"))),
+            async {
+                let running = until(&client, "the running handoff's row", |event| {
+                    rebuild(&mut shown, "s1", event);
+                    shown.as_ref()?.0.get(row).cloned()
+                })
+                .await;
+                assert!(
+                    matches!(
+                        &running,
+                        TimelineRow::Notice { lines, detail: None, .. } if lines.is_empty()
+                    ),
+                    "a running handoff shows nothing yet: {running:?}"
+                );
+                machine.fake.finish_handoff(&id);
+            }
+        );
+        changed.expect("the finished handoff switches the model");
+        let (before, after) = until(&client, "the finished handoff's row", |event| {
+            rebuild(&mut shown, "s1", event);
+            match shown.as_ref()?.0.get(row)? {
+                TimelineRow::Compaction { before, after, .. } => Some((*before, *after)),
+                _ => None,
+            }
+        })
+        .await;
+        assert_eq!(
+            (before, after),
+            (COMPACTED.previous_messages, COMPACTED.current_messages),
+            "the context's size before and after, as the daemon counts it"
+        );
     });
 }
 

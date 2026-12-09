@@ -15,9 +15,9 @@ use std::{
 };
 
 use rho_ui_core::{
-    presentation, summary, worst_ending, Entry, Lead, Notice, NoticeTone, NotificationSubject,
-    OutputKind, RetryReason, Row, Step, Summary, ToolBody as CardBody, ToolCall, ToolContent,
-    ToolFact, ToolKind, ToolStatus, Urgency,
+    presentation, summary, worst_ending, Entry, Handoff, HandoffState, Lead, Notice, NoticeTone,
+    NotificationSubject, OutputKind, RetryReason, Row, Step, Summary, ToolBody as CardBody,
+    ToolCall, ToolContent, ToolFact, ToolKind, ToolStatus, Urgency,
 };
 
 use crate::snapshot::InputPrompt;
@@ -194,13 +194,14 @@ pub enum TimelineRow {
         /// The entry it is.
         entry: u32,
         /// Its lines: one per event a card tells of, or its title from a
-        /// rho that doesn't say. None for an entry a replay rewound.
+        /// rho that doesn't say. None for an entry a replay rewound, or a
+        /// handoff not finished.
         lines: Vec<NoticeLine>,
         /// Its body, in Markdown, as a card's report or result.
         detail: Option<String>,
     },
-    /// The model's context was compacted: what came before reaches the
-    /// model only as a summary.
+    /// The model's context was compacted, or handed off:
+    /// what came before reaches the model only as a summary.
     Compaction {
         /// The entry it is.
         entry: u32,
@@ -547,7 +548,8 @@ impl TimelineRow {
 
     /// The row of message `entry`, entry `ix`. A row built before the
     /// session's entries were rewound, as for a replay, may outlive its
-    /// entry until the replay catches up: it shows as an empty notice.
+    /// entry until the replay catches up: it shows as an empty notice, as
+    /// a handoff does until it finishes.
     fn message(ix: usize, above: &[Row], entries: &[Entry]) -> Self {
         let at = index(ix);
         match entries.get(ix) {
@@ -564,7 +566,15 @@ impl TimelineRow {
                 lines: lines(notice),
                 detail: detail(notice).map(str::to_owned),
             },
-            Some(Entry::Compaction(compaction)) => Self::Compaction {
+            // A finished handoff shows as the compaction it is, and a
+            // running or failed one as nothing yet, as on the desktop.
+            Some(
+                Entry::Compaction(compaction)
+                | Entry::Handoff(Handoff {
+                    state: HandoffState::Done(compaction),
+                    ..
+                }),
+            ) => Self::Compaction {
                 entry: at,
                 before: compaction.before.messages,
                 after: compaction.after.messages,
@@ -583,7 +593,7 @@ impl TimelineRow {
             Some(step @ (Entry::Thought(_) | Entry::Tool(_))) => {
                 Self::Work(WorkRow::of(ix, std::slice::from_ref(step)))
             }
-            None => Self::Notice {
+            Some(Entry::Handoff(_)) | None => Self::Notice {
                 entry: at,
                 lines: Vec::new(),
                 detail: None,

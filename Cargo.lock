@@ -9,7 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -1935,9 +1934,9 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.15.0"
+version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4b2887f7ec614930e4ee730331a87b25ddf1526aa16d4e3d3bad15a1d4403b0"
+checksum = "3ce2269e613fd53dd2cfe959888a8237dd200fc8ceefc9b86da0510128f529c4"
 dependencies = [
  "base64 0.23.1",
  "schemars",
@@ -1954,7 +1953,7 @@ dependencies = [
 [[package]]
 name = "rho-ui-core"
 version = "0.12.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#a51e57f893495c076873485ebb6fb35085049e48"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#824cdb44ca1940408916fb5fcf582892f0e78f3a"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -2538,7 +2537,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.52.0",
