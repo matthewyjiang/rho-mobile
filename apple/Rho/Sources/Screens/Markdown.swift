@@ -268,7 +268,8 @@ enum PictureMetrics {
         return CGSize(
             width: PictureLayout.missingCardWidth.points,
             height: (PictureLayout.missingCardInset.points + line(.subheadline)
-                + PictureLayout.missingLineGap.points + line(.footnote)).rounded(.up)
+                + PictureLayout.missingLineGap.points + line(.footnote)
+                + PictureLayout.missingCardInset.points).rounded(.up)
         )
     }
 

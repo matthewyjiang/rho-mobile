@@ -256,9 +256,9 @@ enum PictureLayout {
     /// placeholder is a fallback footprint in the transcript, not a measure
     /// of the text it can't show.
     static let missingCardWidth = LayoutLength(320, scalesWithText: false)
-    /// The vertical room inside the missing-image card around its two text
-    /// lines. The lines themselves already grow with Dynamic Type.
-    static let missingCardInset = LayoutLength(24, scalesWithText: false)
+    /// From a missing-image card's top or bottom to its two text lines.
+    /// Fixed because the lines themselves already grow with Dynamic Type.
+    static let missingCardInset = LayoutLength(12, scalesWithText: false)
     /// Between the missing image's name and why it can't show, constant as
     /// the two lines' own leading grows.
     static let missingLineGap = LayoutLength(2, scalesWithText: false)

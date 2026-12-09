@@ -484,7 +484,7 @@ struct PictureProblem: View {
                     .truncationMode(.middle)
             }
         }
-        .padding(layout[BoxLayout.inset])
+        .padding(PictureLayout.missingCardInset.points)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }
