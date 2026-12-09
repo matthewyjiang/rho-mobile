@@ -90,13 +90,12 @@ final class SessionUITests: XCTestCase {
                 XCTAssertEqual(lines.maxX - sendButton.frame.midX, inset, accuracy: 1, "\(size): three lines, the trailing inset")
                 XCTAssertEqual(lines.maxY - sendButton.frame.midY, inset, accuracy: 1, "\(size): three lines, at the foot")
                 keep(app, "composer-three-lines-\(size.rawValue)")
-                let typed = (field.value as? String)?.count ?? 0
-                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed))
 
-                // The fake daemon's turn waits for `ls` to be allowed. Once
-                // its card shows the keyboard goes, which the sent prompt's
-                // draft and "Sending" went before: Stop is alone.
-                send(app, "list files")
+                // Sent, the draft starts a turn that waits for `ls` to be
+                // allowed, as the fake daemon's turn does for any prompt but
+                // its named ones. Once its card shows the keyboard goes,
+                // which the draft and "Sending" went before: Stop is alone.
+                sendButton.tap()
                 XCTAssertTrue(app.buttons["Allow once"].waitForExistence(timeout: wait), "the card: \(app.debugDescription)")
                 XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: wait), "the keyboard went")
                 let stop = app.buttons["Stop"]
