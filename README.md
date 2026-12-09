@@ -19,7 +19,7 @@ cargo build -p rho-mobile-core --target aarch64-apple-ios-sim # the Simulator
 ```
 
 `rho-ui-core` tracks a rho-ui branch, not a rev: `Cargo.lock` records the commit built, and `scripts/track-rho-ui.sh` moves it to the branch's latest. CI runs that script first, on every pull request, every push to `main`, once a day, and when run by hand, so an upstream break shows at once; a local build uses the committed lock until you run it.
-The `[patch.crates-io]` for rho-protocol follows rho-ui's at that commit, and disappears when rho-ui has none.
+rho's crates that rho-ui-core takes from crates.io (the script's `crates`) build as rho-ui builds them at that commit: the `[patch.crates-io]` for them follows rho-ui's, and disappears when rho-ui has none, and `Cargo.lock` holds the versions rho-ui's own `Cargo.lock` records.
 
 The app, on a Mac with Xcode 27:
 
