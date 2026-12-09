@@ -28,8 +28,19 @@ struct Markdown: View {
             .textual.textSelection(.enabled)
             .textual.imageAttachmentLoader(PictureLoader(source: loading, entry: entry))
             .environment(\.openURL, OpenURLAction { url in
-                guard let src = PictureLink.src(of: url) else { return .systemAction }
-                if let key = key(src) { source?.pictures.tapped(key) }
+                if let src = PictureLink.src(of: url) {
+                    if let key = key(src) { source?.pictures.tapped(key) }
+                    return .handled
+                }
+                // A picture written as a link to its image (`[![alt](plot.png)](plot.png)`)
+                // stays a link in Foundation's Markdown. Open the image it names
+                // rather than handing the relative address to iOS.
+                guard let src = imageLink(url), let key = key(src), let source else { return .systemAction }
+                Task {
+                    if case .shown = await source.pictures.load(key) {
+                        source.pictures.tapped(key)
+                    }
+                }
                 return .handled
             })
             // Its pictures load once it first shows, and read again once
@@ -61,6 +72,14 @@ struct Markdown: View {
         guard let source, let entry else { return nil }
         return source.key(.file(entry: entry, src: src))
     }
+
+    /// The address `url` names if it is an image file on the session's
+    /// machine; a web or app link opens as it did.
+    private func imageLink(_ url: URL) -> String? {
+        guard url.scheme == nil || url.scheme == "file" else { return nil }
+        let formats: Set = ["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "tif", "tiff", "webp"]
+        return formats.contains(url.pathExtension.lowercased()) ? url.absoluteString : nil
+    }
 }
 
 // MARK: Parsing
@@ -76,7 +95,7 @@ struct MessageParser: MarkupParser {
             .attributedString(for: input)
         parsed = prices(in: parsed)
         let pictures = parsed.runs.compactMap { run -> (Range<AttributedString.Index>, URL)? in
-            guard let url = run.imageURL, run.link == nil else { return nil }
+            guard let url = run.imageURL, run.link == nil || run.link?.absoluteString == url.absoluteString else { return nil }
             return (run.range, url)
         }
         for (range, url) in pictures {
