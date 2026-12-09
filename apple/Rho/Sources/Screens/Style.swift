@@ -95,12 +95,12 @@ struct ProjectStack: View {
                 // One badge stands as it is; stacked, each is ringed.
                 if projects.count > 1 {
                     ProjectBadge(project: project, side: side)
-                        .padding(ring)
-                        .containerShape(.rect(cornerRadius: side * ProjectLayout.stackRingCornerRatio))
-                        .background(surface, in: .rect(cornerRadius: side * ProjectLayout.stackRingCornerRatio))
                         // The ring shows outside the badge without adding
                         // to the stack's layout, as it did before.
-                        .padding(-ring)
+                        .background(
+                            surface,
+                            in: .rect(cornerRadius: side * ProjectLayout.stackRingCornerRatio).inset(by: -ring)
+                        )
                         .zIndex(Double(-n))
                 } else {
                     ProjectBadge(project: project, side: side)
