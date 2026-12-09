@@ -111,6 +111,14 @@ struct FolderView: View {
             if let problem {
                 ProblemLabel(problem)
             }
+            // Up from the folder, as rho-ui's `..`: a project may be
+            // outside the home.
+            if let at = folders?.path, at != "/" {
+                let parent = (at as NSString).deletingLastPathComponent
+                NavigationLink(value: StartPage.folder(parent)) {
+                    Label(shortPath(parent, home: home), systemImage: "arrow.turn.left.up")
+                }
+            }
             ForEach(folders?.subfolders ?? [], id: \.path) { folder in
                 NavigationLink(value: StartPage.folder(folder.path)) {
                     Label(folder.name, systemImage: folder.git ? "arrow.triangle.branch" : "folder")
