@@ -1,3 +1,4 @@
+import CryptoKit
 import ImageIO
 import RhoMobileCore
 import SwiftUI
@@ -39,7 +40,7 @@ final class Pictures {
     /// How a picture's last fetch went, without the picture: what VoiceOver
     /// says of it.
     enum Outcome: Hashable {
-        case shown
+        case shown(Data)
         case refused(String)
         case unread(String)
     }
@@ -92,7 +93,7 @@ final class Pictures {
             mentions.append(Mention(key: key, name: name))
         }
         if let shown = thumbnails.object(forKey: KeyBox(key)) {
-            outcomes[key] = .shown
+            outcomes[key] = .shown(shown.thumbnail.fingerprint)
             return .shown(shown.thumbnail)
         }
         switch outcomes[key] {
@@ -111,7 +112,7 @@ final class Pictures {
             switch load {
             case let .shown(thumbnail):
                 self.thumbnails.setObject(ThumbnailBox(thumbnail), forKey: KeyBox(key), cost: thumbnail.cost)
-                self.outcomes[key] = .shown
+                self.outcomes[key] = .shown(thumbnail.fingerprint)
             case let .refused(why):
                 self.outcomes[key] = .refused(why)
             case let .unread(why):
@@ -129,12 +130,14 @@ final class Pictures {
     }
 
     /// The picture `key` names, decoded large for the full screen view; nil
-    /// if it can't be fetched now.
+    /// if it can't be fetched now, or the file changed since the transcript
+    /// read it, which would be another picture under this one's caption.
     func full(_ key: PictureKey) async -> CGImage? {
-        guard let data = try? await fetch(key) else { return nil }
+        guard case let .shown(fingerprint) = outcomes[key], let data = try? await fetch(key) else { return nil }
         return await Task.detached(priority: .userInitiated) {
-            Self.decode(data, fitting: Self.fullPixels)
-        }.value?.image
+            guard Data(SHA256.hash(data: data)) == fingerprint else { return nil }
+            return Self.decode(data, fitting: Self.fullPixels)?.image
+        }.value
     }
 
     /// What a tap on picture `key`, called `name` unless a text named it,
@@ -255,7 +258,11 @@ final class Pictures {
         // Turned a quarter, by its orientation, its sides swap.
         let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
         let turned = (5 ... 8).contains(orientation)
-        return Thumbnail(image: image, pixels: CGSize(width: turned ? height : width, height: turned ? width : height))
+        return Thumbnail(
+            image: image,
+            pixels: CGSize(width: turned ? height : width, height: turned ? width : height),
+            fingerprint: Data(SHA256.hash(data: data))
+        )
     }
 }
 
@@ -268,6 +275,10 @@ struct Thumbnail: @unchecked Sendable {
     let pixels: CGSize
 
     var aspect: CGFloat { pixels.width / pixels.height }
+
+    /// The bytes it was decoded from, as a digest, so a changed file never
+    /// replaces it full screen.
+    let fingerprint: Data
 
     /// What it takes decoded, for the cache.
     var cost: Int { image.bytesPerRow * image.height }
