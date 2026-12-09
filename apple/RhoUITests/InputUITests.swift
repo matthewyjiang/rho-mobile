@@ -8,7 +8,9 @@ import XCTest
 final class InputUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
-        executionTimeAllowance = 180
+        // A hang watchdog, not a performance budget: CI's simulator event
+        // synthesis can take minutes.
+        executionTimeAllowance = 300
     }
 
     /// Every prompt asks to run `ls`: allowed once, then denied with a

@@ -143,7 +143,7 @@ extension PairFailure {
         case .TooOld: "Rho there is too old to pair by code. Update it."
         case let .Refused(refusal): refusal.line
         // rho-ui-core's words, which say what failed.
-        case let .Failed(why): why.prefix(1).uppercased() + why.dropFirst()
+        case let .Failed(why): why.sentence
         }
     }
 }

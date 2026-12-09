@@ -202,7 +202,20 @@ struct Mockup: Identifiable {
     static let devices = [
         Mockup(id: "07-devices", path: devicesRoute),
         Mockup(id: "07-devices-revoke", path: devicesRoute, seed: Seed(revoking: "old-ipad")),
-        Mockup(id: "07-pair-device", path: devicesRoute, seed: Seed(sheet: .pairDevice)),
+        // Revoking the phone itself removes the machine here.
+        Mockup(id: "07-devices-revoke-this", path: devicesRoute, seed: Seed(revoking: "iPhone")),
+        Mockup(id: "07-devices-failed", path: devicesRoute) {
+            $0.devices[Fixtures.workstation] = DeviceList(problem: "this machine's rho is too old to manage paired devices")
+        },
+        // A rho before 3.14 revokes in its own store, which may not be the bridge's.
+        Mockup(id: "07-devices-old-rho", path: devicesRoute) { $0.devices[Fixtures.workstation]?.revokesOnTheBridge = false },
+        Mockup(id: "07-pair-device", path: devicesRoute, seed: Seed(sheet: .pairDevice(PairDeviceSheet.Start(mint: .shown(Fixtures.pairing()))))),
+        Mockup(id: "07-pair-device-expired", path: devicesRoute, seed: Seed(sheet: .pairDevice(PairDeviceSheet.Start(
+            mint: .shown(PairingCode(pairing: Fixtures.pairing().pairing, expiresAt: Fixtures.t - 5))
+        )))),
+        Mockup(id: "07-pair-device-failed", path: devicesRoute, seed: Seed(sheet: .pairDevice(PairDeviceSheet.Start(
+            mint: .failed("no bridge is set up on this machine: run `rho daemon bridge setup`")
+        )))),
     ]
 
     // MARK: 8. Notifications (the system draws these; see the script)

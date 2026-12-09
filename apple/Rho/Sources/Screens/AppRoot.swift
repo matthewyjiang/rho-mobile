@@ -30,6 +30,12 @@ struct AppRoot: View {
         .onChange(of: path, initial: true) {
             store.follow(Set(path.compactMap(\.session)), onScreen: path.last?.seen)
         }
+        // A machine removed, or revoked here, takes its screens with it.
+        .onChange(of: store.machines.map(\.id)) { _, machines in
+            if let gone = path.firstIndex(where: { $0.machine.map { !machines.contains($0) } ?? false }) {
+                path.removeSubrange(gone...)
+            }
+        }
         // Over the whole stack: the row that moved may be gone by then.
         .alert(
             "Couldn't move the session",

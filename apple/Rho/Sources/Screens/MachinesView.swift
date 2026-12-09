@@ -82,7 +82,6 @@ struct StateDot: View {
 struct MachineView: View {
     let id: String
     @Environment(Store.self) private var store
-    @Environment(\.dismiss) private var dismiss
     @State private var removing = false
 
     var body: some View {
@@ -107,20 +106,16 @@ struct MachineView: View {
                             .frame(minHeight: touchTarget)
                     }
                 }
-                if store.offersDevices {
-                    Section {
-                        NavigationLink("Devices", value: Route.devices(machine: id))
-                            .frame(minHeight: touchTarget)
-                    }
+                Section {
+                    NavigationLink("Devices", value: Route.devices(machine: id))
+                        .frame(minHeight: touchTarget)
                 }
                 Section {
                     Button("Remove", role: .destructive) { removing = true }
                         .frame(minHeight: touchTarget)
                         .confirmationDialog("Remove \(machine.label)?", isPresented: $removing, titleVisibility: .visible) {
-                            Button("Remove", role: .destructive) {
-                                dismiss()
-                                store.remove(machine: id)
-                            }
+                            // Its screens go with it (`AppRoot`).
+                            Button("Remove", role: .destructive) { store.remove(machine: id) }
                         }
                 }
             }

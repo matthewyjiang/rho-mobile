@@ -293,12 +293,15 @@ enum Fixtures {
         tool: toolAsking,
     ]
 
-    static func devices() -> [String: [PairedDevice]] {
-        return [workstation: [
-            PairedDevice(name: "iPhone", platform: "ios", lastSeen: t, connected: true, isThisDevice: true),
-            PairedDevice(name: "macbook", platform: "macos", lastSeen: t - 120, connected: true, isThisDevice: false),
-            PairedDevice(name: "old-ipad", platform: "ipados", lastSeen: t - 86_400 * 12, connected: false, isThisDevice: false),
-        ]]
+    static func devices() -> [String: DeviceList] {
+        let day: Int64 = 86_400
+        return [workstation: DeviceList(devices: [
+            PairedDevice(name: "iPhone", platform: "ios", pairedAt: t - day * 3, lastSeen: t, connected: true, thisDevice: true),
+            PairedDevice(name: "macbook", platform: "macos", pairedAt: t - day * 40, lastSeen: t - 120, connected: true, thisDevice: false),
+            PairedDevice(name: "old-ipad", platform: "ipados", pairedAt: t - day * 90, lastSeen: t - day * 12, connected: false, thisDevice: false),
+            // A token `rho daemon bridge setup` made, by a rho before pairing dates.
+            PairedDevice(name: "rho-ui", platform: nil, pairedAt: nil, lastSeen: nil, connected: false, thisDevice: false),
+        ])]
     }
 
     static func pairing() -> PairingCode {
@@ -315,12 +318,10 @@ enum Fixtures {
             list: list(),
             timelines: timelines,
             devices: devices(),
-            pairings: [workstation: pairing()],
             agents: agents(),
             startChoices: [workstation: startChoices, devbox: startChoices],
             folders: [workstation: folders, devbox: folders],
-            clock: now,
-            offersDevices: true
+            clock: now
         )
     }
 }

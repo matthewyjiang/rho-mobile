@@ -9,7 +9,8 @@ struct Seed {
     enum Sheet {
         /// Pair, with the code it holds and why it paired nothing.
         case pairMachine(PairView.Start)
-        case pairDevice
+        /// Pair a device, with the code it shows or why it has none.
+        case pairDevice(PairDeviceSheet.Start)
         /// Start a session or a lead, as set up so far.
         case start(StartView.Setup)
     }
@@ -32,8 +33,8 @@ struct Seed {
     /// Whether a session's agents show their finished part.
     var finishedOpen = false
 
-    var pairDevice: Bool {
-        if case .pairDevice = sheet { true } else { false }
+    var pairDevice: PairDeviceSheet.Start? {
+        if case let .pairDevice(start) = sheet { start } else { nil }
     }
 
     var pairing: PairView.Start? {

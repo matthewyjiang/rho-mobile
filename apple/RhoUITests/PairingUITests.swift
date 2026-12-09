@@ -65,21 +65,4 @@ final class PairingUITests: XCTestCase {
             XCTAssertTrue(app.navigationBars["Pair a machine"].exists, "the sheet stays up")
         }
     }
-
-    /// Opens machine `label`, from the session list.
-    private func openMachine(_ app: XCUIApplication, _ label: String) {
-        pairingClosed(app)
-        let machines = app.buttons["Machines"]
-        XCTAssertTrue(machines.waitForExistence(timeout: wait), "the session list")
-        machines.tap()
-        let row = app.staticTexts[label]
-        XCTAssertTrue(row.waitForExistence(timeout: wait), "\(label) is listed: \(app.debugDescription)")
-        row.tap()
-    }
-
-    /// The open machine's status says Connected.
-    private func expectConnected(_ app: XCUIApplication) {
-        let connected = app.staticTexts["Status, Connected"]
-        XCTAssertTrue(connected.waitForExistence(timeout: wait), "connected: \(app.debugDescription)")
-    }
 }

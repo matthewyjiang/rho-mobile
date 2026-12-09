@@ -54,6 +54,23 @@ extension XCTestCase {
         XCTAssertTrue(sheet.waitForNonExistence(timeout: wait), "the pairing sheet closed")
     }
 
+    /// Opens machine `label`, from the session list.
+    func openMachine(_ app: XCUIApplication, _ label: String) {
+        pairingClosed(app)
+        let machines = app.buttons["Machines"]
+        XCTAssertTrue(machines.waitForExistence(timeout: wait), "the session list")
+        machines.tap()
+        let row = app.staticTexts[label]
+        XCTAssertTrue(row.waitForExistence(timeout: wait), "\(label) is listed: \(app.debugDescription)")
+        row.tap()
+    }
+
+    /// The open machine's status says Connected.
+    func expectConnected(_ app: XCUIApplication) {
+        let connected = app.staticTexts["Status, Connected"]
+        XCTAssertTrue(connected.waitForExistence(timeout: wait), "connected: \(app.debugDescription)")
+    }
+
     /// Waits for `condition`, which the fake machine answers, to hold.
     func eventually(_ what: String, _ condition: () -> Bool) {
         let deadline = Date.now.addingTimeInterval(wait)

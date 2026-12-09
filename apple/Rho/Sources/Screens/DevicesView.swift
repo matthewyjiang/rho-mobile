@@ -1,56 +1,109 @@
-import CoreImage.CIFilterBuiltins
+import RhoMobileCore
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// The devices paired with one machine, each with Revoke, and "Pair a
-/// device", which mints a one-time code for another.
+/// device", which mints a one-time code for another. Revoking this device
+/// removes the machine here too.
 struct DevicesView: View {
     let machine: String
     @Environment(Store.self) private var store
     /// The device whose Revoke is being confirmed, by name.
     @State var revoking: String?
-    @State var pairing = false
+    /// The "Pair a device" sheet, while it shows.
+    @State var pairing: PairDeviceSheet.Start?
+    /// The devices whose revoke is on its way, by name.
+    @State private var sending: Set<String> = []
 
     var body: some View {
+        let list = store.devices[machine]
         List {
             Section {
-                ForEach(store.devices[machine] ?? []) { device in
-                    HStack {
-                        DeviceRow(device: device, lastSeen: device.lastSeen.map(store.ago))
-                        Spacer()
-                        if !device.isThisDevice {
+                ForEach(list?.devices ?? [], id: \.name) { device in
+                    // At accessibility sizes, Revoke goes under the device.
+                    StackAtAccessibilitySizes(VStackLayout(alignment: .leading, spacing: 4), else: HStackLayout()) {
+                        // Its ages count on as the minutes pass; the mockups' clock stands still.
+                        TimelineView(.everyMinute) { context in
+                            DeviceRow(device: device, now: store.clock ?? context.date)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        if sending.contains(device.name) {
+                            ProgressView()
+                                .frame(minHeight: touchTarget)
+                        } else {
                             Button("Revoke", role: .destructive) { revoking = device.name }
                                 .buttonStyle(.borderless)
                                 .frame(minHeight: touchTarget)
+                                .accessibilityLabel(device.thisDevice ? "Revoke this device" : "Revoke \(device.name)")
+                        }
+                    }
+                }
+            } footer: {
+                if let list, !list.revokesOnTheBridge || list.problem != nil {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !list.revokesOnTheBridge {
+                            ProblemLabel("Rho there may still let a revoked device in. Update rho there.")
+                        }
+                        if let problem = list.problem {
+                            ProblemLabel(problem.sentence)
                         }
                     }
                 }
             }
             Section {
-                Button("Pair a device", systemImage: "qrcode") { pairing = true }
+                Button("Pair a device", systemImage: "qrcode") { pairing = PairDeviceSheet.Start() }
                     .frame(minHeight: touchTarget)
             }
         }
+        .overlay {
+            if list == nil { ProgressView() }
+        }
         .navigationTitle("Devices")
         .navigationBarTitleDisplayMode(.inline)
+        // Read when the screen opens, and again whenever the machine connects.
+        .task(id: store.machine(machine)?.state.isConnected) { await store.loadDevices(of: machine) }
+        .refreshable { await store.loadDevices(of: machine) }
         .confirmationDialog(
-            "Revoke \(revoking ?? "")?",
+            title(revoking),
             isPresented: Binding { revoking != nil } set: { if !$0 { revoking = nil } },
             titleVisibility: .visible,
-            presenting: revoking
+            presenting: revoking.flatMap { device(named: $0) }
         ) { device in
-            Button("Revoke", role: .destructive) { store.revoke(device, on: machine) }
+            Button(device.thisDevice ? "Revoke and Remove \(label)" : "Revoke", role: .destructive) {
+                revoke(device)
+            }
         }
-        .sheet(isPresented: $pairing) {
-            PairDeviceSheet(machine: store.machine(machine)?.label ?? machine, code: store.pairings[machine], now: store.now)
+        .sheet(item: $pairing, onDismiss: { Task { await store.loadDevices(of: machine) } }) { start in
+            PairDeviceSheet(machine: machine, start: start)
                 .presentationDetents([.large])
+        }
+    }
+
+    private var label: String {
+        store.machine(machine)?.label ?? machine
+    }
+
+    private func device(named name: String) -> PairedDevice? {
+        store.devices[machine]?.devices.first { $0.name == name }
+    }
+
+    private func title(_ name: String?) -> String {
+        guard let name else { return "" }
+        return device(named: name)?.thisDevice == true ? "Revoke this device?" : "Revoke \(name)?"
+    }
+
+    private func revoke(_ device: PairedDevice) {
+        sending.insert(device.name)
+        Task {
+            await store.revoke(device, on: machine)
+            sending.remove(device.name)
         }
     }
 }
 
 private struct DeviceRow: View {
     let device: PairedDevice
-    let lastSeen: String?
+    /// The time the row's ages count to.
+    let now: Date
 
     var body: some View {
         HStack(spacing: 12) {
@@ -58,10 +111,13 @@ private struct DeviceRow: View {
                 .font(.title3)
                 .foregroundStyle(.secondary)
                 .frame(width: 28)
+                .accessibilityLabel(device.platform ?? "")
+                .accessibilityHidden(device.platform == nil)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+                // At accessibility sizes, "This device" goes under the name.
+                StackAtAccessibilitySizes(VStackLayout(alignment: .leading, spacing: 2), else: HStackLayout(spacing: 6)) {
                     Text(device.name)
-                    if device.isThisDevice {
+                    if device.thisDevice {
                         Text("This device")
                             .font(.caption.weight(.medium))
                             .padding(.horizontal, 6)
@@ -70,21 +126,26 @@ private struct DeviceRow: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Group {
-                    if device.connected {
-                        Text("Connected")
-                    } else if let lastSeen {
-                        Text("Seen \(lastSeen) ago")
-                    } else {
-                        Text("Never connected")
-                    }
-                }
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                Text(status)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
         }
         .frame(minHeight: touchTarget)
         .padding(.vertical, 2)
+    }
+
+    /// Whether it is connected, or when it last was, and when it paired.
+    private var status: String {
+        let seen = if device.connected {
+            "Connected"
+        } else if let lastSeen = device.lastSeen {
+            "Seen \(shortAge(lastSeen, now: now)) ago"
+        } else {
+            "Never connected"
+        }
+        guard let pairedAt = device.pairedAt else { return seen }
+        return "\(seen) · paired \(shortAge(pairedAt, now: now)) ago"
     }
 
     private var symbol: String {
@@ -98,93 +159,21 @@ private struct DeviceRow: View {
     }
 }
 
-/// The QR code and the string for a new device to pair with, and when they
-/// expire.
-struct PairDeviceSheet: View {
-    let machine: String
-    let code: PairingCode?
-    /// The clock the code's expiry counts from.
-    let now: Date
-    @Environment(\.dismiss) private var dismiss
+/// Lays out its content `stacked` at accessibility sizes, else `inline`,
+/// as when a row's trailing parts go under it.
+private struct StackAtAccessibilitySizes<Content: View>: View {
+    let stacked: AnyLayout
+    let inline: AnyLayout
+    let content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
 
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 20) {
-                    if let code {
-                        QRCode(text: code.pairing)
-                            .frame(maxWidth: 280)
-                            .padding(16)
-                            .background(.white, in: .rect(cornerRadius: 22))
-                        // No text selection: the system's Copy would skip
-                        // the local-only, expiring copy below.
-                        Text(code.pairing)
-                            .font(.footnote.monospaced())
-                            .lineLimit(3)
-                            .truncationMode(.middle)
-                            .multilineTextAlignment(.center)
-                        HStack {
-                            ShareLink(item: code.pairing) {
-                                Label("Share", systemImage: "square.and.arrow.up")
-                            }
-                            .buttonStyle(.glass)
-                            Button("Copy", systemImage: "doc.on.doc") {
-                                // The code is a secret until redeemed: keep it
-                                // off other devices, and gone once it expires.
-                                UIPasteboard.general.setItems(
-                                    [[UTType.plainText.identifier: code.pairing]],
-                                    options: [
-                                        .localOnly: true,
-                                        .expirationDate: Date(timeIntervalSince1970: TimeInterval(code.expiresAt)),
-                                    ]
-                                )
-                            }
-                            .buttonStyle(.glassProminent)
-                        }
-                        .controlSize(.large)
-                        Text("Expires in \(Duration.seconds(max(0, code.expiresAt - Int64(now.timeIntervalSince1970))), format: .time(pattern: .minuteSecond))")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
-                    } else {
-                        ProgressView().padding(80)
-                    }
-                }
-                .padding()
-                .frame(maxWidth: .infinity)
-            }
-            .navigationTitle("Pair a device")
-            .navigationSubtitle(machine)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done", systemImage: "checkmark") { dismiss() }
-                }
-            }
-        }
-    }
-}
-
-/// A QR code of `text`, drawn crisp at any size.
-struct QRCode: View {
-    let text: String
-
-    var body: some View {
-        if let image = Self.image(text) {
-            Image(uiImage: image)
-                .interpolation(.none)
-                .resizable()
-                .scaledToFit()
-                .accessibilityLabel("QR code")
-        }
+    init(_ stacked: some Layout, else inline: some Layout, @ViewBuilder content: () -> Content) {
+        self.stacked = AnyLayout(stacked)
+        self.inline = AnyLayout(inline)
+        self.content = content()
     }
 
-    static func image(_ text: String) -> UIImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(text.utf8)
-        filter.correctionLevel = "M"
-        guard let output = filter.outputImage,
-              let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
-        return UIImage(cgImage: cg)
+    var body: some View {
+        (typeSize.isAccessibilitySize ? stacked : inline) { content }
     }
 }
