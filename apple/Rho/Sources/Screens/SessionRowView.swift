@@ -145,9 +145,10 @@ struct RowStatus: View {
 /// before it, muted, as rho-ui draws a rollup.
 struct MarkLabel: View {
     let mark: Mark
+    @ScaledLayout private var layout
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: layout[Space.part]) {
             if let progress = mark.progress {
                 Text(progress)
                     .foregroundStyle(.secondary)
