@@ -6,3 +6,4 @@
 xcuserdata/
 # A developer's signing team (apple/Local.xcconfig.example).
 /apple/Local.xcconfig
+__pycache__/
