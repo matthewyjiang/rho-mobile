@@ -68,12 +68,14 @@ final class PictureUITests: XCTestCase {
             pair(app, fake.pairing(name: "devbox"))
             openSession(app, titled: "pictures")
             eventually("the session is followed") { fake.followers(session: "pics") == 1 }
-            fake.deliver(session: "pics", reply: "Costs $10 or $20.\n\n[![The plot, a square on blue](plot.png)](plot.png)")
+            fake.deliver(session: "pics", reply: "Costs $10 or $20.\n\n$$ x = 1 $$\n\n[![The plot, a square on blue](plot.png)](plot.png)")
 
             XCTAssertTrue(
                 app.staticTexts["Costs $10 or $20."].waitForExistence(timeout: wait),
                 "the prices stay prose: \(app.debugDescription)"
             )
+            let literalMath = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '$$'")).firstMatch
+            XCTAssertFalse(literalMath.exists, "the display equation is not literal TeX: \(app.debugDescription)")
             let plot = app.links["plot.png"]
             XCTAssertTrue(plot.waitForExistence(timeout: wait), "the self-linked picture: \(app.debugDescription)")
             plot.tap()

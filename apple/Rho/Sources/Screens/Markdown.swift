@@ -132,6 +132,9 @@ struct MessageParser: MarkupParser {
     }
 
     private func isFormula(_ source: String, next: Character?) -> Bool {
+        // The price rule is for inline math alone; a display equation's
+        // delimiters may have spaces inside them.
+        if source.hasPrefix("$$"), source.hasSuffix("$$") { return true }
         let inner = source.trimmingCharacters(in: CharacterSet(charactersIn: "$"))
         guard let first = inner.first, let last = inner.last else { return false }
         return !first.isWhitespace && !last.isWhitespace && !(next?.isNumber ?? false)
