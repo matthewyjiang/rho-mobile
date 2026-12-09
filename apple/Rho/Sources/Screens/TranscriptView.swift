@@ -57,7 +57,10 @@ struct TranscriptView: View {
     @ViewBuilder private func row(_ ix: Int) -> some View {
         switch timeline.rows[ix] {
         case let .user(_, text):
+            // The prose at the work lines' size, as the desktop sets them:
+            // at body size it read oversized on a phone.
             Markdown(text: text)
+                .font(.subheadline)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(.fill.secondary, in: .rect(cornerRadius: 18))
@@ -65,6 +68,7 @@ struct TranscriptView: View {
                 .padding(.leading, 48)
         case let .agent(_, text):
             Markdown(text: text)
+                .font(.subheadline)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case let .notice(_, title, description):
             if !title.isEmpty || description != nil {
@@ -145,8 +149,6 @@ private struct TurnHeader: View {
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)
-        .frame(minHeight: touchTarget)
-        .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
 }

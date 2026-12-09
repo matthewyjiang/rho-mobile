@@ -24,7 +24,8 @@ enum Fold: Hashable {
     case step(UInt32)
 }
 
-/// What opens or folds something in a transcript, by tapping its line.
+/// What opens or folds something in a transcript, by tapping its line: a
+/// touch target, however short the line.
 struct FoldButton<Label: View>: View {
     @Binding var open: Bool
     @ViewBuilder let label: Label
@@ -34,6 +35,8 @@ struct FoldButton<Label: View>: View {
             withAnimation(.snappy) { open.toggle() }
         } label: {
             label
+                .frame(minHeight: touchTarget)
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityValue(open ? "Open" : "Folded")

@@ -37,11 +37,12 @@ struct InputCard: View {
         VStack(alignment: .leading, spacing: 10) {
             // As tall as it is, up to `headerHeight`, where it scrolls: a
             // long command stays readable, and the answers stay on screen.
-            ViewThatFits(in: .vertical) {
-                header
-                ScrollView { header }.scrollBounceBehavior(.basedOnSize)
+            AtMost(height: headerHeight) {
+                ViewThatFits(in: .vertical) {
+                    header
+                    ScrollView { header }.scrollBounceBehavior(.basedOnSize)
+                }
             }
-            .frame(maxHeight: headerHeight)
             // Not the sheets, presented from the card itself: their Close
             // stays enabled while an answer is on its way.
             form.disabled(state.sending)
@@ -191,6 +192,21 @@ struct InputCard: View {
                 state.sending = false
             }
         }
+    }
+}
+
+/// Its one view, offered at most `height` and as tall as that view is.
+/// `frame(maxHeight:)` takes all it is offered up to `height` instead,
+/// and centers a shorter view in it: a short title floated in space.
+private struct AtMost: Layout {
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: min(proposal.height ?? height, height))) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 

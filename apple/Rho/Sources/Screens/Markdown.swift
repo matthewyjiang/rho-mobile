@@ -15,7 +15,7 @@ struct Markdown: View {
                 case let .code(code):
                     ScrollView(.horizontal) {
                         Text(code)
-                            .font(.subheadline.monospaced())
+                            .monospaced()
                             .padding(12)
                     }
                     .background(.fill.quaternary, in: .rect(cornerRadius: 10))
@@ -41,8 +41,8 @@ struct Markdown: View {
     static func inline(_ prose: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         var text = (try? AttributedString(markdown: prose, options: options)) ?? AttributedString(prose)
+        // Text sets code in its own monospaced face, at the size around it.
         for run in text.runs where run.inlinePresentationIntent?.contains(.code) == true {
-            text[run.range].font = .body.monospaced()
             text[run.range].backgroundColor = Color(uiColor: .tertiarySystemFill)
         }
         return text

@@ -18,20 +18,26 @@ struct SessionListView: View {
     @State var pairing: PairView.Start?
 
     var body: some View {
-        list
-            .navigationTitle("Sessions")
-            .toolbarTitleDisplayMode(.inlineLarge)
-            // Under the title, not floating over the list's last rows.
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
-            .onChange(of: query, initial: true) { store.search(query) }
-            .onChange(of: filter, initial: true) { store.filter(machine: filter) }
-            // The filter is the list's to keep: a machine removed lets it go.
-            .onChange(of: store.machines.map(\.id)) { _, ids in
-                if let filter, !ids.contains(filter) { self.filter = nil }
+        Group {
+            if store.machines.isEmpty {
+                PairFirst(pairing: $pairing)
+            } else {
+                list
+                    // Under the title, not floating over the list's last rows.
+                    .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
+                    .overlay { empty }
             }
-            .toolbar { toolbar }
-            .overlay { empty }
-            .sheet(item: $pairing) { PairView(start: $0) }
+        }
+        .navigationTitle("Sessions")
+        .toolbarTitleDisplayMode(.inlineLarge)
+        .onChange(of: query, initial: true) { store.search(query) }
+        .onChange(of: filter, initial: true) { store.filter(machine: filter) }
+        // The filter is the list's to keep: a machine removed lets it go.
+        .onChange(of: store.machines.map(\.id)) { _, ids in
+            if let filter, !ids.contains(filter) { self.filter = nil }
+        }
+        .toolbar { toolbar }
+        .sheet(item: $pairing) { PairView(start: $0) }
     }
 
     /// The machines this list draws from.
@@ -180,15 +186,7 @@ struct SessionListView: View {
     }
 
     @ViewBuilder private var empty: some View {
-        if store.machines.isEmpty {
-            ContentUnavailableView {
-                Label("No machines", systemImage: "desktopcomputer")
-            } actions: {
-                Button("Pair a machine") { pairing = PairView.Start() }
-                    .buttonStyle(.glassProminent)
-                    .controlSize(.large)
-            }
-        } else if store.list.sections.isEmpty && !query.isEmpty {
+        if store.list.sections.isEmpty && !query.isEmpty {
             ContentUnavailableView.search(text: query)
         } else if store.list.sections.isEmpty && problems.isEmpty {
             ContentUnavailableView("No sessions", systemImage: "bubble.left.and.bubble.right")
