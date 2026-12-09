@@ -10,6 +10,7 @@ struct TranscriptView: View {
     /// The time a running turn counts to, when the clock stands still, as
     /// in the mockups; nil follows the real one.
     let clock: Date?
+    @ScaledLayout private var layout
 
     var body: some View {
         ForEach(timeline.preamble, id: \.self) { row($0) }
@@ -61,18 +62,18 @@ struct TranscriptView: View {
             // desktop draws a prompt's attachments. The prose is at the work
             // lines' size, as the desktop sets them: at body size it read
             // oversized on a phone.
-            VStack(alignment: .trailing, spacing: 6) {
+            VStack(alignment: .trailing, spacing: layout[Space.compact]) {
                 PictureTiles(images: images, label: "Attached image", alignment: .trailing)
                 if !text.isEmpty {
                     Markdown(text: text, entry: entry)
                         .font(.subheadline)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(.fill.secondary, in: .rect(cornerRadius: 18))
+                        .padding(.horizontal, layout[TranscriptLayout.promptHorizontalInset])
+                        .padding(.vertical, layout[TranscriptLayout.promptVerticalInset])
+                        .background(.fill.secondary, in: .rect(cornerRadius: Radius.promptBubble.points))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.leading, 48)
+            .padding(.leading, layout[TranscriptLayout.promptOuterMargin])
         case let .agent(entry, text):
             Markdown(text: text, entry: entry)
                 .font(.subheadline)
@@ -86,16 +87,16 @@ struct TranscriptView: View {
             Label(label, systemImage: "arrow.turn.down.right")
                 .font(.subheadline)
                 .lineLimit(2)
-                .padding(.horizontal, 12)
-                .frame(maxWidth: .infinity, minHeight: touchTarget, alignment: .leading)
-                .background(.fill.quaternary, in: .rect(cornerRadius: 12))
+                .padding(.horizontal, layout[TranscriptLayout.childCardInset])
+                .frame(maxWidth: .infinity, minHeight: Control.hitArea.points, alignment: .leading)
+                .background(.fill.quaternary, in: .rect(cornerRadius: Radius.rowCard.points))
         case let .wake(_, returned, explained):
             // A card right above it says why rho went on.
             if !explained {
                 Label(wakeText(returned), systemImage: returned == 0 ? "bell" : "return.left")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: touchTarget, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: Control.hitArea.points, alignment: .leading)
             }
         case .surface:
             // Only the desktop draws what a `ui` call shows.
@@ -142,7 +143,7 @@ private struct TurnHeader: View {
     var open: Bool?
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack {
             Text(label)
                 .monospacedDigit()
                 .layoutPriority(1)
@@ -161,7 +162,7 @@ private struct Divided: View {
     let label: String
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack {
             VStack { Divider() }
             Text(label)
                 .multilineTextAlignment(.center)
@@ -170,7 +171,7 @@ private struct Divided: View {
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
-        .frame(minHeight: touchTarget)
+        .frame(minHeight: Control.hitArea.points)
         .accessibilityElement(children: .combine)
     }
 }
@@ -183,33 +184,34 @@ private struct NoticeView: View {
     let lines: [NoticeLine]
     let detail: String?
     @Binding var open: Bool
+    @ScaledLayout private var layout
 
     var body: some View {
         if let detail {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: layout[Space.part]) {
                 FoldButton(open: $open) { rows(chevron: true) }
                 if open {
                     Markdown(text: detail)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, layout[TranscriptLayout.noticeHorizontalInset])
+                        .padding(.vertical, layout[TranscriptLayout.noticeVerticalInset])
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.fill.quaternary, in: .rect(cornerRadius: 10))
+                        .background(.fill.quaternary, in: .rect(cornerRadius: Radius.content.points))
                         .accessibilityIdentifier("notice-detail")
                 }
             }
         } else if !lines.isEmpty {
             rows(chevron: false)
-                .frame(minHeight: touchTarget)
+                .frame(minHeight: Control.hitArea.points)
         }
     }
 
     private func rows(chevron: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: layout[Row.detail]) {
             ForEach(lines.indices, id: \.self) { n in
                 let line = lines[n]
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
                     Image(systemName: line.dot.symbol)
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(line.dot.color)

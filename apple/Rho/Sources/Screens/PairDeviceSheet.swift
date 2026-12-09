@@ -26,6 +26,7 @@ struct PairDeviceSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var mint: Mint
+    @ScaledLayout private var layout
 
     init(machine: String, start: Start) {
         self.machine = machine
@@ -35,10 +36,10 @@ struct PairDeviceSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(spacing: layout[PairLayout.section]) {
                     switch mint {
                     case .minting:
-                        ProgressView().padding(80)
+                        ProgressView().padding(PairLayout.mintingPadding.points)
                     case let .shown(code):
                         // The mockups' clock stands still; the app's ticks.
                         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -72,9 +73,9 @@ struct PairDeviceSheet: View {
 
     @ViewBuilder private func codeView(_ code: PairingCode, left: Int64) -> some View {
         QRCode(text: code.pairing)
-            .frame(maxWidth: 280)
-            .padding(16)
-            .background(.white, in: .rect(cornerRadius: 22))
+            .frame(maxWidth: PairLayout.qrMaxWidth.points)
+            .padding()
+            .background(.white, in: .rect(cornerRadius: Radius.card.points))
         // No text selection: the system's Copy would skip the local-only,
         // expiring copy below. Share sends it where the user picks, as to
         // the new device: that copy leaves the phone, as the user chose.
@@ -127,7 +128,7 @@ struct PairDeviceSheet: View {
             .controlSize(.regular)
             // The view sets its actions under a description; with none,
             // they sat on the title.
-            .padding(.top, problem == nil ? 8 : 0)
+            .padding(.top, problem == nil ? layout[Space.sibling] : Space.joined.points)
         }
     }
 

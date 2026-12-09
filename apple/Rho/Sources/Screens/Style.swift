@@ -44,12 +44,18 @@ struct ProjectBadge: View {
     var body: some View {
         let initials = Self.initials(project)
         let hue = Double(Self.hash(initials) % 12) * 30
-        RoundedRectangle(cornerRadius: side / 4)
+        let shape = ConcentricRectangle(corners: .concentric(minimum: .fixed(side * ProjectLayout.badgeCornerRatio)))
+        shape
             .fill(Color(oklch: (0.97, 0.032, hue), dark: (0.30, 0.05, hue)))
-            .strokeBorder(Color(oklch: (0.89, 0.05, hue), dark: (0.36, 0.06, hue)), lineWidth: 0.5)
+            .overlay(
+                shape.strokeInside(
+                    Color(oklch: (0.89, 0.05, hue), dark: (0.36, 0.06, hue)),
+                    lineWidth: Stroke.half.points
+                )
+            )
             .overlay {
                 Text(initials)
-                    .font(.system(size: side / 2, weight: .semibold))
+                    .font(.system(size: side * ProjectLayout.badgeTextRatio, weight: .semibold))
                     .foregroundStyle(Color(oklch: (0.50, 0.145, hue), dark: (0.82, 0.11, hue)))
             }
             .frame(width: side, height: side)
@@ -78,17 +84,28 @@ struct ProjectStack: View {
     let projects: [String]
     /// The color under the stack.
     var surface = Color(uiColor: .secondarySystemGroupedBackground)
-    @ScaledMetric(relativeTo: .subheadline) private var side = 22.0
+    @ScaledLayout private var layout
 
     var body: some View {
-        let ring = side * 0.07
+        let side = layout[ProjectLayout.badgeSide]
+        let ring = side * ProjectLayout.stackRingRatio
         // Each starts 55% of a badge after the one before it.
-        HStack(spacing: -side * 0.45) {
-            ForEach(Array(projects.prefix(3).enumerated()), id: \.offset) { n, project in
+        HStack(spacing: -side * ProjectLayout.stackOverlapRatio) {
+            ForEach(Array(projects.prefix(ProjectLayout.stackCount).enumerated()), id: \.offset) { n, project in
                 // One badge stands as it is; stacked, each is ringed.
-                ProjectBadge(project: project, side: side)
-                    .background(projects.count > 1 ? surface : .clear, in: .rect(cornerRadius: side / 4 + ring).inset(by: -ring))
-                    .zIndex(Double(-n))
+                if projects.count > 1 {
+                    ProjectBadge(project: project, side: side)
+                        .padding(ring)
+                        .containerShape(.rect(cornerRadius: side * ProjectLayout.stackRingCornerRatio))
+                        .background(surface, in: .rect(cornerRadius: side * ProjectLayout.stackRingCornerRatio))
+                        // The ring shows outside the badge without adding
+                        // to the stack's layout, as it did before.
+                        .padding(-ring)
+                        .zIndex(Double(-n))
+                } else {
+                    ProjectBadge(project: project, side: side)
+                        .zIndex(Double(-n))
+                }
             }
         }
         .accessibilityHidden(true)
@@ -190,16 +207,6 @@ extension BridgeRefusal {
     }
 }
 
-/// A row's or control's minimum, as the user asked: 44 pt.
-let touchTarget: CGFloat = 44
-
-/// How far a session another started sits in from its starter, and a
-/// worker from its workstream.
-let nestedIndent: CGFloat = 16
-
-/// A text field's minimum, as tall as a large glass button beside it.
-let fieldHeight: CGFloat = touchTarget + 6
-
 /// Why something didn't happen, in rho's words or the OS's, in red.
 struct ProblemLabel: View {
     let text: String
@@ -215,6 +222,24 @@ struct ProblemLabel: View {
     }
 }
 
+private struct FieldBox: ViewModifier {
+    let focus: FocusState<Bool>.Binding
+    @ScaledLayout private var layout
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, layout[Field.horizontalInset])
+            .padding(.vertical, layout[Field.verticalInset])
+            .frame(minHeight: layout[Field.height])
+            .fixedSize(horizontal: false, vertical: true)
+            .contentShape(.rect)
+            .onTapGesture { focus.wrappedValue = true }
+            .background(.background, in: ConcentricRectangle())
+            .overlay(ConcentricRectangle().strokeInside(.secondary.opacity(0.5), lineWidth: Stroke.hairline.points))
+    }
+}
+
 extension View {
     /// A text field's box on a card: left-aligned in a bordered rounded
     /// rectangle, so it reads as a field rather than a capsule like the
@@ -222,15 +247,7 @@ extension View {
     /// room, and focusing the field on a tap anywhere in it: the field
     /// inside is `.focused(focus)`.
     func fieldBox(focus: FocusState<Bool>.Binding) -> some View {
-        frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(minHeight: fieldHeight)
-            .fixedSize(horizontal: false, vertical: true)
-            .contentShape(.rect)
-            .onTapGesture { focus.wrappedValue = true }
-            .background(.background, in: .rect(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.secondary.opacity(0.5)))
+        modifier(FieldBox(focus: focus))
     }
 }
 

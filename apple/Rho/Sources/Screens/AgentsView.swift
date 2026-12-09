@@ -12,6 +12,7 @@ struct AgentsView: View {
     @Environment(Store.self) private var store
     /// Whether the finished part shows its rows.
     @State private var finishedOpen: Bool
+    @ScaledLayout private var layout
 
     init(key: SessionKey, seed: Seed = Seed()) {
         self.key = key
@@ -72,12 +73,12 @@ struct AgentsView: View {
             NavigationLink(value: Route.session(row.key)) {
                 // rho-ui's `Circle` (Lucide), with no pull request to mark.
                 TreeRowView(symbol: "circle", glyph: "Worker", row: row, mark: mark)
-                    .padding(.leading, nestedIndent)
+                    .padding(.leading, layout[Row.nestedIndent])
             }
         case let .agent(ix, role):
             let row = agents.row(ix)
             NavigationLink(value: Route.session(row.key)) {
-                HStack(spacing: 8) {
+                HStack {
                     Image(systemName: role.symbol)
                         .foregroundStyle(.secondary)
                         .accessibilityLabel(role.label)
@@ -94,10 +95,11 @@ struct AgentsView: View {
 struct AgentsButton: View {
     let key: SessionKey
     let count: UInt32
+    @ScaledLayout private var layout
 
     var body: some View {
         NavigationLink(value: Route.agents(key)) {
-            HStack(spacing: 4) {
+            HStack(spacing: layout[Space.part]) {
                 Image(systemName: "person.2") // Bot: SF Symbols has no robot
                 if count > 0 {
                     Text("\(count)").monospacedDigit()

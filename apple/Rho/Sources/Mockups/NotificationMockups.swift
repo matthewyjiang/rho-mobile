@@ -26,24 +26,24 @@ struct LockScreenMockup: View {
     var body: some View {
         ZStack(alignment: .top) {
             Wallpaper()
-            VStack(spacing: 0) {
+            VStack(spacing: Space.joined.points) {
                 Text(Fixtures.now, format: .dateTime.weekday(.wide).month(.wide).day())
                     .font(.title3.weight(.semibold))
-                    .padding(.top, 64)
+                    .padding(.top, SystemMockupLayout.lockDateTop.points)
                 Text("9:41")
-                    .font(.system(size: 96, weight: .bold, design: .rounded))
+                    .font(.system(size: SystemMockupLayout.lockClock.points, weight: .bold, design: .rounded))
                 Spacer()
                 if expanded {
-                    VStack(spacing: 8) {
+                    VStack(spacing: SystemMockupLayout.notificationActionGap.points) {
                         NotificationCard(content: content, expanded: true)
                         ActionsMenu(actions: content.actions)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 120)
+                    .padding(.horizontal, SystemMockupLayout.screenInset.points)
+                    .padding(.bottom, SystemMockupLayout.expandedBottom.points)
                 } else {
                     NotificationCard(content: content)
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 140)
+                        .padding(.horizontal, SystemMockupLayout.screenInset.points)
+                        .padding(.bottom, SystemMockupLayout.collapsedBottom.points)
                 }
             }
             .foregroundStyle(.white)
@@ -59,10 +59,10 @@ struct BannerMockup: View {
         ZStack(alignment: .top) {
             Wallpaper()
             HomeIcons()
-                .padding(.top, 140)
+                .padding(.top, SystemMockupLayout.homeTop.points)
             NotificationCard(content: content)
-                .padding(.horizontal, 10)
-                .padding(.top, 8)
+                .padding(.horizontal, SystemMockupLayout.screenInset.points)
+                .padding(.top, SystemMockupLayout.bannerTop.points)
         }
     }
 }
@@ -72,9 +72,9 @@ private struct NotificationCard: View {
     var expanded = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            AppIconMockup(side: 38)
-            VStack(alignment: .leading, spacing: 1) {
+        HStack(alignment: .top, spacing: SystemMockupLayout.notificationIconGap.points) {
+            AppIconMockup(side: SystemMockupLayout.notificationIcon.points)
+            VStack(alignment: .leading, spacing: SystemMockupLayout.notificationLineGap.points) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(content.opened ? content.title : content.machine)
                         .font(.subheadline.weight(.semibold))
@@ -93,8 +93,8 @@ private struct NotificationCard: View {
                     .lineLimit(expanded ? 6 : 2)
             }
         }
-        .padding(14)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .padding(SystemMockupLayout.cardInset.points)
+        .glassEffect(.regular, in: .rect(cornerRadius: SystemMockupLayout.cardRadius.points))
         .environment(\.colorScheme, .light)
     }
 }
@@ -105,7 +105,7 @@ private struct ActionsMenu: View {
     let actions: [String]
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: Space.joined.points) {
             ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
                 if index > 0 { Divider() }
                 HStack {
@@ -115,12 +115,12 @@ private struct ActionsMenu: View {
                     Image(systemName: action == "Deny" ? "xmark" : "checkmark")
                         .foregroundStyle(action == "Deny" ? Color.red : Color.primary)
                 }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 48)
+                .padding(.horizontal, SystemMockupLayout.actionInset.points)
+                .frame(minHeight: SystemMockupLayout.actionHeight.points)
             }
         }
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
-        .frame(width: 280)
+        .glassEffect(.regular, in: .rect(cornerRadius: SystemMockupLayout.cardRadius.points))
+        .frame(width: SystemMockupLayout.actionMenuWidth.points)
         .frame(maxWidth: .infinity, alignment: .leading)
         .environment(\.colorScheme, .light)
     }
@@ -148,7 +148,7 @@ struct AppIconMockup: View {
         Image(uiImage: Self.icon)
             .resizable()
             .frame(width: side, height: side)
-            .clipShape(.rect(cornerRadius: side * 0.225))
+            .clipShape(.rect(cornerRadius: side * SystemMockupLayout.appIconCornerRatio))
     }
 }
 
@@ -165,15 +165,21 @@ private struct Wallpaper: View {
 /// A home screen's worth of plain tiles behind the banner.
 private struct HomeIcons: View {
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: 4), spacing: 28) {
-            ForEach(0 ..< 20, id: \.self) { index in
-                RoundedRectangle(cornerRadius: 14)
+        LazyVGrid(
+            columns: Array(
+                repeating: GridItem(.flexible(), spacing: SystemMockupLayout.homeColumnGap.points),
+                count: SystemMockupLayout.homeIconColumns
+            ),
+            spacing: SystemMockupLayout.homeRowGap.points
+        ) {
+            ForEach(0 ..< SystemMockupLayout.homeIconCount, id: \.self) { index in
+                RoundedRectangle(cornerRadius: SystemMockupLayout.homeIconRadius.points)
                     .fill(.white.opacity(index == 5 ? 0 : 0.28))
-                    .frame(width: 62, height: 62)
-                    .overlay { if index == 5 { AppIconMockup(side: 62) } }
+                    .frame(width: SystemMockupLayout.homeIcon.points, height: SystemMockupLayout.homeIcon.points)
+                    .overlay { if index == 5 { AppIconMockup(side: SystemMockupLayout.homeIcon.points) } }
             }
         }
-        .padding(.horizontal, 28)
+        .padding(.horizontal, SystemMockupLayout.homeGridInset.points)
     }
 }
 

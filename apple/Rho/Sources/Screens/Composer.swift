@@ -20,24 +20,24 @@ struct Composer: View {
     /// What is under way in place of Send, as "Sending".
     var busy: String?
 
-    /// A button's filled circle, as Messages draws Send: about 30 pt
-    /// across, scaling with the text.
-    @ScaledMetric(relativeTo: .body) private var glyph = 30.0
-    /// How far a button's circle sits in from the field's edge.
-    private static let inset: CGFloat = 10
+    @ScaledLayout(relativeTo: .body) private var layout
 
-    /// The square the last button fills: its circle with the inset around
-    /// it, never under a 44 pt target. The field's end is rounded by half
-    /// of it, so that circle shares its corner's centre: inset alike from
-    /// the bottom and the trailing edge, and on one line from the top too.
-    private var end: CGFloat { max(touchTarget, glyph + 2 * Self.inset) }
+    private var glyph: CGFloat { layout[ComposerLayout.buttonGlyph] }
+
+    /// The square the last button fills: its circle with the corner inset
+    /// around it, never under the hit area. The field's end is rounded by
+    /// half of it, so that circle shares its corner's centre: inset alike
+    /// from the bottom and the trailing edge, and on one line from the top.
+    private var end: CGFloat {
+        max(Control.hitArea.points, glyph + layout[ComposerLayout.cornerInset] + layout[ComposerLayout.cornerInset])
+    }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 0) {
+        HStack(alignment: .bottom, spacing: layout[Space.joined]) {
             WrappingField(hint: hint, text: $text, lines: 1 ... 6, focus: focus, identifier: "Composer")
-                .padding(.leading, 18)
-                .padding(.trailing, 8)
-                .padding(.vertical, 14)
+                .padding(.leading, layout[ComposerLayout.textLeading])
+                .padding(.trailing, layout[Space.sibling])
+                .padding(.vertical, layout[ComposerLayout.textVertical])
                 .frame(maxWidth: .infinity, minHeight: end, alignment: .leading)
                 .contentShape(.rect)
                 .onTapGesture { focus.wrappedValue = true }
@@ -48,7 +48,7 @@ struct Composer: View {
                 let last = send == nil && busy == nil
                 GlyphButton(
                     title: stop.title, symbol: "stop.circle.fill", tint: .rhoDanger, glyph: glyph,
-                    target: CGSize(width: last ? end : max(touchTarget, glyph), height: end), action: stop.run
+                    target: CGSize(width: last ? end : max(Control.hitArea.points, glyph), height: end), action: stop.run
                 )
                 .disabled(!stop.enabled)
             }
@@ -64,7 +64,7 @@ struct Composer: View {
                 .disabled(!send.enabled)
             }
         }
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: end / 2, style: .circular))
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: end * ComposerLayout.endCornerRatio, style: .circular))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("Composer bar")
     }

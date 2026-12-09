@@ -20,6 +20,7 @@ on:
       - rust-toolchain.toml
       - scripts/build-xcframework.sh
       - scripts/check-archive.sh
+      - scripts/check-layout-literals.py
   push:
     branches: [main]
   workflow_dispatch:
@@ -53,6 +54,11 @@ jobs:
       # skip, unsigned or upload.
       mode: ${{ steps.gate.outputs.mode }}
     steps:
+      - uses: actions/checkout@v7
+      - name: Check layout literals
+        run: |
+          scripts/check-layout-literals.py --self-test
+          scripts/check-layout-literals.py
       - id: gate
         env:
           EVENT: ${{ github.event_name }}

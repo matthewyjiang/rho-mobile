@@ -202,11 +202,11 @@ struct PictureAttachment: Attachment {
         // decode's own size: the corners scale with it.
         Image(decorative: thumbnail.image, scale: 1)
             .resizable()
-            .clipShape(.rect(cornerRadius: CGFloat(thumbnail.image.width) * 0.02))
+            .clipShape(.rect(cornerRadius: CGFloat(thumbnail.image.width) * PictureLayout.imageCornerRatio))
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, in environment: TextEnvironmentValues) -> CGSize {
-        let tallest = PictureMetrics.scaled(384, for: environment.dynamicTypeSize)
+        let tallest = PictureMetrics.scaled(PictureLayout.messageMaxHeight.points, for: environment.dynamicTypeSize)
         var width = min(thumbnail.pixels.width, tallest * thumbnail.aspect)
         if let proposed = proposal.width { width = min(width, proposed) }
         return CGSize(width: width, height: width / thumbnail.aspect)
@@ -246,8 +246,8 @@ private struct MissingPictureCard: View {
         let card = PictureMetrics.missingCard(size)
         PictureProblem(name: name, why: detail)
             .frame(width: card.width, height: card.height)
-            .background(.fill.quaternary, in: .rect(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
+            .background(.fill.quaternary, in: .rect(cornerRadius: Radius.content.points))
+            .overlay(RoundedRectangle(cornerRadius: Radius.content.points).strokeBorder(.separator))
     }
 }
 
@@ -265,7 +265,11 @@ enum PictureMetrics {
         let line = { (style: UIFont.TextStyle) in
             UIFont.preferredFont(forTextStyle: style, compatibleWith: traits(size)).lineHeight
         }
-        return CGSize(width: 320, height: (24 + line(.subheadline) + 2 + line(.footnote)).rounded(.up))
+        return CGSize(
+            width: PictureLayout.missingCardWidth.points,
+            height: (PictureLayout.missingCardInset.points + line(.subheadline)
+                + PictureLayout.missingLineGap.points + line(.footnote)).rounded(.up)
+        )
     }
 
     private static func traits(_ size: DynamicTypeSize) -> UITraitCollection {
@@ -283,10 +287,10 @@ private struct PictureMentions: View {
     let mentions: [Pictures.Mention]
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: Space.joined.points) {
             ForEach(mentions, id: \.self) { mention in
                 Color.clear
-                    .frame(height: 1)
+                    .frame(height: Stroke.hairline.points)
                     .accessibilityElement()
                     .accessibilityLabel(mention.name)
                     .accessibilityValue(value(mention.key))
@@ -313,7 +317,7 @@ private struct PictureMentions: View {
 /// the desktop's heading sizes, and code in the transcript's own boxes.
 struct RhoMarkdownStyle: StructuredText.Style {
     let inlineStyle = InlineStyle()
-        .code(.monospaced, .fontScale(0.9), .backgroundColor(Color(uiColor: .tertiarySystemFill)))
+        .code(.monospaced, .fontScale(MarkdownScale.inlineCode), .backgroundColor(Color(uiColor: .tertiarySystemFill)))
         .strong(.fontWeight(.semibold))
         .link(.foregroundColor(.rhoAccent))
     let headingStyle = RhoHeadingStyle()
@@ -331,14 +335,14 @@ struct RhoMarkdownStyle: StructuredText.Style {
 /// The desktop's heading sizes, which follow GitHub's a step larger below
 /// `#` (rho-ui's `heading_scale`), semibold.
 struct RhoHeadingStyle: StructuredText.HeadingStyle {
-    private static let scales: [CGFloat] = [2, 1.6, 1.3, 1.15, 1, 0.9]
+    private static let scales = MarkdownScale.headings
 
     func makeBody(configuration: Configuration) -> some View {
         let level = min(max(configuration.headingLevel, 1), 6)
         configuration.label
             .textual.fontScale(Self.scales[level - 1])
-            .textual.lineSpacing(.fontScaled(0.125))
-            .textual.blockSpacing(.fontScaled(top: 1.2, bottom: 0.5))
+            .textual.lineSpacing(MarkdownLayout.headingLine)
+            .textual.blockSpacing(MarkdownLayout.headingBlock)
             .fontWeight(.semibold)
             .foregroundStyle(level == 6 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
             .accessibilityAddTraits(.isHeader)
@@ -350,23 +354,23 @@ struct RhoHeadingStyle: StructuredText.HeadingStyle {
 struct RhoParagraphStyle: StructuredText.ParagraphStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .textual.lineSpacing(.fontScaled(0.2))
-            .textual.blockSpacing(.fontScaled(top: 0, bottom: 0.6))
+            .textual.lineSpacing(MarkdownLayout.proseLine)
+            .textual.blockSpacing(MarkdownLayout.proseBlock)
     }
 }
 
 /// A quote: GitHub's rule down its side, its text muted.
 struct RhoBlockQuoteStyle: StructuredText.BlockQuoteStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: 2)
+        HStack(spacing: Space.joined.points) {
+            RoundedRectangle(cornerRadius: Radius.ruleEnd.points)
                 .fill(.separator)
-                .textual.frame(width: .fontScaled(0.2))
+                .textual.frame(width: MarkdownLayout.quoteRuleWidth)
             configuration.label
                 .foregroundStyle(.secondary)
-                .textual.padding(.horizontal, .fontScaled(0.8))
+                .textual.padding(.horizontal, MarkdownLayout.quoteInset)
         }
-        .textual.blockSpacing(.fontScaled(top: 0, bottom: 0.6))
+        .textual.blockSpacing(MarkdownLayout.proseBlock)
     }
 }
 
@@ -381,17 +385,17 @@ struct RhoCodeBlockStyle: StructuredText.CodeBlockStyle {
     func makeBody(configuration: Configuration) -> some View {
         Overflow {
             configuration.label
-                .textual.lineSpacing(.fontScaled(0.25))
-                .textual.fontScale(0.88)
+                .textual.lineSpacing(MarkdownLayout.codeLine)
+                .textual.fontScale(MarkdownScale.codeBlock)
                 .fixedSize(horizontal: false, vertical: true)
                 .monospaced()
-                .padding(12)
+                .scaledPadding(BoxLayout.inset)
         }
-        .background(.fill.quaternary, in: .rect(cornerRadius: 10))
+        .background(.fill.quaternary, in: .rect(cornerRadius: Radius.content.points))
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") { configuration.codeBlock.copyToPasteboard() }
         }
-        .textual.blockSpacing(.fontScaled(top: 0, bottom: 0.6))
+        .textual.blockSpacing(MarkdownLayout.proseBlock)
     }
 }
 
@@ -399,13 +403,13 @@ struct RhoCodeBlockStyle: StructuredText.CodeBlockStyle {
 /// shaded, in the platform's separator and fill colors; a wide one scrolls
 /// sideways.
 struct RhoTableStyle: StructuredText.TableStyle {
-    private static let rule: CGFloat = 1
+    private static let rule = Stroke.hairline.points
 
     func makeBody(configuration: Configuration) -> some View {
         Overflow { state in
             // Textual's overflow tables take one width and a half before
             // scrolling; narrower ones wrap as they did.
-            let maxWidth = state.containerWidth.map { $0 * 1.5 }
+            let maxWidth = state.containerWidth.map { $0 * MarkdownScale.tableOverflowWidth }
             configuration.label
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: maxWidth, alignment: .leading)
@@ -427,7 +431,7 @@ struct RhoTableStyle: StructuredText.TableStyle {
                 .padding(Self.rule)
                 .overlay(Rectangle().strokeBorder(.separator, lineWidth: Self.rule))
         }
-        .textual.blockSpacing(.fontScaled(top: 0, bottom: 0.6))
+        .textual.blockSpacing(MarkdownLayout.proseBlock)
     }
 }
 
@@ -435,15 +439,15 @@ struct RhoTableCellStyle: StructuredText.TableCellStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .fontWeight(configuration.row == 0 ? .semibold : .regular)
-            .padding(.vertical, 6)
-            .padding(.horizontal, 10)
-            .textual.lineSpacing(.fontScaled(0.2))
+            .scaledPadding(TableLayout.cellVerticalInset, edges: .vertical)
+            .scaledPadding(TableLayout.cellHorizontalInset, edges: .horizontal)
+            .textual.lineSpacing(MarkdownLayout.proseLine)
     }
 }
 
 struct RhoThematicBreakStyle: StructuredText.ThematicBreakStyle {
     func makeBody(configuration _: Configuration) -> some View {
         Divider()
-            .textual.blockSpacing(.fontScaled(top: 0.6, bottom: 1.2))
+            .textual.blockSpacing(MarkdownLayout.thematicBreakBlock)
     }
 }

@@ -18,6 +18,7 @@ struct QuestionsForm: View {
     @State private var picked: [String: Set<String>] = [:]
     @State private var own: [String: String] = [:]
     @Environment(\.dismiss) private var dismiss
+    @ScaledLayout private var layout
 
     init(
         reason: String?, questions: [QuestionPrompt], sending: Bool, problem: String?,
@@ -48,10 +49,10 @@ struct QuestionsForm: View {
                         }
                         if question.takesText {
                             TextField("Or your own answer", text: binding(own: question), axis: .vertical)
-                                .frame(minHeight: touchTarget)
+                                .frame(minHeight: Control.hitArea.points)
                         }
                     } header: {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: layout[Space.part]) {
                             if let header = question.header {
                                 Text(header)
                             }
@@ -95,8 +96,8 @@ struct QuestionsForm: View {
         } label: {
             // A checkmark at the end, as iOS marks a pick in a list (Settings,
             // Clock's Repeat), whether one or several may be picked.
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: layout[Space.group]) {
+                VStack(alignment: .leading, spacing: layout[Row.detail]) {
                     Text(choice.label)
                     if let description = choice.description {
                         Text(description)
@@ -104,14 +105,14 @@ struct QuestionsForm: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: Space.joined.points)
                 Image(systemName: "checkmark")
                     .fontWeight(.semibold)
                     .foregroundStyle(sending ? Color.secondary : Color.rhoAccent)
                     .opacity(on ? 1 : 0)
                     .accessibilityHidden(true)
             }
-            .frame(minHeight: touchTarget)
+            .frame(minHeight: Control.hitArea.points)
             .contentShape(.rect)
         }
         // Rows read as labels, not tinted buttons: primary text, secondary

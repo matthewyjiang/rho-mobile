@@ -19,6 +19,7 @@
 		1CF720673DF9EBD25DD18465 /* TranscriptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 503FAB53CFF39D0317106598 /* TranscriptView.swift */; };
 		1DB7CBCF8CF2575C8863AAF3 /* BackgroundHold.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4B8C0FB0168E6B703639830 /* BackgroundHold.swift */; };
 		22F0203B13FA3B7C32C2755E /* SessionRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A1C8008A6768681959DF41C /* SessionRowView.swift */; };
+		23CA752490E7AF339B1008B5 /* Design.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8EEB06622F230B7AA3CED53 /* Design.swift */; };
 		28A0C039997B3B0078458296 /* PairingUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 059C3BC0051018D2CC9D8C5B /* PairingUITests.swift */; };
 		31DBF9311DE91E0DAD7FD2E4 /* Route.swift in Sources */ = {isa = PBXBuildFile; fileRef = B993870259F03B11A2D0911A /* Route.swift */; };
 		3478E3C2984853F339BF28ED /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = B36C31BB77C1B820FF197762 /* Keychain.swift */; };
@@ -136,6 +137,7 @@
 		E18F317B6B951B104DD87DAA /* SessionListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionListView.swift; sourceTree = "<group>"; };
 		E24735717030FDF936B4A624 /* FixturePictures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FixturePictures.swift; sourceTree = "<group>"; };
 		E2E7E58DC523F65631A52A1A /* Seed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Seed.swift; sourceTree = "<group>"; };
+		F8EEB06622F230B7AA3CED53 /* Design.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Design.swift; sourceTree = "<group>"; };
 		FBFA39E56DC4B16AE8F3F67E /* QuestionsForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionsForm.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -267,6 +269,7 @@
 		BAFCC5F836860F21E372254F /* Sources */ = {
 			isa = PBXGroup;
 			children = (
+				F8EEB06622F230B7AA3CED53 /* Design.swift */,
 				AD9ED0623743A0E6F24E0E2A /* RhoApp.swift */,
 				D8312EB9F101D6191A3FFB20 /* Live */,
 				092766E08D00B92C9319E1FF /* Mockups */,
@@ -501,6 +504,7 @@
 				5146C79730666AB0AD587A3B /* AppRoot.swift in Sources */,
 				1DB7CBCF8CF2575C8863AAF3 /* BackgroundHold.swift in Sources */,
 				572C36D6FA4DC17F321EB9D4 /* Composer.swift in Sources */,
+				23CA752490E7AF339B1008B5 /* Design.swift in Sources */,
 				B77EF892713AECCA16F78ECA /* DevicesView.swift in Sources */,
 				E36602B4055949ED4AB28711 /* FixturePictures.swift in Sources */,
 				9B614DA27F5C037F9ACC8691 /* Fixtures.swift in Sources */,

@@ -34,11 +34,12 @@ struct MachinesView: View {
 /// A machine, its address, and how its connection stands.
 struct MachineRow: View {
     let machine: MachineSummary
+    @ScaledLayout private var layout
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: layout[Space.group]) {
             StateDot(state: machine.state)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: layout[Row.detail]) {
                 Text(machine.label)
                 if let line = machine.state.line {
                     Text(line)
@@ -51,8 +52,8 @@ struct MachineRow: View {
                 }
             }
         }
-        .frame(minHeight: touchTarget)
-        .padding(.vertical, 2)
+        .frame(minHeight: Control.hitArea.points)
+        .padding(.vertical, layout[Row.detail])
     }
 
     private var host: String {
@@ -62,6 +63,7 @@ struct MachineRow: View {
 
 struct StateDot: View {
     let state: ConnectionState
+    @ScaledLayout private var layout
 
     var body: some View {
         Group {
@@ -73,7 +75,7 @@ struct StateDot: View {
             }
         }
         .font(.caption)
-        .frame(width: 22)
+        .frame(width: layout[Row.iconColumn])
         .accessibilityHidden(true)
     }
 }
@@ -82,6 +84,7 @@ struct StateDot: View {
 struct MachineView: View {
     let id: String
     @Environment(Store.self) private var store
+    @ScaledLayout private var layout
     @State private var removing = false
 
     var body: some View {
@@ -90,7 +93,7 @@ struct MachineView: View {
                 Section {
                     LabeledContent("Address", value: machine.address)
                     LabeledContent("Status") {
-                        HStack(spacing: 6) {
+                        HStack(spacing: layout[Space.compact]) {
                             StateDot(state: machine.state)
                             Text(machine.state.line ?? "Connected")
                         }
@@ -103,16 +106,16 @@ struct MachineView: View {
                             // iOS asks once, the first time any is turned on.
                             if on { Task { await askForNotifications() } }
                         })
-                            .frame(minHeight: touchTarget)
+                            .frame(minHeight: Control.hitArea.points)
                     }
                 }
                 Section {
                     NavigationLink("Devices", value: Route.devices(machine: id))
-                        .frame(minHeight: touchTarget)
+                        .frame(minHeight: Control.hitArea.points)
                 }
                 Section {
                     Button("Remove", role: .destructive) { removing = true }
-                        .frame(minHeight: touchTarget)
+                        .frame(minHeight: Control.hitArea.points)
                         .confirmationDialog("Remove \(machine.label)?", isPresented: $removing, titleVisibility: .visible) {
                             // Its screens go with it (`AppRoot`).
                             Button("Remove", role: .destructive) { store.remove(machine: id) }

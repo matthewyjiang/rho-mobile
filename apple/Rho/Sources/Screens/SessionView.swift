@@ -29,6 +29,7 @@ struct SessionView: View {
     /// The screen's height, for the card's: its header scrolls past a
     /// quarter of it.
     @State private var height: CGFloat = .infinity
+    @ScaledLayout private var layout
     /// What the screen opens with, once: the keyboard up.
     private let focusComposer: Bool
     /// Where its transcript opens, once.
@@ -65,14 +66,14 @@ struct SessionView: View {
             // Not lazy: a lazy stack guesses the heights of rows it hasn't
             // built, so it opened short of the bottom at large text sizes.
             // A lazy stack for long sessions is a follow-up, unmeasured yet.
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: layout[Space.group]) {
                 if let timeline {
                     TranscriptView(timeline: timeline, folds: $folds, clock: store.clock)
                         .environment(\.pictureSource, PictureSource(pictures: store.pictures, session: key))
                 }
             }
             .padding(.horizontal)
-            .padding(.vertical, 8)
+            .padding(.vertical, layout[Space.paneInset])
         }
         // Opens at the newest rows, once they're laid out: the anchor alone
         // stops short at large text sizes. A fold the user opens grows
@@ -84,7 +85,7 @@ struct SessionView: View {
             if let transcriptY { position.scrollTo(y: transcriptY) } else { position.scrollTo(edge: .bottom) }
         }
         .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.visibleRect.maxY >= geometry.contentSize.height - 32
+            geometry.visibleRect.maxY >= geometry.contentSize.height - layout[TranscriptLayout.bottomFollowTolerance]
         } action: { _, bottom in
             atBottom = bottom
         }
@@ -101,7 +102,7 @@ struct SessionView: View {
         // Interactive dismissal can put the keyboard away without clearing
         // the composer's focus. Keep the focus with the drag that did it.
         .simultaneousGesture(DragGesture().onEnded { drag in
-            if composing, drag.translation.height > touchTarget { composing = false }
+            if composing, drag.translation.height > Control.hitArea.points { composing = false }
         })
         .overlay {
             if timeline == nil, connected, store.detached[key] == nil {
@@ -111,7 +112,7 @@ struct SessionView: View {
         .safeAreaBar(edge: .top) {
             if let line = stateLine {
                 line
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal)
                     .glassEffect(.regular, in: .capsule)
                     .padding(.horizontal)
             }
@@ -120,23 +121,23 @@ struct SessionView: View {
         // user taps never sets `composing`, so the card showed over the
         // keyboard and nothing could put the keyboard away for it.
         .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 8) {
+            VStack {
                 if let input = asking, !composing {
-                    InputCard(key: key, input: input, state: card(input), headerHeight: height / 4)
+                    InputCard(key: key, input: input, state: card(input), headerHeight: height * CardLayout.headerHeightShare)
                     // A fresh card for each request: focus doesn't carry to
                     // the next.
                     .id(input)
                 }
                 if let problem {
                     ProblemLabel(problem)
-                        .frame(maxWidth: .infinity, minHeight: touchTarget, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+                        .frame(maxWidth: .infinity, minHeight: Control.hitArea.points, alignment: .leading)
+                        .padding(.horizontal)
+                        .glassEffect(.regular, in: .rect(cornerRadius: Radius.card.points))
                 }
                 composer
             }
             .padding([.horizontal, .bottom])
-            .padding(.top, 8)
+            .padding(.top, layout[Space.paneInset])
         }
         .fullScreenCover(item: Bindable(store.pictures).viewing) { viewing in
             PictureViewer(viewing: viewing, pictures: store.pictures)
@@ -174,7 +175,7 @@ struct SessionView: View {
                     Button {
                         dismiss()
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: layout[Space.part]) {
                             Image(systemName: "exclamationmark.circle.fill")
                             Text("\(others)").monospacedDigit()
                         }

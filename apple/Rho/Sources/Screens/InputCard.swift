@@ -32,9 +32,10 @@ struct InputCard: View {
     let headerHeight: CGFloat
     @FocusState private var typingSecret: Bool
     @Environment(Store.self) private var store
+    @ScaledLayout private var layout
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: layout[CardLayout.section]) {
             // As tall as it is, up to `headerHeight`, where it scrolls: a
             // long command stays readable, and the answers stay on screen.
             AtMost(height: headerHeight) {
@@ -48,14 +49,15 @@ struct InputCard: View {
             form.disabled(state.sending)
             if let problem = state.problem { ProblemLabel(problem) }
         }
-        .padding(14)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .padding(layout[CardLayout.inset])
+        .containerShape(.rect(cornerRadius: Radius.card.points))
+        .glassEffect(.regular, in: .rect(cornerRadius: Radius.card.points))
         .sheet(isPresented: $state.sheetOpen) { sheet }
     }
 
     /// The title, and the detail.
     private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: layout[CardLayout.section]) {
             Label {
                 // As is, as the desktop shows it: the title quotes the
                 // command or tool to approve, and Markdown in it could hide
@@ -233,13 +235,13 @@ struct Choices: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack {
             if reasonOpen, let enter {
                 // The field appears with the confirm, so it takes focus then.
                 field.onAppear { typing = true }
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { confirm(enter) }
-                    VStack(spacing: 8) { confirm(enter) }
+                    HStack { confirm(enter) }
+                    VStack { confirm(enter) }
                 }
             } else {
                 if enter == nil { field }

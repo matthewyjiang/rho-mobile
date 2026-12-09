@@ -34,8 +34,8 @@ struct PairView: View {
             Form {
                 Section {
                     Scanner { pair($0) }
-                        .aspectRatio(1, contentMode: .fit)
-                        .clipShape(.rect(cornerRadius: 22))
+                        .aspectRatio(PairLayout.scannerAspectRatio, contentMode: .fit)
+                        .clipShape(.rect(cornerRadius: Radius.card.points))
                         .listRowInsets(EdgeInsets())
                 }
                 Section {
@@ -54,7 +54,7 @@ struct PairView: View {
                         .labelStyle(.iconOnly)
                         .buttonBorderShape(.circle)
                     }
-                    .frame(minHeight: touchTarget)
+                    .frame(minHeight: Control.hitArea.points)
                     .disabled(pairing)
                 } footer: {
                     if let problem {
@@ -103,6 +103,7 @@ struct PairView: View {
 /// the system's empty state, which opens Pair.
 struct PairFirst: View {
     @Binding var pairing: PairView.Start?
+    @ScaledLayout private var layout
 
     var body: some View {
         ContentUnavailableView {
@@ -149,6 +150,7 @@ extension PairFailure {
 /// it hasn't, as in the Simulator.
 private struct Scanner: View {
     let found: (String) -> Void
+    @ScaledLayout private var layout
 
     var body: some View {
         if DataScannerViewController.isSupported {
@@ -157,7 +159,7 @@ private struct Scanner: View {
             ZStack {
                 Rectangle().fill(.black)
                 Image(systemName: "viewfinder")
-                    .font(.system(size: 160, weight: .ultraLight))
+                    .font(.system(size: layout[PairLayout.scannerGlyph], weight: .ultraLight))
                     .foregroundStyle(.white.opacity(0.8))
             }
             .accessibilityLabel("Camera")

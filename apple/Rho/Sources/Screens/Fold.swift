@@ -37,7 +37,7 @@ struct FoldButton<Label: View>: View {
             withAnimation(.snappy) { open.toggle() }
         } label: {
             label
-                .frame(minHeight: touchTarget)
+                .frame(minHeight: Control.hitArea.points)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

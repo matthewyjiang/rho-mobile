@@ -383,7 +383,7 @@ struct PictureTiles: View {
         if let source, !images.isEmpty {
             VStack {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
+                    HStack {
                         ForEach(images, id: \.self) { image in
                             PictureTile(key: source.key(image), label: label, pictures: source.pictures, loadImage: inView)
                         }
@@ -410,11 +410,10 @@ private struct PictureTile: View {
     /// Whether its row has come into view, so its picture may fetch.
     let loadImage: Bool
     @State private var load: Pictures.Load?
-    /// rho-ui's `IMAGE_HEIGHT`: 10 rem, which a screenshot's layout reads
-    /// at.
-    @ScaledMetric(relativeTo: .body) private var height = 160.0
+    @ScaledLayout(relativeTo: .body) private var layout
 
     var body: some View {
+        let height = layout[PictureLayout.tileHeight]
         Button {
             pictures.tapped(key, name: label)
         } label: {
@@ -424,16 +423,16 @@ private struct PictureTile: View {
                     .resizable()
                     .aspectRatio(thumbnail.aspect, contentMode: .fit)
                     .frame(height: min(height, thumbnail.pixels.height))
-                    .clipShape(.rect(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
+                    .clipShape(.rect(cornerRadius: Radius.content.points))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.content.points).strokeBorder(.separator))
             case let .refused(why)?, let .unread(why)?:
                 PictureProblem(name: label, why: why)
-                    .frame(width: height * 1.5, height: height)
-                    .background(.fill.quaternary, in: .rect(cornerRadius: 10))
+                    .frame(width: height * PictureLayout.placeholderWidthRatio, height: height)
+                    .background(.fill.quaternary, in: .rect(cornerRadius: Radius.content.points))
             case nil:
-                RoundedRectangle(cornerRadius: 10)
+                RoundedRectangle(cornerRadius: Radius.content.points)
                     .fill(.fill.quaternary)
-                    .frame(width: height * 1.5, height: height)
+                    .frame(width: height * PictureLayout.placeholderWidthRatio, height: height)
                     .overlay { ProgressView() }
             }
         }
@@ -468,12 +467,13 @@ private struct PictureTile: View {
 struct PictureProblem: View {
     let name: String
     let why: String
+    @ScaledLayout private var layout
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: layout[Row.glyphText]) {
             Image(systemName: "photo.badge.exclamationmark")
                 .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: layout[Row.detail]) {
                 Text(name)
                     .font(.subheadline)
                     .lineLimit(1)
@@ -484,7 +484,7 @@ struct PictureProblem: View {
                     .truncationMode(.middle)
             }
         }
-        .padding(12)
+        .padding(layout[BoxLayout.inset])
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }
@@ -600,6 +600,7 @@ private final class ZoomView: UIScrollView, UIScrollViewDelegate {
             let at = tap.location(in: imageView)
             let scale: CGFloat = 3
             let size = CGSize(width: bounds.width / scale, height: bounds.height / scale)
+            // layout: centering the zoom rectangle on the tap halves its size
             zoom(to: CGRect(x: at.x - size.width / 2, y: at.y - size.height / 2, width: size.width, height: size.height), animated: true)
         }
     }

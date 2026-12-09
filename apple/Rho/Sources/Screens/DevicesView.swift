@@ -13,6 +13,7 @@ struct DevicesView: View {
     @State var pairing: PairDeviceSheet.Start?
     /// The devices whose revoke is on its way, by name.
     @State private var sending: Set<String> = []
+    @ScaledLayout private var layout
 
     var body: some View {
         let list = store.devices[machine]
@@ -20,7 +21,7 @@ struct DevicesView: View {
             Section {
                 ForEach(list?.devices ?? [], id: \.name) { device in
                     // At accessibility sizes, Revoke goes under the device.
-                    StackAtAccessibilitySizes(VStackLayout(alignment: .leading, spacing: 4), else: HStackLayout()) {
+                    StackAtAccessibilitySizes(VStackLayout(alignment: .leading, spacing: layout[Space.part]), else: HStackLayout()) {
                         // Its ages count on as the minutes pass; the mockups' clock stands still.
                         TimelineView(.everyMinute) { context in
                             DeviceRow(device: device, now: store.clock ?? context.date)
@@ -28,18 +29,18 @@ struct DevicesView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         if sending.contains(device.name) {
                             ProgressView()
-                                .frame(minHeight: touchTarget)
+                                .frame(minHeight: Control.hitArea.points)
                         } else {
                             Button("Revoke", role: .destructive) { revoking = device.name }
                                 .buttonStyle(.borderless)
-                                .frame(minHeight: touchTarget)
+                                .frame(minHeight: Control.hitArea.points)
                                 .accessibilityLabel(device.thisDevice ? "Revoke this device" : "Revoke \(device.name)")
                         }
                     }
                 }
             } footer: {
                 if let list, !list.revokesOnTheBridge || list.problem != nil {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: layout[Space.compact]) {
                         if !list.revokesOnTheBridge {
                             ProblemLabel("Rho there may still let a revoked device in. Update rho there.")
                         }
@@ -51,7 +52,7 @@ struct DevicesView: View {
             }
             Section {
                 Button("Pair a device", systemImage: "qrcode") { pairing = PairDeviceSheet.Start() }
-                    .frame(minHeight: touchTarget)
+                    .frame(minHeight: Control.hitArea.points)
             }
         }
         .overlay {
@@ -104,24 +105,25 @@ private struct DeviceRow: View {
     let device: PairedDevice
     /// The time the row's ages count to.
     let now: Date
+    @ScaledLayout private var layout
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: layout[Space.group]) {
             Image(systemName: symbol)
                 .font(.title3)
                 .foregroundStyle(.secondary)
-                .frame(width: 28)
+                .frame(width: layout[Row.deviceIconColumn])
                 .accessibilityLabel(device.platform ?? "")
                 .accessibilityHidden(device.platform == nil)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: layout[Row.detail]) {
                 // At accessibility sizes, "This device" goes under the name.
-                StackAtAccessibilitySizes(VStackLayout(alignment: .leading, spacing: 2), else: HStackLayout(spacing: 6)) {
+                StackAtAccessibilitySizes(VStackLayout(alignment: .leading, spacing: layout[Row.detail]), else: HStackLayout(spacing: layout[Space.compact])) {
                     Text(device.name)
                     if device.thisDevice {
                         Text("This device")
                             .font(.caption.weight(.medium))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, layout[Pill.padX])
+                            .padding(.vertical, layout[Pill.padY])
                             .background(.fill.tertiary, in: .capsule)
                             .foregroundStyle(.secondary)
                     }
@@ -131,8 +133,8 @@ private struct DeviceRow: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .frame(minHeight: touchTarget)
-        .padding(.vertical, 2)
+        .frame(minHeight: Control.hitArea.points)
+        .padding(.vertical, layout[Row.detail])
     }
 
     /// Whether it is connected, or when it last was, and when it paired.
