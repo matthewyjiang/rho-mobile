@@ -78,7 +78,7 @@ pub struct ModelPick {
 
 /// Reads what `daemon`'s machine offers.
 pub(super) async fn read(daemon: &Daemon) -> Result<StartChoices, ClientError> {
-    let saved = async { Ok::<_, ClientError>(daemon.list_sessions().await?) };
+    let saved = async { Ok::<_, ClientError>(daemon.list_sessions().await?.sessions) };
     let (saved, runtimes) = futures::future::try_join(saved, runtimes(daemon)).await?;
     let Some(host) = daemon.host() else {
         return Ok(StartChoices {

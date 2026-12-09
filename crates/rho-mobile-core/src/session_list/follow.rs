@@ -7,7 +7,7 @@
 
 use std::{collections::BTreeSet, time::Duration};
 
-use rho_ui_core::{Daemon, DaemonError, FeedWait, JobFeed, Jobs, SessionId, SessionSummary};
+use rho_ui_core::{Daemon, DaemonError, FeedWait, JobFeed, Jobs, SessionId, SessionListing};
 use tokio::sync::Notify;
 
 use crate::event::ListState;
@@ -16,7 +16,7 @@ use crate::event::ListState;
 /// sessions when they were listed again.
 pub(crate) struct Read {
     pub(super) jobs: Jobs,
-    pub(super) saved: Option<Vec<SessionSummary>>,
+    pub(super) saved: Option<SessionListing>,
 }
 
 /// Whether a machine's part of the list is as its daemon has it: why its

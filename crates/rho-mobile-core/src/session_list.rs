@@ -24,8 +24,8 @@ use rho_ui_core::{
     session_list::{
         Activity, Filter, JobSession, LiveSession, SavedSession, SessionList, UNTITLED,
     },
-    GitFolder, Kind, MachineId, NewSessionMark, Runtime, SessionId, SessionKey, SessionMark,
-    SessionSummary,
+    DaemonId, GitFolder, Kind, MachineId, NewSessionMark, Runtime, SessionId, SessionKey,
+    SessionMark,
 };
 
 mod agents;
@@ -99,6 +99,7 @@ impl Sessions {
                 activity: job.activity(),
                 turn_elapsed: job.turn_elapsed(),
                 parent: job.parent().map(key),
+                parent_address: job.parent_address().cloned(),
                 runtime: job.runtime(),
                 updated: job.updated(),
                 asks: job.person_requests().to_vec(),
@@ -111,10 +112,20 @@ impl Sessions {
         }
     }
 
-    /// Replaces `machine`'s saved sessions with a fresh listing.
-    fn set_saved(&mut self, machine: &MachineId, saved: Vec<SessionSummary>) {
+    /// Replaces `machine`'s saved sessions with a fresh listing. A session
+    /// one of another machine's started folds under that one while its own
+    /// daemon's job names it (`parent_address`). The sessions `machine`'s
+    /// started elsewhere, as its daemon last heard of them
+    /// (`listing.remote`), aren't listed.
+    // rho-ui-core: rho-ui lays `remote` over the rows (`set_remote`), which
+    // keeps a worker under its starter once its job ends, but also gives
+    // a session no daemon the app reaches a row that opens nothing, which
+    // the app can't tell apart yet; asked for as a way to take the one
+    // without the other.
+    fn set_saved(&mut self, machine: &MachineId, listing: rho_ui_core::SessionListing) {
         let key = |id: &SessionId| SessionKey::new(machine.clone(), id.clone());
-        let saved = saved
+        let saved = listing
+            .sessions
             .into_iter()
             .map(|session| SavedSession {
                 id: key(session.id()),
@@ -127,6 +138,7 @@ impl Sessions {
                 updated: i64::try_from(session.updated_at()).unwrap_or(i64::MAX),
                 mark: session.mark(),
                 parent: session.parent().map(key),
+                parent_address: session.parent_address().cloned(),
                 kind: session.agent().map_or(Kind::Session, Kind::of),
                 runtime: session.runtime(),
                 agent: session.agent().map(str::to_owned),
@@ -155,26 +167,39 @@ impl Sessions {
         }
     }
 
-    /// The marks that make `step` of session `id` of `machine` now, each
-    /// for a session of its machine ([`moves::marks`]), which the list
-    /// shows at once, until the daemon's next listing says what it saved.
+    /// The marks that make `step` of session `id` of `machine` now
+    /// ([`moves::marks`]), grouped by the machine whose daemon keeps them:
+    /// a family folds sessions of several machines. The list shows those of
+    /// machines that are `connected` at once, until each daemon's next
+    /// listing says what it saved; the others keep the marks they had.
+    // rho-ui-core: marking a family on each of its machines is rho-ui's
+    // (`app.rs` `mark_sessions`), restated here.
     pub(crate) fn mark(
         &mut self,
         machine: &str,
         id: &str,
         step: SessionMove,
-    ) -> Vec<(SessionId, NewSessionMark)> {
+        connected: impl Fn(&str) -> bool,
+    ) -> Vec<(String, Vec<(SessionId, NewSessionMark)>)> {
         let now = u64::try_from(now_unix()).unwrap_or(0);
         let marks = moves::marks(&self.list, &session_key(machine, id), step, now);
-        for (id, mark) in &marks {
+        for (id, mark) in marks
+            .iter()
+            .filter(|(id, _)| connected(id.machine.as_str()))
+        {
             if let Some(shown) = SessionMark::stamped(mark, now) {
                 self.list.set_mark(id, shown);
             }
         }
-        marks
-            .into_iter()
-            .map(|(key, mark)| (key.id, mark))
-            .collect()
+        let mut by_machine: Vec<(String, Vec<(SessionId, NewSessionMark)>)> = Vec::new();
+        for (key, mark) in marks {
+            let machine = key.machine.as_str();
+            match by_machine.iter_mut().find(|(each, _)| each == machine) {
+                Some((_, marks)) => marks.push((key.id, mark)),
+                None => by_machine.push((machine.to_owned(), vec![(key.id, mark)])),
+            }
+        }
+        by_machine
     }
 
     /// Session `session` of `machine`'s agents, as of the last rebuild;
@@ -222,9 +247,15 @@ impl Sessions {
         self.workspaces.take_unasked(&MachineId::from(machine))
     }
 
-    /// Asks about every folder of `machine` again, as on each connection.
-    pub(crate) fn ask_anew(&mut self, machine: &str) {
-        self.workspaces.ask_anew(&MachineId::from(machine));
+    /// Takes a connection to `machine`, whose daemon's hello named it
+    /// `daemon` (none before rho 3.16), as rho-ui's desktop does on each:
+    /// a session another machine's sessions started folds under its
+    /// starter by the daemon that one names, and every folder of `machine`
+    /// is asked about again.
+    pub(crate) fn connected(&mut self, machine: &str, daemon: Option<&DaemonId>) {
+        let machine = MachineId::from(machine);
+        self.list.set_daemon(&machine, daemon);
+        self.workspaces.ask_anew(&machine);
     }
 
     /// Names `machine`'s `folders` by their projects, as its daemon read
