@@ -1,0 +1,8 @@
+/target
+.DS_Store
+# Written by scripts/build-xcframework.sh.
+/apple/RhoMobileCore/RhoMobileCore.xcframework
+/apple/RhoMobileCore/Sources/RhoMobileCore/RhoMobileCore.swift
+xcuserdata/
+# A developer's signing team (apple/Local.xcconfig.example).
+/apple/Local.xcconfig

@@ -1,0 +1,112 @@
+# The Xcode project, apple/Rho.xcodeproj, is generated from this spec by
+# XcodeGen (`xcodegen generate --spec apple/project.yml`), so its settings
+# are reviewable here and the .pbxproj never conflicts in a merge. The
+# generated project is checked in, for opening without XcodeGen.
+name: Rho
+options:
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "27.0"
+  createIntermediateGroups: true
+# DEVELOPMENT_TEAM and RHO_BUNDLE_ID_PREFIX come from here, out of the
+# untracked Local.xcconfig, so a regenerated project keeps them: no settings
+# below may set them, since they override this file. The file sits in a
+# folder because XcodeGen 2.49, with createIntermediateGroups, leaves a file
+# at this spec's root out of the project's groups.
+configFiles:
+  Debug: Config/Signing.xcconfig
+  Release: Config/Signing.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    CODE_SIGN_STYLE: Automatic
+packages:
+  RhoMobileCore:
+    path: RhoMobileCore
+targets:
+  Rho:
+    type: application
+    platform: iOS
+    # Resources holds the app icon and privacy manifest, apart from the
+    # screens' code. The icon, AppIcon.icon, is an Icon Composer document
+    # (layers, glass and appearances): edit it in Icon Composer.
+    sources: [Rho/Sources, Rho/Resources]
+    dependencies:
+      - package: RhoMobileCore
+    preBuildScripts:
+      # A core built with --test-support carries FakeMachine, which no build
+      # the app ships may (AGENTS.md); both builds write the same package.
+      - name: Refuse a test-support core in Release
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(SRCROOT)/RhoMobileCore/Sources/RhoMobileCore/RhoMobileCore.swift
+        script: |
+          if [ "$CONFIGURATION" = Release ] && grep -q 'class FakeMachine' "$SCRIPT_INPUT_FILE_0"; then
+            echo "error: the RhoMobileCore package was built with --test-support; run scripts/build-xcframework.sh"
+            exit 1
+          fi
+    settings:
+      base:
+        PRODUCT_NAME: rho
+        PRODUCT_BUNDLE_IDENTIFIER: $(RHO_BUNDLE_ID_PREFIX).rho
+        # A Simulator build signs to run locally, which needs no team:
+        # unsigned, the app's Keychain calls fail, and pairing keeps the
+        # token there.
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+        INFOPLIST_KEY_CFBundleDisplayName: rho
+        # The pairing screen scans a machine's QR code.
+        INFOPLIST_KEY_NSCameraUsageDescription: Scan a machine's pairing code.
+        # A bridge on a VPN's address (Tailscale's or NetBird's 100.64/10)
+        # may count as the local network, which iOS asks before the app
+        # reaches.
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Reach the rho bridges on your machines.
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        # The app's only encryption is TLS to a bridge (rustls on ring) and
+        # the Keychain: standard algorithms, which need no export
+        # documentation outside France's App Store, so TestFlight asks
+        # nothing per build. Answer again before the App Store in France.
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        TARGETED_DEVICE_FAMILY: "1"
+        # TestFlight builds take the workflow's run number instead
+        # (.github/workflows/testflight.yml).
+        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.1.0"
+  # The core through its Swift bindings, without the app: no host app, so
+  # the app never launches for them.
+  RhoTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [RhoTests]
+    dependencies:
+      - package: RhoMobileCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(RHO_BUNDLE_ID_PREFIX).rho.tests
+        GENERATE_INFOPLIST_FILE: YES
+  # The ordinary app, driven as the user drives it. The runner starts the
+  # fake machine (FakeMachine, a --test-support core) on 127.0.0.1, and the
+  # app reaches it over a real socket.
+  RhoUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [RhoUITests]
+    dependencies:
+      - target: Rho
+      - package: RhoMobileCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(RHO_BUNDLE_ID_PREFIX).rho.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Rho
+schemes:
+  Rho:
+    build:
+      targets:
+        Rho: all
+        RhoTests: [test]
+        RhoUITests: [test]
+    test:
+      targets: [RhoTests, RhoUITests]

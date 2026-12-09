@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Checks an archive of the app for what App Store Connect's validation looks
+# for, and prints the app's bundle ID, version and build as key=value lines
+# (.github/workflows/testflight.yml writes them to its outputs).
+#
+#   scripts/check-archive.sh <path/to/Rho.xcarchive> <expected build number>
+set -euo pipefail
+
+archive=$1
+build=$2
+app="$archive/Products/$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:ApplicationPath' "$archive/Info.plist")"
+failed=0
+fail() {
+  echo "::error::$1" >&2
+  failed=1
+}
+info() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Info.plist" 2>/dev/null || echo "(missing)"; }
+expect() {
+  actual=$(info "$1")
+  [ "$actual" = "$2" ] || fail "Info.plist $1 is $actual, not $2"
+}
+
+expect CFBundleVersion "$build"
+expect ITSAppUsesNonExemptEncryption false
+expect CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName AppIcon
+assets=$(xcrun assetutil --info "$app/Assets.car") ||
+  fail "the app has no readable Assets.car (was AppIcon.icon compiled?)"
+grep -Eq '"PixelHeight" *: *1024' <<< "$assets" ||
+  fail "Assets.car has no 1024 px app icon"
+# The layered Liquid Glass icon, compiled from apple/Rho/Resources/AppIcon.icon.
+grep -Eq '"AssetType" *: *"IconImageStack"' <<< "$assets" ||
+  fail "Assets.car has no layered app icon (AppIcon.icon)"
+
+# Apple's required-reason APIs: each one the binary links (a C function, a
+# Foundation constant, or an Objective-C selector it sends) needs its
+# category in the privacy manifest, or App Store Connect flags the upload
+# (ITMS-91053).
+manifest="$app/PrivacyInfo.xcprivacy"
+if [ -f "$manifest" ]; then
+  binary="$app/$(info CFBundleExecutable)"
+  [ -f "$binary" ] || { fail "the app has no executable at $binary"; exit 1; }
+  symbols=$(nm -u "$binary")
+  selectors=$(otool -v -s __TEXT __objc_methname "$binary" | awk '{ print $NF }')
+  linked=$symbols$'\n'$selectors
+  declared=$(plutil -convert json -o - "$manifest")
+  needs() {
+    status=0
+    calls=$(grep -E "$2" <<< "$linked") || status=$?
+    [ "$status" != 1 ] || return 0
+    [ "$status" = 0 ] || { fail "bad pattern for $1: $2"; return 0; }
+    calls=$(paste -sd, - <<< "$calls")
+    grep -q "NSPrivacyAccessedAPICategory$1\"" <<< "$declared" ||
+      fail "the app calls $calls, which its privacy manifest must declare under $1"
+  }
+  needs FileTimestamp '^_(stat|fstat|fstatat|lstat|getattrlist|getattrlistbulk|fgetattrlist|getattrlistat|NSFile(Creation|Modification)Date|NSURL(Creation|ContentModification|ContentAccess|AttributeModification)DateKey)$'
+  needs SystemBootTime '^(_mach_absolute_time|systemUptime)$'
+  needs DiskSpace '^_(statfs|statvfs|fstatfs|fstatvfs|NSFileSystem(Free)?Size|NSURLVolume(AvailableCapacity[A-Za-z]*|TotalCapacity)Key)$'
+  needs ActiveKeyboards '^activeInputModes$'
+  needs UserDefaults 'NSUserDefaults|10Foundation12UserDefaults'
+else
+  fail "the app has no privacy manifest"
+fi
+
+[ "$failed" = 0 ] || exit 1
+echo "bundle-id=$(info CFBundleIdentifier)"
+echo "version=$(info CFBundleShortVersionString)"
+echo "build=$(info CFBundleVersion)"

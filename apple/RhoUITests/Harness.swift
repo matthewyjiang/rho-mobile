@@ -1,0 +1,131 @@
+import RhoMobileCore
+import XCTest
+
+/// What the UI tests share: the ordinary app, launched as the user opens
+/// it, and rho-ui-core's fake daemon behind its fake bridge, which this
+/// runner starts on 127.0.0.1 (`FakeMachine`, only in a `--test-support`
+/// build of the XCFramework), so the app reaches it over a real socket, as
+/// it reaches a machine on the tailnet.
+@MainActor
+extension XCTestCase {
+    /// How long the app gets to pair, connect, or show what a test waits
+    /// for.
+    var wait: TimeInterval { 20 }
+
+    /// Runs `body` with a fake machine, which lasts until `body` ends: the
+    /// app may reach it after the test's last use of it.
+    func withFakeMachine(_ body: (FakeMachine) -> Void) {
+        let fake = FakeMachine.start()
+        withExtendedLifetime(fake) { body(fake) }
+    }
+
+    func launch(forgetting: Bool) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = forgetting ? ["-forget-machines", "YES"] : []
+        app.launch()
+        return app
+    }
+
+    func relaunch(_ app: XCUIApplication) {
+        app.launchArguments = []
+        app.launch()
+    }
+
+    /// Opens Pair from the empty session list, pastes `pairing` into it
+    /// with the paste button, as a user would, and pairs once the paste
+    /// landed.
+    func pair(_ app: XCUIApplication, _ pairing: String) {
+        let open = app.buttons["Pair a machine"]
+        XCTAssertTrue(open.waitForExistence(timeout: wait), "nothing is paired")
+        open.tap()
+        let field = app.textFields["Pairing code"]
+        XCTAssertTrue(field.waitForExistence(timeout: wait), "the pairing sheet")
+        UIPasteboard.general.string = pairing
+        app.buttons["Paste"].tap()
+        let pair = app.buttons["Pair"]
+        XCTAssertTrue(pair.wait(for: \.isEnabled, toEqual: true, timeout: wait), "the pasted string")
+        pair.tap()
+    }
+
+    /// Waits for the pairing sheet to go, if it showed: a tap while it
+    /// slides away lands on nothing.
+    func pairingClosed(_ app: XCUIApplication) {
+        let sheet = app.navigationBars["Pair a machine"]
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: wait), "the pairing sheet closed")
+    }
+
+    /// Opens machine `label`, from the session list.
+    func openMachine(_ app: XCUIApplication, _ label: String) {
+        pairingClosed(app)
+        let machines = app.buttons["Machines"]
+        XCTAssertTrue(machines.waitForExistence(timeout: wait), "the session list")
+        machines.tap()
+        let row = app.staticTexts[label]
+        XCTAssertTrue(row.waitForExistence(timeout: wait), "\(label) is listed: \(app.debugDescription)")
+        row.tap()
+    }
+
+    /// The open machine's status says Connected.
+    func expectConnected(_ app: XCUIApplication) {
+        let connected = app.staticTexts["Status, Connected"]
+        XCTAssertTrue(connected.waitForExistence(timeout: wait), "connected: \(app.debugDescription)")
+    }
+
+    /// Waits for `condition`, which the fake machine answers, to hold.
+    func eventually(_ what: String, _ condition: () -> Bool) {
+        let deadline = Date.now.addingTimeInterval(wait)
+        while !condition() {
+            guard Date.now < deadline else { return XCTFail("timed out waiting: \(what)") }
+            RunLoop.current.run(until: .now.addingTimeInterval(0.1))
+        }
+    }
+
+    /// Launches the app, pairs it with `fake`, and opens session "first"
+    /// (`s1`) once it is followed.
+    func follow(_ fake: FakeMachine) -> XCUIApplication {
+        let app = launch(forgetting: true)
+        pair(app, fake.pairing(name: "devbox"))
+        openSession(app, titled: "first")
+        eventually("the session is followed") { fake.followers(session: "s1") == 1 }
+        return app
+    }
+
+    /// Opens the session titled `title` from the session list, opening the
+    /// Settled shelf if it is there: the fake daemon's sessions have been
+    /// quiet since January, so they settled on their own.
+    func openSession(_ app: XCUIApplication, titled title: String) {
+        pairingClosed(app)
+        let settled = app.buttons["shelf-settled"]
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+        eventually("\(title) or the Settled shelf is listed") { row.exists || settled.exists }
+        if !row.exists { settled.tap() }
+        XCTAssertTrue(row.waitForExistence(timeout: wait), "\(title) is listed: \(app.debugDescription)")
+        row.tap()
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: wait), "the session opened")
+    }
+
+    /// Types `text` into `field` once it has the keyboard: focus lands a
+    /// moment after the tap or the button that gives it, and `typeText`
+    /// fails before then.
+    func typeText(_ text: String, into field: XCUIElement) {
+        XCTAssertTrue(field.wait(for: \.hasKeyboardFocus, toEqual: true, timeout: wait), "the keyboard is in \(field)")
+        field.typeText(text)
+    }
+
+    /// Types `text` in the composer and sends it.
+    func send(_ app: XCUIApplication, _ text: String) {
+        let composer = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: wait), "the composer")
+        composer.tap()
+        typeText(text, into: composer)
+        let send = app.buttons["Send"]
+        XCTAssertTrue(send.isEnabled, "connected, it sends")
+        send.tap()
+    }
+}
+
+extension XCUIElement {
+    /// Whether the keyboard types into this element. XCUIElement answers it
+    /// only by key: its public `hasFocus` is the focus engine's, on tvOS.
+    var hasKeyboardFocus: Bool { value(forKey: "hasKeyboardFocus") as? Bool ?? false }
+}

@@ -1,0 +1,68 @@
+import RhoMobileCore
+import XCTest
+
+/// Pairing as the user pairs, in the ordinary app, with a fake machine's
+/// pairing string (`Harness.swift`). The camera can't run in the
+/// Simulator: a scanned code goes to the same `pair` a typed one does.
+@MainActor
+final class PairingUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+        executionTimeAllowance = 180
+    }
+
+    /// A one-time code pairs this device, and the machine connects; after a
+    /// relaunch it connects again with the token from the Keychain; Remove
+    /// forgets it, for good.
+    func testACodePairsReconnectsAfterARelaunchAndRemoves() {
+        withFakeMachine { fake in
+            let app = launch(forgetting: true)
+            pair(app, fake.pairingCode(name: "devbox"))
+            openMachine(app, "devbox")
+            expectConnected(app)
+            XCTAssertEqual(fake.paired().map(\.platform), ["ios"], "the bridge paired this device")
+
+            app.terminate()
+            relaunch(app)
+            openMachine(app, "devbox")
+            expectConnected(app)
+
+            app.buttons["Remove"].firstMatch.tap()
+            let confirm = app.sheets["Remove devbox?"].buttons["Remove"]
+            XCTAssertTrue(confirm.waitForExistence(timeout: wait), "Remove asks first")
+            confirm.tap()
+            XCTAssertTrue(app.staticTexts["No machines"].waitForExistence(timeout: wait), "the machine is gone")
+
+            app.terminate()
+            relaunch(app)
+            XCTAssertTrue(app.staticTexts["No machines"].waitForExistence(timeout: wait), "and stays gone")
+        }
+    }
+
+    /// A version-1 string, as `rho daemon bridge pair` prints it, pasted
+    /// with the paste button, pairs with the token it carries.
+    func testAPastedVersion1StringPairs() {
+        withFakeMachine { fake in
+            let app = launch(forgetting: true)
+            pair(app, fake.pairing(name: "devbox"))
+            openMachine(app, "devbox")
+            expectConnected(app)
+            XCTAssertTrue(fake.paired().isEmpty, "nothing redeemed")
+        }
+    }
+
+    /// An expired code says so, and the sheet stays up.
+    func testAnExpiredCodeSaysSo() {
+        withFakeMachine { fake in
+            let code = fake.pairingCode(name: "devbox")
+            fake.expireCodes()
+            let app = launch(forgetting: true)
+            pair(app, code)
+            XCTAssertTrue(
+                app.staticTexts["This code expired. Make a new one."].waitForExistence(timeout: wait),
+                "the refusal shows"
+            )
+            XCTAssertTrue(app.navigationBars["Pair a machine"].exists, "the sheet stays up")
+        }
+    }
+}

@@ -1,0 +1,61 @@
+//! The rho app's Rust core: one [`Client`] over rho-ui-core, built with the
+//! bridge transport alone, for the iOS app now and the Android app later.
+//!
+//! The app pairs with a machine by its pairing string ([`pair`]),
+//! connects to each machine's WebSocket bridge with the token it keeps,
+//! reads one stream of events ([`Client::next_event`]), and acts with
+//! plain async methods, among them listing, pairing and revoking each
+//! machine's devices ([`Client::devices`]). Every type here is owned and
+//! `Send + Sync`, and binds to Swift through UniFFI's proc macros: the
+//! [`Client`] and [`PromptKey`] as objects, the rest as records and enums.
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+mod client;
+mod devices;
+mod event;
+mod link;
+mod pairing;
+mod session_list;
+mod snapshot;
+#[cfg(feature = "test-support")]
+mod testing;
+mod timeline;
+mod transcript;
+mod words;
+
+pub use client::{Client, InputReply, Machine, PromptKey};
+pub use devices::{PairedDevice, PairedDevices, PairingCode};
+pub use event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume};
+pub use pairing::{pair, PairFailure, PairedMachine};
+/// rho-ui-core's own, which the app sees as they are (`event.rs`,
+/// `session_list.rs`, `timeline.rs`).
+pub use rho_ui_core::{
+    session_list::{shelf::Shelf, StreamKind},
+    BridgeRefusal, CertificateProblem, ChildRole, ConnectionFailure, KeychainError, Lead,
+    OutputKind, RestartCost, RetryReason, Summary, ToolFact, ToolKind,
+};
+pub use session_list::{
+    AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart, ListFold, ListItem, ListLine,
+    ListRow, ListSection, ListToggle, Mark, MarkKind, SectionHeader, SessionListing, SessionMove,
+    Snooze,
+};
+pub use snapshot::{
+    InputForm, InputOption, InputPrompt, OptionKind, QuestionOption, QuestionPrompt, TextBox,
+};
+#[cfg(feature = "test-support")]
+pub use testing::{FakeDevice, FakeMachine};
+pub use timeline::{
+    running_text, took_text, BadEnding, DeferredOutput, FileDiff, RowSpan, RunningTurn, SearchLine,
+    SessionTimeline, TextRange, TimelineChange, TimelineRow, ToolBody, ToolState, ToolStep, Turn,
+    TurnDelay, TurnState, WorkRow, WorkStep,
+};
+pub use words::certificate_words;
+
+/// `mutex`'s value, even after a panic elsewhere left it poisoned: each
+/// holder leaves it whole.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+uniffi::setup_scaffolding!();

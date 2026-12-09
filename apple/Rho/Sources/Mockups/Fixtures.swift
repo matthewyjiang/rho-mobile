@@ -1,0 +1,411 @@
+#if DEBUG
+import Foundation
+import RhoMobileCore
+
+/// The data the mockups show: what `Client` events would leave in the
+/// store, written by hand.
+enum Fixtures {
+    /// One fixed clock, so every shot says the same ages.
+    static let now = Date(timeIntervalSince1970: 1_796_550_000)
+    static let t = Int64(now.timeIntervalSince1970)
+
+    static let workstation = "workstation"
+    static let devbox = "devbox"
+
+    static let machines = [
+        MachineSummary(id: workstation, label: "workstation", address: "wss://workstation.tail1234.ts.net/ws", state: .connected, canPush: true, pushOn: true),
+        MachineSummary(id: devbox, label: "devbox", address: "ws://100.75.54.239:8767/ws", state: .connected, canPush: true),
+    ]
+
+    static let flaky = SessionKey(machine: workstation, id: "s-flaky")
+    static let blog = SessionKey(machine: devbox, id: "s-blog")
+    static let tally = SessionKey(machine: workstation, id: "s-tally")
+    static let tool = SessionKey(machine: workstation, id: "s-tool")
+
+    // MARK: Timelines
+
+    /// A finished turn and a running one: the fix, its test, and the
+    /// tests running.
+    static let tallyRunning = timeline(tallyTesting, state: .running, since: 31, took: [tallyTook[0]])
+
+    /// The same, waiting to ask the provider again.
+    static let tallyRetrying = timeline(
+        tallyTesting, state: .running, since: 31,
+        delay: .retrying(reason: .rateLimit, until: Date(timeIntervalSince1970: TimeInterval(t + 12))),
+        took: [tallyTook[0]]
+    )
+
+    /// The tally rows while its tests run.
+    private static let tallyTesting = tallyRows + [tallyEdits(tests: tool(
+        "cargo test -p tally", .execute, status: .running,
+        body: .text(text: "   Compiling tally v0.3.1\n    Finished test profile in 2.31s\n     Running tests/top.rs")
+    ))]
+
+    /// The same, finished: the tests passed and the reply is in.
+    static let tallyDone = timeline(
+        tallyRows + [
+            tallyEdits(tests: tool("cargo test -p tally", .execute, body: .text(text: "running 7 tests\ntest breaks_ties_alphabetically ... ok\ntest keeps_the_first_words_of_a_cut_tie ... ok\n\ntest result: ok. 7 passed; 0 failed"))),
+            agent("Words with the same count now come out in alphabetical order, so `tally --top 5 notes.md` prints the same thing every run.\n\n**The test** is `breaks_ties_alphabetically`. It also checks that when the `--top N` cut-off falls inside a tie, the alphabetically first words are kept. All 7 tests pass."),
+        ],
+        state: .idle,
+        took: tallyTook
+    )
+
+    /// How long the tally turns worked, by the daemon's times.
+    static let tallyTook: [TimeInterval?] = [8.4, 39]
+
+    /// The tally rows up to its last work row.
+    private static let tallyRows: [TimelineRow] = [
+        user("What does `tally --top 5` do when words tie?"),
+        work("Read 1 file and searched code 1 time", lead: .tool(.read), [
+            tool("read_file(src/count.rs)", .read, facts: [.stat("64 lines")]),
+            tool("grep(sort_by, src)", .search, facts: [.stat("1 match")], body: .search(lines: [
+                .file(path: "src/count.rs"),
+                .hit(line: 41, text: "words.sort_by(|a, b| b.1.cmp(&a.1));", matches: [TextRange(start: 6, end: 13)]),
+            ])),
+        ]),
+        agent("They come out in whatever order the `HashMap` holding the counts iterates in, which changes from run to run: the sort compares counts alone."),
+        user("Make ties alphabetical and add a test."),
+        work("Read 1 file", lead: .tool(.read), [
+            thought("Sorting ties", "**Sorting ties**\n\nSorting by (count desc, word asc) makes the order total, so the `HashMap`'s order stops mattering."),
+            tool("read_file(src/count.rs:30-60)", .read, facts: [.stat("31 lines")], body: .code(language: "rs", text: topFn)),
+        ]),
+        agent("The sort now compares count (highest first), then the word:\n\n```rust\nwords.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));\n```\n\nNow the test."),
+    ]
+
+    /// The tally's last work row: two edits, then `tests`.
+    private static func tallyEdits(tests: WorkStep) -> TimelineRow {
+        work("Made 2 edits and ran 1 command", lead: .tool(.edit), [
+            tool("str_replace(src/count.rs)", .edit, facts: [.changed(added: 1, removed: 1)], diffs: [sortDiff]),
+            tool("write(tests/top.rs)", .edit, facts: [.changed(added: 24, removed: 0)], body: .code(language: "rs", text: tieTest)),
+            tests,
+        ])
+    }
+
+    static let topFn = """
+    pub fn top(counts: &HashMap<String, usize>, n: usize) -> Vec<(&str, usize)> {
+        let mut words: Vec<_> = counts.iter().map(|(w, c)| (w.as_str(), *c)).collect();
+        words.sort_by(|a, b| b.1.cmp(&a.1));
+        words.truncate(n);
+        words
+    }
+    """
+
+    static let sortDiff = FileDiff(path: "src/count.rs", patch: """
+    @@ -40,3 +40,3 @@
+         let mut words: Vec<_> = counts.iter().map(|(w, c)| (w.as_str(), *c)).collect();
+    -    words.sort_by(|a, b| b.1.cmp(&a.1));
+    +    words.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+         words.truncate(n);
+    """)
+
+    static let tieTest = """
+    #[test]
+    fn breaks_ties_alphabetically() {
+        let counts = counts(&[("pear", 2), ("apple", 2), ("fig", 3)]);
+        assert_eq!(top(&counts, 2), [("fig", 3), ("apple", 2)]);
+    }
+    """
+
+    static let approval = InputPrompt(
+        id: 7,
+        title: "Run `cargo test -p rho-ui-core reconnect`?",
+        description: nil,
+        form: .choices(
+            choices: [
+                InputOption(id: "allow-once", label: "Allow once", kind: .accept),
+                InputOption(id: "allow-session", label: "Allow for this session", kind: .other),
+                InputOption(id: "deny", label: "Deny", kind: .reject),
+            ],
+            text: TextBox(hint: "Reason to deny (optional)", enter: "deny"),
+            plan: false
+        ),
+        forPerson: true
+    )
+
+    /// An approval of a long command, as agents write heredocs: the title
+    /// quotes it whole.
+    static let longApproval = InputPrompt(
+        id: 10,
+        title: """
+        Run `python3 - <<'EOF'
+        import json, pathlib
+        runs = [json.loads(line) for line in pathlib.Path("target/nextest/ci.jsonl").read_text().splitlines()]
+        flaky = [r for r in runs if r["name"].endswith("redials_after_a_stall") and r["status"] == "fail"]
+        print(len(flaky), "of", len(runs), "runs failed")
+        for r in flaky[:5]:
+            print(r["duration"], r["stdout"][-200:])
+        EOF`?
+        """,
+        description: nil,
+        form: approval.form,
+        forPerson: true
+    )
+
+    /// A plan approval, as rho-ui-core makes one: an answer per mode, Keep
+    /// planning, and feedback that goes with either.
+    static let planApproval = InputPrompt(
+        id: 8,
+        title: "Carry out this plan?",
+        description: """
+        The test waits a fixed 5 s for the stall, but the heartbeat declares one 7 s after the last frame, so a slow runner ends the wait first.
+
+        1. In `daemon/tests.rs`, wait on the `Stalled` event instead of the clock, with a 30 s ceiling so a real hang still fails.
+        2. Drop the `sleep(5s)` and the retry loop around it.
+        3. Run `cargo test -p rho-ui-core redials_after_a_stall` 50 times in a row.
+        4. If any run fails, stop and report the seed and the log; otherwise run the whole `daemon` suite once.
+        """,
+        form: .choices(
+            choices: [
+                InputOption(id: "approve-auto", label: "Approve in Auto", kind: .other),
+                InputOption(id: "approve-allow_edits", label: "Approve in Allow edits", kind: .other),
+                InputOption(id: "keep-planning", label: "Keep planning", kind: .reject),
+            ],
+            text: TextBox(hint: "Feedback (optional)", enter: nil),
+            plan: true
+        ),
+        forPerson: true
+    )
+
+    /// A secret, as rho-ui-core words one: where it goes is the
+    /// description.
+    static let secret = InputPrompt(
+        id: 9,
+        title: "Secret GITHUB_TOKEN for github",
+        description: "GITHUB_TOKEN goes to the process github-mcp-server stdio",
+        form: .secret(name: "GITHUB_TOKEN", reason: "To read the open issues on `rho-ui`."),
+        forPerson: true
+    )
+
+    static let flakyAsking = timeline(
+        [
+            user("`redials_after_a_stall` fails about one run in ten on CI. Find out why and fix it."),
+            work("Ran 1 command, read 2 files, and performed 1 other action", lead: .tool(.execute), [
+                tool("grep(fn redials_after_a_stall, crates)", .search, facts: [.stat("1 match")]),
+                tool("read_file(crates/rho-ui-core/src/daemon/tests.rs:400-470)", .read, facts: [.stat("71 lines")]),
+                tool("read_file(crates/rho-ui-core/src/daemon/heartbeat.rs)", .read, facts: [.stat("212 lines")]),
+                tool("git log --oneline -3 -- crates/rho-ui-core/src/daemon", .execute, body: .text(text: "4be21c0 fix(core): declare a stall 5 s after the probe\n91a7d3e feat(core): probe a quiet bridge\n0c1f8aa test(core): redial after a stall")),
+            ]),
+            agent("The test waits a fixed 5 s for the stall, but the heartbeat probes after 2 s of quiet and declares a stall 5 s after that, so on a slow runner the wait ends a moment before the stall. I'll wait on the `Stalled` event instead of the clock, then run the test."),
+            work("Made 1 edit and ran 1 command", lead: .tool(.edit), [
+                tool("str_replace(crates/rho-ui-core/src/daemon/tests.rs)", .edit, facts: [.changed(added: 3, removed: 2)]),
+                tool("cargo test -p rho-ui-core reconnect", .execute, status: .pending),
+            ]),
+        ],
+        inputs: [approval],
+        state: .needsYou,
+        since: 95
+    )
+
+    static let readingTime = QuestionPrompt(
+        id: "place", prompt: "Where should the reading time go?", header: "Reading time", help: nil,
+        choices: [
+            QuestionOption(value: "under", label: "Under the title", description: "On its own line, in the muted color."),
+            QuestionOption(value: "date", label: "After the date", description: "“Dec 6 · 4 min read”"),
+            QuestionOption(value: "none", label: "Only on the post page", description: nil),
+        ],
+        multiple: false, takesText: true, required: true, suggested: ["date"]
+    )
+
+    static let blogQuestions = InputPrompt(id: 3, title: "Questions for you", description: nil, form: .questions(reason: nil, questions: [readingTime]), forPerson: true)
+
+    static let blogAsking = timeline(
+        [
+            user("Add estimated reading time to post titles."),
+            work("Searched code 1 time", lead: .tool(.search), [
+                tool("glob(templates/*.html)", .search, facts: [.stat("3 files")], body: .search(lines: [
+                    .file(path: "templates/base.html"), .file(path: "templates/index.html"), .file(path: "templates/post.html"),
+                ])),
+            ]),
+            agent("Reading time is words / 220, rounded up. Before I change the templates, one question."),
+        ],
+        inputs: [blogQuestions],
+        state: .needsYou,
+        since: 40
+    )
+
+    static let toolQuestions = [
+        QuestionPrompt(
+            id: "language", prompt: "Which language should the tool use?", header: "Set up the tool", help: nil,
+            choices: [
+                QuestionOption(value: "rust", label: "Rust", description: "What the rest of the repo is written in, so it shares the lints, the build and the release."),
+                QuestionOption(value: "go", label: "Go", description: "Quicker to build."),
+            ],
+            multiple: false, takesText: true, required: true, suggested: ["rust"]
+        ),
+        QuestionPrompt(
+            id: "checks", prompt: "Which checks should CI run?", header: nil, help: "Each runs on every push.",
+            choices: [
+                QuestionOption(value: "fmt", label: "Format", description: nil),
+                QuestionOption(value: "clippy", label: "Lints", description: nil),
+                QuestionOption(value: "test", label: "Tests", description: nil),
+                QuestionOption(value: "docs", label: "Docs build", description: nil),
+            ],
+            multiple: true, takesText: false, required: false, suggested: ["fmt", "clippy", "test"]
+        ),
+    ]
+
+    static let toolQuestionsInput = InputPrompt(id: 1, title: "Questions for you", description: nil, form: .questions(reason: nil, questions: toolQuestions), forPerson: true)
+
+    static let toolAsking = timeline(
+        [
+            user("Set up the new tool: a CLI that reads our logs and prints the slowest requests."),
+            agent("Two things to settle before I scaffold it."),
+        ],
+        inputs: [toolQuestionsInput],
+        state: .needsYou,
+        since: 12
+    )
+
+    static let timelines: [SessionKey: SessionTimeline] = [
+        tally: tallyRunning,
+        flaky: flakyAsking,
+        blog: blogAsking,
+        tool: toolAsking,
+    ]
+
+    static func devices() -> [String: DeviceList] {
+        let day: Int64 = 86_400
+        return [workstation: DeviceList(devices: [
+            PairedDevice(name: "iPhone", platform: "ios", pairedAt: t - day * 3, lastSeen: t, connected: true, thisDevice: true),
+            PairedDevice(name: "macbook", platform: "macos", pairedAt: t - day * 40, lastSeen: t - 120, connected: true, thisDevice: false),
+            PairedDevice(name: "old-ipad", platform: "ipados", pairedAt: t - day * 90, lastSeen: t - day * 12, connected: false, thisDevice: false),
+            // A token `rho daemon bridge setup` made, by a rho before pairing dates.
+            PairedDevice(name: "rho-ui", platform: nil, pairedAt: nil, lastSeen: nil, connected: false, thisDevice: false),
+        ])]
+    }
+
+    static func pairing() -> PairingCode {
+        PairingCode(
+            pairing: "rho_pair_2_eyJ1cmwiOiJ3c3M6Ly93b3Jrc3RhdGlvbi50YWlsMTIzNC50cy5uZXQvd3MiLCJjb2RlIjoiN2ZRMnhLOWJMcVoxVjNtTnI4VHdBQSIsIm5hbWUiOiJ3b3Jrc3RhdGlvbiJ9",
+            expiresAt: t + 598
+        )
+    }
+
+    /// The store with everything in it.
+    @MainActor static func store() -> Store {
+        Store(
+            machines: machines,
+            list: list(),
+            timelines: timelines,
+            devices: devices(),
+            agents: agents(),
+            clock: now
+        )
+    }
+}
+
+// MARK: Building timelines
+
+extension Fixtures {
+    /// How a fixture's turn stands: the core's `TurnState`, whose running
+    /// turn `timeline` works out.
+    enum Turning {
+        case idle, running, needsYou
+    }
+
+    /// A timeline of `rows`, numbered as the daemon's entries would be,
+    /// with the turns rho-ui-core's `Timeline` finds in them: a turn from
+    /// each prompt, whose working runs through its last work row, and which
+    /// took as long as `took` says, by turn. `since` is how many seconds
+    /// ago the running turn began, and `delay` what holds it up.
+    static func timeline(
+        _ rows: [TimelineRow], inputs: [InputPrompt] = [], state turning: Turning, since: Int64? = nil,
+        delay: TurnDelay? = nil, took: [TimeInterval?] = []
+    ) -> SessionTimeline {
+        let rows = numbered(rows)
+        let prompts = rows.indices.filter { if case .user = rows[$0] { true } else { false } }
+        let turns = prompts.enumerated().map { n, prompt in
+            let end = n + 1 < prompts.count ? prompts[n + 1] : rows.count
+            let lastWork = (prompt + 1 ..< end).last { if case .work = rows[$0] { true } else { false } }
+            return Turn(
+                rows: RowSpan(start: UInt32(prompt), end: UInt32(end)),
+                working: lastWork.map { RowSpan(start: UInt32(prompt + 1), end: UInt32($0 + 1)) },
+                pinned: [],
+                took: n < took.count ? took[n] : nil
+            )
+        }
+        let runs = turning != .idle
+        precondition(runs == (since != nil) && (!runs || !turns.isEmpty), "a running turn, and only one, has a start")
+        let running = since.map {
+            RunningTurn(index: UInt32(turns.count - 1), since: Date(timeIntervalSince1970: TimeInterval(t - $0)), delay: delay)
+        }
+        let state: TurnState = switch (turning, running) {
+        case let (.running, turn?): .running(turn: turn)
+        case let (.needsYou, turn?): .needsYou(turn: turn)
+        default: .idle
+        }
+        return SessionTimeline(rows: rows, turns: turns, inputs: inputs, state: state)
+    }
+
+    /// `rows` with the entries they would start at: one per message, and
+    /// one per step of a work row.
+    private static func numbered(_ rows: [TimelineRow]) -> [TimelineRow] {
+        var next: UInt32 = 0
+        func take() -> UInt32 {
+            defer { next += 1 }
+            return next
+        }
+        return rows.map { row in
+            switch row {
+            case let .user(_, text):
+                return .user(entry: take(), text: text)
+            case let .agent(_, text):
+                return .agent(entry: take(), text: text)
+            case var .work(work):
+                work.entry = next
+                work.steps = work.steps.map { step in
+                    switch step {
+                    case let .thought(_, line, text):
+                        return .thought(entry: take(), line: line, text: text)
+                    case var .tool(tool):
+                        tool.entry = take()
+                        return .tool(tool)
+                    }
+                }
+                return .work(work)
+            case .notice, .compaction, .child, .wake, .surface:
+                preconditionFailure("the fixtures write messages and work alone")
+            }
+        }
+    }
+
+    /// A prompt, numbered by `timeline`.
+    static func user(_ text: String) -> TimelineRow { .user(entry: 0, text: text) }
+
+    /// A reply, numbered by `timeline`.
+    static func agent(_ text: String) -> TimelineRow { .agent(entry: 0, text: text) }
+
+    /// A thought, its line and its whole text.
+    static func thought(_ line: String, _ text: String) -> WorkStep { .thought(entry: 0, line: line, text: text) }
+
+    /// A work row, with the summary rho-ui-core's `summary` writes for
+    /// `steps`, and its `worst_ending`.
+    static func work(_ summary: String, lead: Lead?, _ steps: [WorkStep]) -> TimelineRow {
+        let statuses = steps.compactMap { if case let .tool(tool) = $0 { tool.status } else { nil } }
+        let worst: BadEnding? = statuses.contains(.failed) ? .failed : statuses.contains(.cancelled) ? .cancelled : nil
+        return .work(WorkRow(entry: 0, steps: steps, summary: Summary(text: summary, lead: lead), worstEnding: worst))
+    }
+
+    /// A tool call; a command's line cuts its label, so its details hold
+    /// the whole of it. It opens to anything it has, as rho-ui-core's
+    /// `has_details` says.
+    static func tool(
+        _ label: String, _ kind: ToolKind, status: ToolState = .done, facts: [ToolFact] = [],
+        body: ToolBody = .none, diffs: [FileDiff] = []
+    ) -> WorkStep {
+        let title = kind == .execute ? label : nil
+        let notes = facts.contains { fact in
+            switch fact {
+            case .note, .error: true
+            case .changed, .stat: false
+            }
+        }
+        return .tool(ToolStep(
+            entry: 0, line: label, title: title, lead: .tool(kind), status: status, facts: facts, body: body,
+            diffs: diffs, deferred: [], hasDetails: body != ToolBody.none || !diffs.isEmpty || title != nil || notes
+        ))
+    }
+}
+
+#endif

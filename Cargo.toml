@@ -1,0 +1,91 @@
+[workspace]
+members = ["crates/rho-mobile-core", "crates/uniffi-bindgen-swift"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/matthewyjiang/rho-mobile"
+publish = false
+# rho-ui-core's: rho-ui's workspace's rust-version.
+rust-version = "1.100"
+
+[workspace.dependencies]
+# rho-ui's GUI-free core, the bridge transport alone: no ssh, no daemon on
+# this machine, no OS keychain (the app keeps the token and hands it in)
+# and no LAN probe. Its features `ssh`, `local`, `keychain` and
+# `lan-trust` are all off.
+#
+# It tracks a branch, not a rev: Cargo.lock records the commit built, and
+# `scripts/track-rho-ui.sh` moves it to the branch's latest, as CI does on
+# every run.
+rho-ui-core = { git = "https://github.com/matthewyjiang/rho-ui", branch = "main", default-features = false }
+
+# The app's bindings: Swift now, Kotlin later, from proc macros (no UDL).
+# 0.33.0 is the release of 2026-11-25. `crates/uniffi-bindgen-swift` must
+# build the same version, as the bindings check the library's checksums.
+uniffi = "=0.33.0"
+
+# Lints from BeautifulRust's lints.toml, as rho-ui sets them. CI-strict form:
+#     cargo clippy --all-targets -- -D warnings
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+# Panics: return errors, and give every intentional panic a reason.
+unwrap_used = "warn"
+expect_used = "allow"
+panic_in_result_fn = "warn"
+missing_panics_doc = "warn"
+missing_errors_doc = "warn"
+missing_assert_message = "warn"
+
+# Suppressions must explain themselves.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+
+# Unsafe must be justified.
+undocumented_unsafe_blocks = "warn"
+multiple_unsafe_ops_per_block = "warn"
+
+# API shape.
+fn_params_excessive_bools = "warn"
+struct_excessive_bools = "warn"
+clone_on_ref_ptr = "warn"
+redundant_clone = "warn"
+rc_buffer = "warn"
+exhaustive_enums = "allow"
+
+# Idioms.
+string_add = "warn"
+wildcard_imports = "warn"
+
+# Output and debugging leftovers.
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+
+# Casts that silently lose information.
+as_conversions = "warn"
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+
+# Pedantic lints that are mostly noise in practice.
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+module_inception = "allow"
+enum_glob_use = "allow"
+
+# The static library the app links (`scripts/build-xcframework.sh`): small
+# over fast to build. Measured in the M2 PR.
+[profile.release]
+lto = "fat"
+codegen-units = 1

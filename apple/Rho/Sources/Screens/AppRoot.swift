@@ -1,0 +1,63 @@
+import RhoMobileCore
+import SwiftUI
+
+/// The app's top: one navigation stack from the session list.
+struct AppRoot: View {
+    /// The state the screen the app opens on starts in.
+    private let seed: Seed
+    /// That screen: the top of the opening stack, or nil for its root.
+    private let seeded: Route?
+    @State private var path: [Route]
+    @Environment(Store.self) private var store
+
+    init(path: [Route] = [], seed: Seed = Seed()) {
+        self.seed = seed
+        seeded = path.last
+        _path = State(initialValue: path)
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            let root = seeded == nil ? seed : Seed()
+            SessionListView(filter: root.machineFilter, pairing: root.pairing)
+                .navigationDestination(for: Route.self) { route in
+                    screen(route, seed: route == seeded ? seed : Seed())
+                }
+        }
+        // The sessions the stack shows are followed, however deep: one
+        // stays followed under a screen pushed over it.
+        .onChange(of: path, initial: true) {
+            store.follow(Set(path.compactMap(\.session)))
+        }
+        // A machine removed, or revoked here, takes its screens with it.
+        .onChange(of: store.machines.map(\.id)) { _, machines in
+            if let gone = path.firstIndex(where: { $0.machine.map { !machines.contains($0) } ?? false }) {
+                path.removeSubrange(gone...)
+            }
+        }
+        // Over the whole stack: the row that moved may be gone by then.
+        .alert(
+            "Couldn't move the session",
+            isPresented: Binding(get: { store.moveProblem != nil }, set: { if !$0 { store.moveProblem = nil } }),
+            presenting: store.moveProblem
+        ) { _ in
+            Button("OK") {}
+        } message: { problem in
+            Text(problem)
+        }
+        .tint(.rhoAccent)
+    }
+
+    @ViewBuilder private func screen(_ route: Route, seed: Seed) -> some View {
+        switch route {
+        case let .session(key):
+            SessionView(key: key, seed: seed)
+        case let .agents(key):
+            AgentsView(key: key, seed: seed)
+        case .machines: MachinesView(pairing: seed.pairing)
+        case let .machine(id): MachineView(id: id)
+        case let .devices(machine):
+            DevicesView(machine: machine, revoking: seed.revoking, pairing: seed.pairDevice)
+        }
+    }
+}

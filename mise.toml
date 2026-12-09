@@ -1,0 +1,5 @@
+[tools]
+# The Rust rho-ui pins (its mise.toml), since rho-mobile-core builds
+# rho-ui-core from source; its workspace's rust-version is 1.100.
+# The iOS targets: a device, and the Simulator on Apple silicon.
+rust = { version = "1.100.1", components = "clippy,rustfmt", targets = "aarch64-apple-ios,aarch64-apple-ios-sim" }
