@@ -83,6 +83,9 @@ struct StartView: View {
         var starting = false
         /// Why the last start failed, in rho's words.
         var problem: String?
+        /// Whether the keyboard is up on the prompt as the sheet opens:
+        /// the mockups'.
+        var composing = false
     }
 
     /// Takes the session started, before the sheet closes.
@@ -187,6 +190,10 @@ struct StartView: View {
             .navigationDestination(for: StartPage.self) { page($0) }
         }
         .interactiveDismissDisabled(setup.starting)
+        .onAppear {
+            // Focus can't start set; this is the mockups' keyboard.
+            if setup.composing { composing = true }
+        }
         .task(id: Reading(machine: setup.machine, try: reads)) { await load() }
         .onChange(of: setup.machine) { moved() }
         // A session's runtime picks its models.

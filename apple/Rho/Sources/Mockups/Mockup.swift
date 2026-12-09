@@ -111,6 +111,8 @@ struct Mockup: Identifiable {
     static let steps = Folds(open: worked.open.union([.row(edits.entry)]))
     /// A draft on its way.
     static let jsonFlag = "Now add a --json flag"
+    /// A draft of three lines: the composer grows, Send at its foot.
+    static let threeLines = "Now add a --json flag\nwith one object per tally\nand say so in the README"
 
     static let session = [
         Mockup(id: "04-session-streaming", path: [tally]),
@@ -122,6 +124,7 @@ struct Mockup: Identifiable {
             open: steps.open.union([.step(edits.steps[0].entry)])
         )), change: done),
         Mockup(id: "04-session-keyboard", path: [tally], seed: Seed(draft: jsonFlag, focusComposer: true), change: done),
+        Mockup(id: "04-session-lines", path: [tally], seed: Seed(draft: threeLines, focusComposer: true), change: done),
         // The keyboard up for nothing typed yet: Send greyed.
         Mockup(id: "04-session-composing", path: [tally], seed: Seed(focusComposer: true), change: done),
         // Opened, before the attach's replay is in.
@@ -289,6 +292,15 @@ extension Mockup {
             $0.runtime = .claudeCode
             $0.model = Fixtures.startChoices.runtimes[1].models[1]
             $0.prompt = fixFlake
+        })),
+        // The prompt being written, the keyboard up: one line, then three.
+        Mockup(id: "11-new-session-typing", seed: starting(with(newSession) {
+            $0.prompt = fixFlake
+            $0.composing = true
+        })),
+        Mockup(id: "11-new-session-lines", seed: starting(with(newSession) {
+            $0.prompt = threeLines
+            $0.composing = true
         })),
         Mockup(id: "11-new-session-projects", seed: starting(with(newSession) { $0.pages = [.projects] })),
         Mockup(id: "11-new-session-browse", seed: starting(with(newSession) {
