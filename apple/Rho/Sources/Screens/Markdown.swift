@@ -76,7 +76,9 @@ struct Markdown: View {
     /// The address `url` names if it is an image file on the session's
     /// machine; a web or app link opens as it did.
     private func imageLink(_ url: URL) -> String? {
-        guard url.scheme == nil || url.scheme == "file" else { return nil }
+        // One letter is a Windows drive, as rho-ui's `scheme` reads it,
+        // not a URL scheme.
+        guard url.scheme == nil || url.scheme == "file" || url.scheme?.count == 1 else { return nil }
         let formats: Set = ["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "tif", "tiff", "webp"]
         return formats.contains(url.pathExtension.lowercased()) ? url.absoluteString : nil
     }
