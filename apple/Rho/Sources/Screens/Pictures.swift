@@ -91,7 +91,10 @@ final class Pictures {
         if let name, !mentions.contains(where: { $0.key == key }) {
             mentions.append(Mention(key: key, name: name))
         }
-        if let shown = thumbnails.object(forKey: KeyBox(key)) { return .shown(shown.thumbnail) }
+        if let shown = thumbnails.object(forKey: KeyBox(key)) {
+            outcomes[key] = .shown
+            return .shown(shown.thumbnail)
+        }
         switch outcomes[key] {
         case let .refused(why)?: return .refused(why)
         case let .unread(why)?: return .unread(why)
