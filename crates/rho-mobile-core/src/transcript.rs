@@ -41,7 +41,15 @@ pub(crate) struct Transcript {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Changed {
     rows: usize,
+    truncated: Option<usize>,
     turns: usize,
+}
+
+/// What placing the entries changed: the first row, and the first entry
+/// cut back, if entries went or moved.
+struct RowsChange {
+    row: Option<usize>,
+    truncated: Option<usize>,
 }
 
 impl Transcript {
@@ -75,12 +83,12 @@ impl Transcript {
     /// `now`, and ends the turns that ended. Returns what changed, if
     /// anything did.
     pub(crate) fn sync(&mut self, session: &mut Session, now: TurnInstant) -> Option<Changed> {
-        let rows = self.place_rows(session);
+        let placed = self.place_rows(session);
         let turns = self.follow_turns(session, now);
-        if rows.is_none() && turns.is_none() {
+        if placed.row.is_none() && turns.is_none() {
             return None;
         }
-        let rows = rows.map_or(self.timeline.rows().len(), |row| {
+        let rows = placed.row.map_or(self.timeline.rows().len(), |row| {
             row.min(self.timeline.rows().len())
         });
         // The turn holding the row before the first that changed ends at
@@ -91,6 +99,7 @@ impl Transcript {
             .unwrap_or(0);
         Some(Changed {
             rows,
+            truncated: placed.truncated,
             turns: turns
                 .map_or(holding, |turn| turn.min(holding))
                 .min(self.timeline.turns().len()),
@@ -98,17 +107,16 @@ impl Transcript {
     }
 
     /// Places the entries `session` added, changed or removed in rows.
-    /// Returns the first row that changed, if any did.
-    fn place_rows(&mut self, session: &mut Session) -> Option<usize> {
+    fn place_rows(&mut self, session: &mut Session) -> RowsChange {
         let removed = session.take_removed();
         // After a replay over the entries shown, only those that differ
         // from what they replaced are new, so the turns before stay as
         // they were.
-        let from = match self.shown.take() {
+        let truncated = match self.shown.take() {
             Some(shown) => Some(session.keep_arrivals(&shown)),
             None => removed,
         };
-        let removed = from.map(|from| {
+        let removed_row = truncated.map(|from| {
             let left = self.timeline.truncate(from);
             self.clock.truncate(self.timeline.turns().len());
             // The last row left may be a work row that lost steps.
@@ -121,10 +129,11 @@ impl Transcript {
             .take()
             .and_then(|entry| self.timeline.row_of(entry));
         let added = (synced.added > 0).then_some(before);
-        [removed, added, synced.grew, touched]
+        let row = [removed_row, added, synced.grew, touched]
             .into_iter()
             .flatten()
-            .min()
+            .min();
+        RowsChange { row, truncated }
     }
 
     /// Follows the turns that began and ended, from `session`'s state at
@@ -167,8 +176,14 @@ impl Transcript {
         inputs: Vec<InputPrompt>,
         state: TurnState,
     ) -> SessionTimeline {
-        let TimelineChange { rows, turns, .. } =
-            self.change(session, Changed { rows: 0, turns: 0 });
+        let TimelineChange { rows, turns, .. } = self.change(
+            session,
+            Changed {
+                rows: 0,
+                truncated: None,
+                turns: 0,
+            },
+        );
         SessionTimeline {
             rows,
             turns,
@@ -177,9 +192,15 @@ impl Transcript {
         }
     }
 
+    /// The entries the rows stand on: `session`'s, or while the daemon
+    /// replays it, those the rows were built from.
+    pub(crate) fn entries<'a>(&'a self, session: &'a Session) -> &'a [Entry] {
+        self.shown.as_deref().unwrap_or(session.entries())
+    }
+
     /// The rows and turns `changed` names, as records.
     pub(crate) fn change(&self, session: &Session, changed: Changed) -> TimelineChange {
-        let entries = self.shown.as_deref().unwrap_or(session.entries());
+        let entries = self.entries(session);
         let rows = self.timeline.rows();
         let turns = changed.turns..self.timeline.turns().len();
         TimelineChange {
@@ -190,6 +211,7 @@ impl Transcript {
                 .skip(changed.rows)
                 .map(|(at, row)| TimelineRow::of(row, &rows[..at], entries))
                 .collect(),
+            truncated_entry: changed.truncated.map(index),
             turns_from: index(changed.turns),
             turns: turns.map(|turn| self.turn(turn, entries)).collect(),
         }

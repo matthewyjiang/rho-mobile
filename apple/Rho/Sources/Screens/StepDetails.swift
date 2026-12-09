@@ -2,7 +2,8 @@ import RhoMobileCore
 import SwiftUI
 
 /// What a step opens to: a thought's whole text, or a call's whole label,
-/// notes, output, diffs, and the output the daemon left out for its size.
+/// notes, output, the images it returned, diffs, and the output the daemon
+/// left out for its size.
 struct StepDetails: View {
     let step: WorkStep
 
@@ -27,6 +28,7 @@ struct StepDetails: View {
                     }
                 }
                 ToolBodyView(content: tool.body)
+                PictureTiles(images: tool.images, label: "Image")
                 ForEach(Array(tool.diffs.enumerated()), id: \.offset) { PatchView(diff: $1) }
                 ForEach(Array(tool.deferred.enumerated()), id: \.offset) { _, deferred in
                     Label(deferred.words, systemImage: "doc.badge.ellipsis")

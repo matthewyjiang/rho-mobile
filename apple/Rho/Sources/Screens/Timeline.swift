@@ -51,7 +51,7 @@ extension TimelineRow {
     /// stream in and older ones change.
     var entry: UInt32 {
         switch self {
-        case let .user(entry, _), let .agent(entry, _), let .notice(entry, _, _), let .compaction(entry, _, _),
+        case let .user(entry, _, _), let .agent(entry, _), let .notice(entry, _, _), let .compaction(entry, _, _),
              let .child(entry, _), let .wake(entry, _, _), let .surface(entry):
             entry
         case let .work(work): work.entry

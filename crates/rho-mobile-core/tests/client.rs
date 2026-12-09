@@ -18,11 +18,11 @@ use std::{
 
 use rho_mobile_core::{
     AgentItem, AgentPart, AgentsListing, BridgeRefusal, ChildRole, Client, ClientError,
-    ClientEvent, ConnectionFailure, ConnectionState, DetachReason, Focus, InputForm, InputReply,
-    Lead, ListFold, ListItem, ListToggle, Machine, MarkKind, NoticeLine, NoticeTone, OptionKind,
-    PromptKey, Resume, RowSpan, SearchLine, SectionHeader, SessionListing, SessionMove,
-    SessionTimeline, Shelf, Snooze, StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn,
-    TurnState, Urgency, WorkStep,
+    ClientEvent, ConnectionFailure, ConnectionState, DetachReason, Focus, ImageError, ImageRef,
+    InputForm, InputReply, Lead, ListFold, ListItem, ListToggle, Machine, MarkKind, NoticeLine,
+    NoticeTone, OptionKind, PromptKey, Resume, RowSpan, SearchLine, SectionHeader, SessionListing,
+    SessionMove, SessionTimeline, Shelf, Snooze, StreamKind, TimelineRow, ToolBody, ToolFact,
+    ToolKind, Turn, TurnState, Urgency, WorkStep,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -30,8 +30,8 @@ use rho_ui_core::{
         Answers, Delivered, FakeDaemon, JobLists, NextHandoff, Pose, Script, SessionLists, Started,
         TuiJob, COMPACTED, LEAD_CARDS, TUI_SESSION,
     },
-    BridgeTarget, Daemon, DaemonId, DaemonIdentity, DaemonTarget, ModelRef, NewSessionMark,
-    OptionChange, SessionId, SessionMark,
+    Attachment, BridgeTarget, Daemon, DaemonId, DaemonIdentity, DaemonTarget, Image, ImageFormat,
+    ModelRef, NewSessionMark, OptionChange, Prompt, SessionId, SessionMark,
 };
 use smol::block_on;
 
@@ -1709,6 +1709,35 @@ fn events_rebuild_the_timeline_while_it_streams() {
     }
 }
 
+/// A discarded response says the entries it streamed are gone, so the app
+/// can forget what it fetched for them before another entry takes their
+/// place.
+#[test]
+fn a_discarded_response_marks_its_entries_truncated() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "s1").await.expect("s1 attaches");
+        replaced(&client, "s1").await;
+        client
+            .prompt("devbox", "s1", "flaky", &PromptKey::new())
+            .await
+            .expect("the prompt starts a turn");
+        let truncated = until(&client, "the discarded entries", |event| match event {
+            ClientEvent::TimelineChanged {
+                session, change, ..
+            } if session == "s1" => change.truncated_entry,
+            _ => None,
+        })
+        .await;
+        assert_eq!(truncated, 1, "the user prompt's entry stays");
+    });
+}
+
 /// A machine removed takes its rows with it for good: its list, read on a
 /// timer, writes none after.
 #[test]
@@ -2555,4 +2584,158 @@ fn a_worktree_session_is_named_by_its_project() {
         client.resume_now();
         listed(&client, "named by its origin now", named("renamed")).await;
     });
+}
+
+/// The picture the reply to "pictures" names, which the test puts in the
+/// session's folder: a white square on blue, 640 x 320.
+const PLOT: &[u8] = include_bytes!("../src/testing/plot.png");
+
+/// A session's images reach the app as its rows name them, and come
+/// whole: an image attached to a prompt, the image a tool call returned,
+/// and a file the reply names, read from the session's folder on the
+/// machine. A file that isn't there fails as unread, to read again; a
+/// link of another kind is refused; and a row's image that is no longer
+/// in its entry fails as unread.
+#[test]
+fn images_reach_the_app_whole() {
+    let machine = Machine1::start(Script::default());
+    let folder = tempfile::tempdir().expect("a temporary directory");
+    std::fs::write(folder.path().join("plot.png"), PLOT).expect("the picture is written");
+    machine.fake.save_session("pics", folder.path(), "pictures");
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client
+            .attach("devbox", "pics")
+            .await
+            .expect("pics attaches");
+        replaced(&client, "pics").await;
+        // Another client prompts with an image, as rho-ui's desktop does.
+        let other = machine.other_client().await;
+        let prompt = Prompt::new(
+            "pictures".to_owned(),
+            vec![Attachment::Image(Image::new(
+                ImageFormat::Png,
+                PLOT.to_vec(),
+            ))],
+        );
+        other
+            .prompt(
+                &SessionId::from("pics"),
+                &prompt,
+                &rho_ui_core::PromptKey::generate(),
+            )
+            .await
+            .expect("the prompt starts a turn");
+        let reply = idle_reply(&client, "pics").await;
+        assert!(
+            reply.contains("](plot.png)"),
+            "the reply names the plot: {reply}"
+        );
+        let timeline = client.timeline("devbox", "pics").expect("attached");
+        let fetch = |image: ImageRef| client.image("devbox", "pics", image);
+
+        let (_, attached) = timeline
+            .rows
+            .iter()
+            .find_map(|row| match row {
+                TimelineRow::User { entry, images, .. } if !images.is_empty() => {
+                    Some((*entry, images.clone()))
+                }
+                _ => None,
+            })
+            .expect("the prompt's row names its image");
+        assert_eq!(attached.len(), 1, "{attached:?}");
+        assert_eq!(fetch(attached[0].clone()).await, Ok(PLOT.to_vec()));
+
+        let read = timeline
+            .rows
+            .iter()
+            .find_map(|row| match row {
+                TimelineRow::Work(work) => work.steps.iter().find_map(|step| match step {
+                    WorkStep::Tool(tool) if !tool.images.is_empty() => Some(tool.clone()),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .expect("read_file's step names the image it returned");
+        assert!(read.has_details, "its image opens under its line");
+        let returned = fetch(read.images[0].clone()).await.expect("the image");
+        assert!(returned.starts_with(b"\x89PNG"), "a PNG");
+
+        let reply_entry = timeline
+            .rows
+            .iter()
+            .rev()
+            .find_map(|row| match row {
+                TimelineRow::Agent { entry, .. } => Some(*entry),
+                _ => None,
+            })
+            .expect("the reply's row");
+        files_fetch_whole(&client, reply_entry, folder.path()).await;
+        let moved = match attached[0] {
+            ImageRef::Held {
+                entry,
+                index,
+                bytes,
+                hash,
+            } => ImageRef::Held {
+                entry,
+                index,
+                bytes,
+                hash: hash ^ 1,
+            },
+            ImageRef::File { .. } => unreachable!("the prompt's image is held"),
+        };
+        assert!(
+            matches!(fetch(moved).await, Err(ImageError::Unread { .. })),
+            "another image than the row's"
+        );
+    });
+}
+
+/// The reply's files read whole from the session's machine: by a relative
+/// path and a `file://` URL; a missing one reads as unread, a link of
+/// another kind as refused, and one of a session the client doesn't follow
+/// as unread.
+async fn files_fetch_whole(client: &Client, reply_entry: u32, folder: &Path) {
+    let file = |src: &str| ImageRef::File {
+        entry: reply_entry,
+        src: src.to_owned(),
+    };
+    let fetch = |image: ImageRef| client.image("devbox", "pics", image);
+    assert_eq!(fetch(file("plot.png")).await, Ok(PLOT.to_vec()), "the plot");
+    assert_eq!(
+        fetch(file(&format!(
+            "file://{}",
+            folder.join("plot.png").display()
+        )))
+        .await,
+        Ok(PLOT.to_vec()),
+        "by its absolute path"
+    );
+    assert_eq!(
+        fetch(file("missing.png")).await,
+        Err(ImageError::Unread {
+            message: "There's no file there.".to_owned()
+        }),
+        "a file that isn't there"
+    );
+    assert_eq!(
+        fetch(file("https://example.com/a.png")).await,
+        Err(ImageError::Refused {
+            message: "Rho shows images from files, not https: links.".to_owned()
+        }),
+        "a link of another kind"
+    );
+    assert!(
+        matches!(
+            client.image("devbox", "s1", file("plot.png")).await,
+            Err(ImageError::Unread { .. })
+        ),
+        "a session that isn't attached"
+    );
 }

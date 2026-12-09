@@ -63,6 +63,8 @@ final class Store {
     /// The time the mockups' clock stands at, so every shot says the same;
     /// nil for the app, whose screens follow the real one.
     let clock: Date?
+    /// The images the sessions' transcripts show.
+    let pictures: Pictures
     /// The app's client; none for the mockups, whose fixtures stand still
     /// but for the answers to their requests (`answer`).
     @ObservationIgnored private var client: Client?
@@ -91,7 +93,8 @@ final class Store {
         agents: [SessionKey: AgentsListing] = [:],
         startChoices: [String: StartChoices] = [:],
         folders: [String: [String: Folders]] = [:],
-        clock: Date? = nil
+        clock: Date? = nil,
+        pictures: Pictures = Pictures { _ in throw CancellationError() }
     ) {
         self.machines = machines
         self.list = list
@@ -103,13 +106,17 @@ final class Store {
         startFixtures = startChoices
         folderFixtures = folders
         self.clock = clock
+        self.pictures = pictures
     }
 
     /// The app's store: the machines paired before, each connecting with
     /// its token from the Keychain, and the client's events feeding it.
     static func live() -> Store {
-        let store = Store()
         let client = Client()
+        let pictures = Pictures { key in
+            try await client.image(machine: key.session.machine, session: key.session.id, image: key.image)
+        }
+        let store = Store(pictures: pictures)
         store.client = client
         store.hold = BackgroundHold(client: client) { [weak store] in
             store?.machines.allSatisfy { $0.state.isSuspended || $0.state.isFailed } ?? true
@@ -152,20 +159,34 @@ final class Store {
             staleLists[machine] = message
         case let .sessionListState(machine, .current):
             staleLists[machine] = nil
-        case let .timelineReplaced(machine, session, _, timeline):
+        case let .timelineReplaced(machine, session, resume, timeline):
             // A `.tail` or a `.reset`, the whole timeline comes again.
             let key = SessionKey(machine: machine, id: session)
             guard watched.contains(key) else { return }
+            if resume == .reset {
+                // Entries may have gone or moved while the app was away.
+                pictures.forgetEntries(in: key, from: 0)
+            }
             timelines[key] = timeline
             detached[key] = nil
+            // A reconnect attaches the session again; what a cut-off read
+            // couldn't fetch may be read now.
+            pictures.retryUnread(in: key)
         case let .timelineChanged(machine, session, change):
             let key = SessionKey(machine: machine, id: session)
+            if let entry = change.truncatedEntry {
+                pictures.forgetEntries(in: key, from: entry)
+            }
             if timelines[key]?.apply(change) == false {
                 // A change was missed: take the client's timeline whole.
                 if let whole = try? client?.timeline(machine: machine, session: session) { timelines[key] = whole }
             }
         case let .turnChanged(machine, session, state):
-            timelines[SessionKey(machine: machine, id: session)]?.state = state
+            let key = SessionKey(machine: machine, id: session)
+            timelines[key]?.state = state
+            // A turn that ended may have written the files its pictures
+            // name.
+            if state.runningTurn == nil { pictures.retryUnread(in: key) }
         case let .inputAsked(machine, session, input):
             timelines[SessionKey(machine: machine, id: session)]?.inputs.append(input)
         case let .inputResolved(machine, session, input):
@@ -278,6 +299,7 @@ final class Store {
         agents[key] = nil
         cancelSends(key)
         detached[key] = nil
+        pictures.forget(key)
         if following.remove(key) != nil { detach(key) }
     }
 
