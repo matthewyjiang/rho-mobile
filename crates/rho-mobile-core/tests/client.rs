@@ -19,14 +19,16 @@ use std::{
 use rho_mobile_core::{
     AgentItem, AgentPart, AgentsListing, BridgeRefusal, ChildRole, Client, ClientError,
     ClientEvent, ConnectionFailure, ConnectionState, DetachReason, Focus, InputForm, InputReply,
-    Lead, ListFold, ListItem, ListToggle, Machine, MarkKind, OptionKind, PromptKey, Resume,
-    RowSpan, SearchLine, SectionHeader, SessionListing, SessionMove, SessionTimeline, Shelf,
-    Snooze, StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn, TurnState, WorkStep,
+    Lead, ListFold, ListItem, ListToggle, Machine, MarkKind, NoticeLine, NoticeTone, OptionKind,
+    PromptKey, Resume, RowSpan, SearchLine, SectionHeader, SessionListing, SessionMove,
+    SessionTimeline, Shelf, Snooze, StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn,
+    TurnState, Urgency, WorkStep,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
     fake_daemon::{
-        Answers, FakeDaemon, JobLists, Pose, Script, SessionLists, Started, TuiJob, TUI_SESSION,
+        Answers, Delivered, FakeDaemon, JobLists, Pose, Script, SessionLists, Started, TuiJob,
+        LEAD_CARDS, TUI_SESSION,
     },
     BridgeTarget, Daemon, DaemonTarget, NewSessionMark, SessionId, SessionMark,
 };
@@ -765,6 +767,69 @@ fn a_wake_turns_time_outlasts_a_restart() {
         assert_eq!(resume, Resume::Reset);
         assert_eq!(after.rows, before.rows);
         assert_eq!(after.turns, before.turns, "the wake's turn keeps its time");
+    });
+}
+
+/// A session's report to the session that started it reaches the app as
+/// rho-ui's rail draws it: one line, its state and the reporting session's
+/// title, in its tone, with its body to open; no session id. The card
+/// says why rho went on, so the wake under it draws no line of its own.
+#[test]
+fn a_report_is_one_line_with_its_body() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        replaced(&client, "old").await;
+        machine.fake.deliver_messages(
+            &SessionId::from("old"),
+            &[Delivered::Card(&LEAD_CARDS[1])],
+            "Noted.",
+        );
+        assert_eq!(idle_reply(&client, "old").await, "Noted.");
+        let timeline = client.timeline("devbox", "old").expect("attached");
+        let reports: Vec<_> = timeline
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                TimelineRow::Notice { lines, detail, .. } => Some((lines, detail)),
+                _ => None,
+            })
+            .collect();
+        let [(lines, detail)] = reports.as_slice() else {
+            panic!("one report: {:?}", timeline.rows);
+        };
+        assert_eq!(
+            lines.as_slice(),
+            [NoticeLine {
+                text: "Done · TACO loader".to_owned(),
+                urgency: Urgency::Notable,
+                tone: NoticeTone::Success,
+            }]
+        );
+        assert!(!lines[0].text.contains("w2"), "no session id");
+        assert_eq!(
+            detail.as_deref(),
+            Some("The TACO loader is merged as #4, and CI on `main` is green.")
+        );
+        let wakes: Vec<bool> = timeline
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                TimelineRow::Wake { explained, .. } => Some(*explained),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            wakes,
+            [true],
+            "the card explains the wake: {:?}",
+            timeline.rows
+        );
     });
 }
 

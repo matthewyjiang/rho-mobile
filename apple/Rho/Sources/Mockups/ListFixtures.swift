@@ -30,7 +30,7 @@ extension Fixtures {
             ))
         }
         if !shape.leadsFolded && !leads.isEmpty {
-            list.card(row(ship, ["rho-mobile", "rho-ui"], "Ship rho-mobile M6", .needsYou, ago: 3)) { card, lead in
+            list.card(row(ship, ["rho-mobile", "rho-ui", "rho"], "Ship rho-mobile M6", .needsYou, ago: 3)) { card, lead in
                 card.ask(
                     "Merge #12 before the signing PR?",
                     by: row(SessionKey(machine: workstation, id: "w-approvals"), ["rho-mobile"], "Wire approvals and questions", .needsYou, ago: 2)
@@ -44,7 +44,7 @@ extension Fixtures {
                 card.stream(.worker, mark(.working), row(SessionKey(machine: workstation, id: "w-chip"), ["rho-mobile"], "Count the back button's chip", .working, ago: 0))
                 card.line("done-\(lead.key)", .leadDone(count: 2, fold: .closed, toggle: .settled(machine: lead.row.machine, session: lead.row.id)))
             }
-            list.card(row(release, ["rho"], "Release rho 3.14", .working, ago: 0)) { card, _ in
+            list.card(row(release, ["rho", "rho-ui"], "Coordinating the next rho-ui and rho releases", .working, ago: 0)) { card, _ in
                 card.stream(.orchestrator, mark(.idle), row(SessionKey(machine: devbox, id: "o-notes"), ["rho"], "Write the release notes", nil, ago: 40))
                 card.stream(.worker, Mark(kind: .queued, word: "Queued · next up"), row(SessionKey(machine: devbox, id: "w-bump"), ["rho"], "Bump the protocol version", mark: Mark(kind: .queued, word: "Queued · next up"), ago: 5))
             }
@@ -97,6 +97,15 @@ extension Fixtures {
         return Mark(kind: kind, word: word)
     }
 
+    /// The projects in words, as the core's `project_names` says them.
+    static func projectNames(_ projects: [String]) -> String {
+        switch projects.count {
+        case 0, 1: projects.first ?? ""
+        case 2: projects.joined(separator: " + ")
+        default: "\(projects[0]) + \(projects.count - 1) more"
+        }
+    }
+
     static func row(
         _ key: SessionKey, _ projects: [String], _ title: String, _ status: MarkKind?,
         ago minutes: Int64, pinned: Bool = false, wakes: Int64? = nil
@@ -110,7 +119,7 @@ extension Fixtures {
     ) -> ListRow {
         ListRow(
             machine: key.machine, id: key.id, title: title, plainTitle: title, projects: projects,
-            status: status, pinned: pinned, wakes: wakes, away: false, finished: false, updated: t - minutes * 60,
+            projectNames: projectNames(projects), status: status, pinned: pinned, wakes: wakes, away: false, finished: false, updated: t - minutes * 60,
             moves: []
         )
     }

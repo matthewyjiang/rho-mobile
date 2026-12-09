@@ -180,13 +180,15 @@ impl Transcript {
     /// The rows and turns `changed` names, as records.
     pub(crate) fn change(&self, session: &Session, changed: Changed) -> TimelineChange {
         let entries = self.shown.as_deref().unwrap_or(session.entries());
-        let rows = self.timeline.rows().get(changed.rows..).unwrap_or_default();
+        let rows = self.timeline.rows();
         let turns = changed.turns..self.timeline.turns().len();
         TimelineChange {
             rows_from: index(changed.rows),
             rows: rows
                 .iter()
-                .map(|row| TimelineRow::of(row, entries))
+                .enumerate()
+                .skip(changed.rows)
+                .map(|(at, row)| TimelineRow::of(row, &rows[..at], entries))
                 .collect(),
             turns_from: index(changed.turns),
             turns: turns.map(|turn| self.turn(turn, entries)).collect(),

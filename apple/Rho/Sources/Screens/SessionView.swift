@@ -118,8 +118,8 @@ struct SessionView: View {
                 }
                 composer
             }
-            .padding(.horizontal)
-            .padding(.bottom, 8)
+            .padding([.horizontal, .bottom])
+            .padding(.top, 8)
         }
         .navigationTitle(row?.title ?? "Untitled")
         .navigationSubtitle(subtitle)

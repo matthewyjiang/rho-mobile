@@ -70,16 +70,8 @@ struct TranscriptView: View {
             Markdown(text: text)
                 .font(.subheadline)
                 .frame(maxWidth: .infinity, alignment: .leading)
-        case let .notice(_, title, description):
-            if !title.isEmpty || description != nil {
-                VStack(alignment: .leading, spacing: 2) {
-                    if !title.isEmpty { Text(title) }
-                    if let description { Text(description).foregroundStyle(.tertiary) }
-                }
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+        case let .notice(entry, lines, detail):
+            NoticeView(lines: lines, detail: detail, open: $folds[.notice(entry)])
         case let .compaction(_, before, after):
             Divided(label: before == after
                 ? "Context unchanged by compaction" : "Context compacted · \(before) → \(after) messages")
@@ -90,11 +82,14 @@ struct TranscriptView: View {
                 .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity, minHeight: touchTarget, alignment: .leading)
                 .background(.fill.quaternary, in: .rect(cornerRadius: 12))
-        case let .wake(_, returned):
-            Label(wakeText(returned), systemImage: returned == 0 ? "bell" : "return.left")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: touchTarget, alignment: .leading)
+        case let .wake(_, returned, explained):
+            // A card right above it says why rho went on.
+            if !explained {
+                Label(wakeText(returned), systemImage: returned == 0 ? "bell" : "return.left")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: touchTarget, alignment: .leading)
+            }
         case .surface:
             // Only the desktop draws what a `ui` call shows.
             EmptyView()
@@ -170,6 +165,76 @@ private struct Divided: View {
         .foregroundStyle(.secondary)
         .frame(minHeight: touchTarget)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A notice, or a card rho sent, such as a session's report to its starter,
+/// as the desktop's rail draws it (rho-ui `rail.rs`): a row for each event
+/// it tells of, its dot and its words, which a tap opens its body under, in
+/// Markdown.
+private struct NoticeView: View {
+    let lines: [NoticeLine]
+    let detail: String?
+    @Binding var open: Bool
+
+    var body: some View {
+        if let detail {
+            VStack(alignment: .leading, spacing: 4) {
+                FoldButton(open: $open) { rows(chevron: true) }
+                if open {
+                    Markdown(text: detail)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.fill.quaternary, in: .rect(cornerRadius: 10))
+                        .accessibilityIdentifier("notice-detail")
+                }
+            }
+        } else if !lines.isEmpty {
+            rows(chevron: false)
+                .frame(minHeight: touchTarget)
+        }
+    }
+
+    private func rows(chevron: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(lines.indices, id: \.self) { n in
+                let line = lines[n]
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: line.dot.symbol)
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(line.dot.color)
+                        .accessibilityHidden(true)
+                    // A session's title may run long: the line wraps rather
+                    // than hide its end, which the body doesn't repeat.
+                    Text(line.text)
+                        .foregroundStyle(line.urgency == .needsYou ? .primary : .secondary)
+                    if chevron && n == 0 { Chevron(open: open) }
+                }
+            }
+        }
+        .font(.subheadline)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension NoticeLine {
+    /// Its dot, as the desktop's `Dot::of` draws it: filled when someone
+    /// must act, a ring for news; in the event's tone where its urgency
+    /// leaves room for one.
+    var dot: (symbol: String, color: Color) {
+        switch (urgency, tone) {
+        case (.needsYou, .error): ("circle.fill", .rhoDanger)
+        case (.needsYou, _): ("circle.fill", .rhoBlue)
+        case (.notable, .success): ("circle", .rhoSuccess)
+        case (.notable, .warning): ("circle", .rhoNeedsYou)
+        case (.notable, .error): ("circle", .rhoDanger)
+        case (.notable, .accent): ("circle", .rhoBlue)
+        case (.notable, .neutral), (.routine, _): ("circle", Color(uiColor: .tertiaryLabel))
+        }
     }
 }
 
