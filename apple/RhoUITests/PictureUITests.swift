@@ -58,6 +58,29 @@ final class PictureUITests: XCTestCase {
         }
     }
 
+    /// Markdown keeps prices as prose rather than math, and a picture
+    /// linked to its own file opens that file full screen rather than the
+    /// dead relative link.
+    func testAReplyKeepsPricesAndOpensSelfLinkedPictures() {
+        withFakeMachine { fake in
+            fake.savePicturesSession(id: "pics", title: "pictures")
+            let app = launch(forgetting: true)
+            pair(app, fake.pairing(name: "devbox"))
+            openSession(app, titled: "pictures")
+            eventually("the session is followed") { fake.followers(session: "pics") == 1 }
+            fake.deliver(session: "pics", reply: "Costs $10 or $20.\n\n[![The plot, a square on blue](plot.png)](plot.png)")
+
+            XCTAssertTrue(
+                app.staticTexts["Costs $10 or $20."].waitForExistence(timeout: wait),
+                "the prices stay prose: \(app.debugDescription)"
+            )
+            let plot = app.links["plot.png"]
+            XCTAssertTrue(plot.waitForExistence(timeout: wait), "the self-linked picture: \(app.debugDescription)")
+            plot.tap()
+            closeFullScreen(app, "the self-linked picture")
+        }
+    }
+
     /// The fake daemon's "report" answers in sections, each with a table:
     /// its cells show as text, the header's and the rows'.
     func testAReplysTableShows() {
