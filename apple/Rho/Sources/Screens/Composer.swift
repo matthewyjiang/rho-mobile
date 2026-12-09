@@ -48,6 +48,8 @@ struct Composer: View {
         }
         .padding(.trailing, 4)
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("Composer bar")
     }
 }
 

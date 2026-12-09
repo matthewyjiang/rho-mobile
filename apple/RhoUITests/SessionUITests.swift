@@ -57,6 +57,43 @@ final class SessionUITests: XCTestCase {
         }
     }
 
+    /// Send sits concentric with the composer's rounded end, as Messages
+    /// draws it: on one line, centred on the field, its circle inset alike
+    /// from the top, the bottom and the trailing edge; on three, at the
+    /// field's foot, inset as on one. At the default text size, AX2 and
+    /// AX5.
+    func testSendSitsConcentricWithTheComposersEnd() {
+        let sizes: [UIContentSizeCategory] = [.large, .accessibilityLarge, .accessibilityExtraExtraExtraLarge]
+        executionTimeAllowance = 180 * Double(sizes.count)
+        for size in sizes {
+            withFakeMachine { fake in
+                let app = follow(fake, textSize: size)
+                let bar = app.descendants(matching: .any).matching(identifier: "Composer bar").firstMatch
+                let field = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
+                XCTAssertTrue(field.waitForExistence(timeout: wait), "the composer")
+                field.tap()
+                typeText("move", into: field)
+                let send = app.buttons["Send"]
+                XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: wait), "connected, it sends")
+
+                // The field is as tall as its end is round: the button's
+                // centre is the corner's.
+                let line = bar.frame
+                let inset = line.maxX - send.frame.midX
+                XCTAssertEqual(inset, line.height / 2, accuracy: 1, "\(size): one line, concentric with the end")
+                XCTAssertEqual(send.frame.midY, line.midY, accuracy: 1, "\(size): one line, centred")
+                keep(app, "composer-one-line-\(size.rawValue)")
+
+                field.typeText("\nwith one object per tally\nand say so")
+                eventually("\(size): three lines") { bar.frame.height > line.height + 1 }
+                let lines = bar.frame
+                XCTAssertEqual(lines.maxX - send.frame.midX, inset, accuracy: 1, "\(size): three lines, the trailing inset")
+                XCTAssertEqual(lines.maxY - send.frame.midY, inset, accuracy: 1, "\(size): three lines, at the foot")
+                keep(app, "composer-three-lines-\(size.rawValue)")
+            }
+        }
+    }
+
     /// In the background the app closes its connection; meanwhile the
     /// session goes on. Back in the foreground the app dials again, and the
     /// session catches up from where it left off (a tail, not a replay).

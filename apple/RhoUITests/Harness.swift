@@ -19,9 +19,12 @@ extension XCTestCase {
         withExtendedLifetime(fake) { body(fake) }
     }
 
-    func launch(forgetting: Bool) -> XCUIApplication {
+    /// Launches the app, at `textSize` when one is given, as Settings'
+    /// Larger Text sets it.
+    func launch(forgetting: Bool, textSize: UIContentSizeCategory? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = forgetting ? ["-forget-machines", "YES"] : []
+        if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize.rawValue] }
         app.launch()
         return app
     }
@@ -82,8 +85,8 @@ extension XCTestCase {
 
     /// Launches the app, pairs it with `fake`, and opens session "first"
     /// (`s1`) once it is followed.
-    func follow(_ fake: FakeMachine) -> XCUIApplication {
-        let app = launch(forgetting: true)
+    func follow(_ fake: FakeMachine, textSize: UIContentSizeCategory? = nil) -> XCUIApplication {
+        let app = launch(forgetting: true, textSize: textSize)
         pair(app, fake.pairing(name: "devbox"))
         openSession(app, titled: "first")
         eventually("the session is followed") { fake.followers(session: "s1") == 1 }
