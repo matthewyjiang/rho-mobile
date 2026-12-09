@@ -20,7 +20,10 @@ use rho_ui_core::{
     ToolCall, ToolContent, ToolFact, ToolKind, ToolStatus, Urgency,
 };
 
-use crate::snapshot::InputPrompt;
+use crate::{
+    image::{self, ImageRef},
+    snapshot::InputPrompt,
+};
 
 /// A session's rows, its turns, what it asks a person, and how its turn
 /// stands.
@@ -102,6 +105,9 @@ pub struct TimelineChange {
     pub rows_from: u32,
     /// The rows from `rows_from` on, as they stand.
     pub rows: Vec<TimelineRow>,
+    /// The first entry that went or moved, when entries did: what they
+    /// showed, such as their images, is to be forgotten from here on.
+    pub truncated_entry: Option<u32>,
     /// The first turn that changed, was added, or went.
     pub turns_from: u32,
     /// The turns from `turns_from` on, as they stand.
@@ -179,6 +185,8 @@ pub enum TimelineRow {
         entry: u32,
         /// The message, as Markdown.
         text: String,
+        /// The images attached to it, in order.
+        images: Vec<ImageRef>,
     },
     /// A reply, as Markdown.
     Agent {
@@ -315,10 +323,14 @@ pub struct ToolStep {
     pub body: ToolBody,
     /// The files it changed, each as a patch.
     pub diffs: Vec<FileDiff>,
+    /// The images it returned, in order, as `read_file` returns one it
+    /// reads.
+    pub images: Vec<ImageRef>,
     /// Output the daemon left out for its size, which the app doesn't
-    /// fetch yet.
+    /// fetch yet. A bridge's daemon leaves none out.
     pub deferred: Vec<DeferredOutput>,
-    /// Whether it opens to anything: `presentation::has_details`.
+    /// Whether it opens to anything: `presentation::has_details`, or
+    /// images, as rho-ui's desktop has it.
     pub has_details: bool,
 }
 
@@ -556,6 +568,7 @@ impl TimelineRow {
             Some(Entry::User(message)) => Self::User {
                 entry: at,
                 text: message.text().to_owned(),
+                images: image::attached(ix, message),
             },
             Some(Entry::Agent(message)) => Self::Agent {
                 entry: at,
@@ -718,6 +731,7 @@ impl ToolStep {
         let body = tool
             .card()
             .map_or_else(|| ToolBody::output(tool), |card| ToolBody::of(card.body()));
+        let images = image::returned(ix, tool);
         Self {
             entry: index(ix),
             line,
@@ -745,7 +759,10 @@ impl ToolStep {
                     bytes: deferred.bytes(),
                 })
                 .collect(),
-            has_details: presentation::has_details(tool),
+            // rho-ui-core: `has_details` counting a call's images, which
+            // rho-ui's desktop adds itself (`work.rs`).
+            has_details: presentation::has_details(tool) || !images.is_empty(),
+            images,
         }
     }
 }

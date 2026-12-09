@@ -26,8 +26,9 @@ thiserror = "2"
 # events, against the app's commands (`link.rs`); `time` paces redials and
 # ends a first connect at its deadline.
 tokio = { version = "1.36", features = ["macros", "rt-multi-thread", "sync", "time"] }
-# The fake daemon's rho home goes under /tmp in the Simulator
-# (`testing.rs`): the version rho-ui-core's fake daemon makes it with.
+# The fake daemon's rho home and a pictured session's folder go under
+# /tmp in the Simulator (`testing.rs`): the version rho-ui-core's fake
+# daemon makes its home with.
 tempfile = { version = "3", optional = true }
 uniffi.workspace = true
 
