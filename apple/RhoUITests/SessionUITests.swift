@@ -75,20 +75,20 @@ final class SessionUITests: XCTestCase {
                 let bar = composerBar(app)
                 let field = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
                 compose(app, "move")
-                let send = app.buttons["Send"]
-                XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: wait), "connected, it sends")
+                let sendButton = app.buttons["Send"]
+                XCTAssertTrue(sendButton.wait(for: \.isEnabled, toEqual: true, timeout: wait), "connected, it sends")
 
                 let line = bar.frame
                 XCTAssertGreaterThan(line.height, smaller, "\(size): the text size took")
                 smaller = line.height
-                let inset = assertConcentric(send, in: bar, "\(size): Send")
+                let inset = assertConcentric(sendButton, in: bar, "\(size): Send")
                 keep(app, "composer-one-line-\(size.rawValue)")
 
                 field.typeText("\nwith one object per tally\nand say so")
                 eventually("\(size): three lines") { bar.frame.height > line.height + 1 }
                 let lines = bar.frame
-                XCTAssertEqual(lines.maxX - send.frame.midX, inset, accuracy: 1, "\(size): three lines, the trailing inset")
-                XCTAssertEqual(lines.maxY - send.frame.midY, inset, accuracy: 1, "\(size): three lines, at the foot")
+                XCTAssertEqual(lines.maxX - sendButton.frame.midX, inset, accuracy: 1, "\(size): three lines, the trailing inset")
+                XCTAssertEqual(lines.maxY - sendButton.frame.midY, inset, accuracy: 1, "\(size): three lines, at the foot")
                 keep(app, "composer-three-lines-\(size.rawValue)")
                 let typed = (field.value as? String)?.count ?? 0
                 field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed))
