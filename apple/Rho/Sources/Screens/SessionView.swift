@@ -3,7 +3,8 @@ import SwiftUI
 
 /// One session: its transcript as it streams, what it asks you, and the
 /// composer, which sends a prompt, steers a running turn, or stops it. The
-/// session is followed while the screen shows.
+/// session is followed while the screen is in the navigation stack
+/// (`AppRoot`), shown or under another.
 struct SessionView: View {
     let key: SessionKey
     @Environment(Store.self) private var store
@@ -20,7 +21,6 @@ struct SessionView: View {
     @State private var sending: Bool
     /// Why the last send or stop failed, in rho's words, until the next.
     @State private var problem: String?
-    @State private var sendTask: Task<Void, Never>?
     /// Each open request's card: kept here, it outlasts the card while
     /// the keyboard hides it. By the whole request, not its id: after the
     /// daemon loads the session again, another request may take the id
@@ -128,6 +128,13 @@ struct SessionView: View {
         // doesn't size itself.
         .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
         .toolbar {
+            // As the desktop offers its Agents tab: for a lead, or a
+            // session that started others.
+            if let agents = store.agents[key] {
+                ToolbarItem(placement: .topBarTrailing) {
+                    AgentsButton(key: key, count: agents.count)
+                }
+            }
             if let row, !row.moves.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu("More", systemImage: "ellipsis") {
@@ -155,13 +162,8 @@ struct SessionView: View {
             }
         }
         .onAppear {
-            store.watch(key)
             // Focus can't start set; this is the mockups' keyboard.
             if focusComposer { composing = true }
-        }
-        .onDisappear {
-            sendTask?.cancel()
-            store.unwatch(key)
         }
         .onChange(of: draft) { problem = nil }
         .onChange(of: asking) { putKeyboardAway() }
@@ -246,13 +248,14 @@ struct SessionView: View {
     }
 
     /// Sends the draft, which stays until its turn began or the steer was
-    /// taken, and stays with what went wrong if it wasn't. Leaving the
-    /// screen gives up a prompt still waiting to go again.
+    /// taken, and stays with what went wrong if it wasn't. A prompt still
+    /// waiting to go again is given up once the screen leaves the stack
+    /// (`Store.send`).
     private func send() {
         let sent = draft
         sending = true
         problem = nil
-        sendTask = Task {
+        Task {
             defer { sending = false }
             do {
                 try await store.send(sent.trimmingCharacters(in: .whitespacesAndNewlines), to: key)

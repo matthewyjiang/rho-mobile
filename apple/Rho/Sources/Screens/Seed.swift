@@ -27,6 +27,8 @@ struct Seed {
     /// failed.
     var sending = false
     var problem: String?
+    /// Whether a session's agents show their finished part.
+    var finishedOpen = false
 
     var pairDevice: Bool {
         if case .pairDevice = sheet { true } else { false }

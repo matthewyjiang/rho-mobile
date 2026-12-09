@@ -7,7 +7,7 @@
 //! poll, Swift's included, or a plain function.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt,
     future::Future,
     sync::{Arc, Mutex, MutexGuard, Weak},
@@ -27,7 +27,10 @@ use crate::{
     event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume},
     link::{self, Command},
     lock,
-    session_list::{self, Freshness, ListToggle, Read, SessionListing, SessionMove, Sessions},
+    session_list::{
+        self, session_key, AgentsListing, Freshness, ListToggle, Read, SessionListing, SessionMove,
+        Sessions,
+    },
     snapshot::InputPrompt,
     timeline::{SessionTimeline, TurnState},
     transcript::Transcript,
@@ -241,6 +244,17 @@ impl Client {
         lock(&self.inner.machines).sessions.listing().clone()
     }
 
+    /// Session `session` of `machine`'s agents, as rho-ui's desktop lists
+    /// them in its Agents tab: a lead's whole tree, workers and all, or
+    /// another session's children. `None` for a session the desktop offers
+    /// no Agents tab for: no lead, and it started nothing. Read them as you
+    /// attach the session ([`Self::attach`]); from then until
+    /// [`Self::detach`], a change comes as [`ClientEvent::SessionsChanged`],
+    /// though the list may show none: ask again on each.
+    pub fn agents(&self, machine: &str, session: &str) -> Option<AgentsListing> {
+        lock(&self.inner.machines).sessions.agents(machine, session)
+    }
+
     /// Opens, folds or pages what `toggle` names in the session list, which
     /// comes again as [`ClientEvent::SessionsChanged`]. The folds last as
     /// long as the client.
@@ -327,6 +341,9 @@ impl Client {
     pub async fn attach(&self, machine: &str, session: &str) -> Result<(), ClientError> {
         let link = self.inner.machine(machine)?;
         let daemon = link.state().follow(machine, session)?;
+        // A change since the app read its agents, before this follow,
+        // comes now.
+        lock(&self.inner.machines).emit_list();
         let attached = link.attach(&daemon, session, None).await;
         if attached.is_err() {
             link.state().sessions.remove(session);
@@ -630,10 +647,18 @@ impl Machines {
         Events(self.events.0.clone())
     }
 
-    /// Rebuilds the list, and sends it whole if it changed.
+    /// Rebuilds the list, and sends it whole if it changed, or a followed
+    /// session's agents did.
     fn emit_list(&mut self) {
+        // Each link's open sessions, taken under the Machines lock as the
+        // lock order allows: the only record of what is followed.
+        let mut followed = HashSet::new();
+        for (machine, entry) in &self.entries {
+            let state = entry.link.state();
+            followed.extend(state.sessions.keys().map(|id| session_key(machine, id)));
+        }
         let machines = self.entries.keys().map(String::as_str);
-        if let Some(list) = self.sessions.rebuild(machines) {
+        if let Some(list) = self.sessions.rebuild(machines, &followed) {
             self.events.send(ClientEvent::SessionsChanged { list });
         }
     }

@@ -140,14 +140,14 @@ struct SessionListView: View {
             let row = listing.row(ix)
             NavigationLink(value: Route.session(row.key)) {
                 LineRowView(row: row, clock: store.clock, muted: row.away)
-                    .padding(.leading, nest)
+                    .padding(.leading, nestedIndent)
             }
             .sessionMoves(row)
         case let .shelved(ix, nested):
             let row = listing.row(ix)
             NavigationLink(value: Route.session(row.key)) {
                 LineRowView(row: row, clock: store.clock, muted: false)
-                    .padding(.leading, nested ? nest : 0)
+                    .padding(.leading, nested ? nestedIndent : 0)
             }
             .sessionMoves(row)
         case let .more(count, toggle):
@@ -225,9 +225,6 @@ extension MachineStateLine {
         self.init(label: machine.label, line: machine.state.line, failed: machine.state.isFailed)
     }
 }
-
-/// How far a session another started sits in from its starter.
-private let nest: CGFloat = 16
 
 extension SessionListing {
     /// The row an item points at.

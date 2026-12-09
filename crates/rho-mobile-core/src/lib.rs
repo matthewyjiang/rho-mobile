@@ -29,12 +29,13 @@ pub use pairing::{pair, PairFailure, PairedMachine};
 /// `session_list.rs`, `timeline.rs`).
 pub use rho_ui_core::{
     session_list::{shelf::Shelf, StreamKind},
-    BridgeRefusal, CertificateProblem, ConnectionFailure, KeychainError, Lead, OutputKind,
-    RestartCost, RetryReason, Summary, ToolFact, ToolKind,
+    BridgeRefusal, CertificateProblem, ChildRole, ConnectionFailure, KeychainError, Lead,
+    OutputKind, RestartCost, RetryReason, Summary, ToolFact, ToolKind,
 };
 pub use session_list::{
-    ListFold, ListItem, ListLine, ListRow, ListSection, ListToggle, Mark, MarkKind, SectionHeader,
-    SessionListing, SessionMove, Snooze,
+    AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart, ListFold, ListItem, ListLine,
+    ListRow, ListSection, ListToggle, Mark, MarkKind, SectionHeader, SessionListing, SessionMove,
+    Snooze,
 };
 pub use snapshot::{
     InputForm, InputOption, InputPrompt, OptionKind, QuestionOption, QuestionPrompt, TextBox,

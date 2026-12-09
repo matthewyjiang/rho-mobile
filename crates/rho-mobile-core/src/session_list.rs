@@ -3,7 +3,9 @@
 //! sidebar, and laid out for the app as records ([`SessionListing`]): the
 //! leads first, each over its card of requests and workstreams, then the
 //! person's own sessions, with the sessions each started folded under it,
-//! then the Snoozed and Settled shelves.
+//! then the Snoozed and Settled shelves. A session's agents, as rho-ui's
+//! desktop lists them in its Agents tab, come of the same list
+//! ([`AgentsListing`]).
 //!
 //! Each connection follows its daemon's jobs ([`follow`]) as rho-ui-core's
 //! `JobFeed` asks: refresh, list the saved sessions again when the
@@ -12,7 +14,7 @@
 //! read, says it is stale ([`ListState::Stale`]), and is tried again.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Instant, SystemTime, UNIX_EPOCH},
@@ -23,10 +25,13 @@ use rho_ui_core::{
     Kind, MachineId, NewSessionMark, SessionId, SessionKey, SessionMark, SessionSummary,
 };
 
+mod agents;
 mod follow;
 mod listing;
 mod moves;
 
+use agents::agents;
+pub use agents::{AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart};
 pub(crate) use follow::{follow, Freshness, Read};
 use listing::listing;
 pub use listing::{
@@ -44,6 +49,10 @@ pub(crate) struct Sessions {
     /// The machine the person keeps the list to, if any.
     only: Option<String>,
     shown: SessionListing,
+    /// The agents of the sessions followed as last rebuilt, which can
+    /// change while the listing doesn't: a worker's question it doesn't
+    /// draw.
+    agents_shown: HashMap<SessionKey, Option<AgentsListing>>,
 }
 
 impl Sessions {
@@ -128,16 +137,13 @@ impl Sessions {
 
     /// Opens, folds or pages what `toggle` names.
     pub(crate) fn toggle(&mut self, toggle: &ListToggle) {
-        let key = |machine: &str, session: &str| {
-            SessionKey::new(MachineId::from(machine), SessionId::from(session))
-        };
         match toggle {
             ListToggle::Leads => self.list.toggle_leads(),
             ListToggle::Fold { machine, session } => {
-                self.list.toggle_fold(&key(machine, session));
+                self.list.toggle_fold(&session_key(machine, session));
             }
             ListToggle::Settled { machine, session } => {
-                self.list.toggle_settled(&key(machine, session));
+                self.list.toggle_settled(&session_key(machine, session));
             }
             ListToggle::Shelf { shelf } => self.list.toggle(*shelf),
             ListToggle::More { shelf } => self.list.show_more(*shelf),
@@ -154,8 +160,7 @@ impl Sessions {
         step: SessionMove,
     ) -> Vec<(SessionId, NewSessionMark)> {
         let now = u64::try_from(now_unix()).unwrap_or(0);
-        let key = SessionKey::new(MachineId::from(machine), SessionId::from(id));
-        let marks = moves::marks(&self.list, &key, step, now);
+        let marks = moves::marks(&self.list, &session_key(machine, id), step, now);
         for (id, mark) in &marks {
             if let Some(shown) = SessionMark::stamped(mark, now) {
                 self.list.set_mark(id, shown);
@@ -165,6 +170,16 @@ impl Sessions {
             .into_iter()
             .map(|(key, mark)| (key.id, mark))
             .collect()
+    }
+
+    /// Session `session` of `machine`'s agents, as of the last rebuild;
+    /// `None` for one with none to list (see `agents.rs`).
+    pub(crate) fn agents(&self, machine: &str, session: &str) -> Option<AgentsListing> {
+        agents(
+            &self.list,
+            self.workspaces.named(),
+            &session_key(machine, session),
+        )
     }
 
     /// Searches for `query` from the next rebuild: titles, and the names
@@ -180,10 +195,13 @@ impl Sessions {
     }
 
     /// Rebuilds the list of `machines`, every machine the app has, and
-    /// returns the listing if it changed.
+    /// returns the listing if it changed, or the agents of a session in
+    /// `followed` did since they were last sent; one followed no more
+    /// sends nothing.
     pub(crate) fn rebuild<'m>(
         &mut self,
         machines: impl IntoIterator<Item = &'m str>,
+        followed: &HashSet<SessionKey>,
     ) -> Option<SessionListing> {
         let mut filter = Filter::default();
         if let Some(only) = &self.only {
@@ -198,10 +216,15 @@ impl Sessions {
         let named = self.workspaces.named();
         self.list.rebuild(now_unix(), &HashSet::new(), named);
         let listing = listing(&self.list, named);
-        if listing == self.shown {
+        self.agents_shown.retain(|key, _| followed.contains(key));
+        let agents: HashMap<_, _> = (followed.iter())
+            .map(|key| (key.clone(), agents(&self.list, named, key)))
+            .collect();
+        if listing == self.shown && agents == self.agents_shown {
             return None;
         }
         self.shown = listing.clone();
+        self.agents_shown = agents;
         Some(listing)
     }
 }
@@ -268,6 +291,11 @@ fn now_unix() -> i64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+}
+
+/// Session `session` of `machine`, as rho-ui-core keys it.
+pub(crate) fn session_key(machine: &str, session: &str) -> SessionKey {
+    SessionKey::new(MachineId::from(machine), SessionId::from(session))
 }
 
 #[cfg(test)]

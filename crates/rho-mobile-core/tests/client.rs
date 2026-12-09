@@ -17,11 +17,11 @@ use std::{
 };
 
 use rho_mobile_core::{
-    BridgeRefusal, Client, ClientError, ClientEvent, ConnectionFailure, ConnectionState,
-    DetachReason, InputForm, InputReply, Lead, ListFold, ListItem, ListToggle, Machine, MarkKind,
-    OptionKind, PromptKey, Resume, RowSpan, SearchLine, SectionHeader, SessionListing, SessionMove,
-    SessionTimeline, Shelf, Snooze, StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn,
-    TurnState, WorkStep,
+    AgentItem, AgentPart, AgentsListing, BridgeRefusal, ChildRole, Client, ClientError,
+    ClientEvent, ConnectionFailure, ConnectionState, DetachReason, InputForm, InputReply, Lead,
+    ListFold, ListItem, ListToggle, Machine, MarkKind, OptionKind, PromptKey, Resume, RowSpan,
+    SearchLine, SectionHeader, SessionListing, SessionMove, SessionTimeline, Shelf, Snooze,
+    StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn, TurnState, WorkStep,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -276,6 +276,57 @@ fn top(list: &SessionListing) -> Vec<&str> {
         ListItem::Lead { row } | ListItem::Session { row } => Some(row),
         _ => None,
     })
+}
+
+/// `agents`' parts, each with what its lines are and its count.
+fn part_counts(agents: &AgentsListing) -> Vec<(AgentPart, Vec<&'static str>, u32)> {
+    (agents.parts.iter())
+        .zip(agent_parts(agents))
+        .map(|(part, (_, lines))| {
+            let what = lines.into_iter().map(|(what, _)| what).collect();
+            (part.part, what, part.count)
+        })
+        .collect()
+}
+
+/// `agents`' parts, each with what its lines are, `ask`, `stream`,
+/// `worker` or `agent`, and the session each is of, in order.
+fn agent_parts(agents: &AgentsListing) -> Vec<(AgentPart, Vec<(&'static str, &str)>)> {
+    let line = |item: &AgentItem| {
+        let (what, row) = match *item {
+            AgentItem::Ask { row, .. } => ("ask", row),
+            AgentItem::Stream { row, .. } => ("stream", row),
+            AgentItem::Worker { row, .. } => ("worker", row),
+            AgentItem::Agent { row, .. } => ("agent", row),
+        };
+        let row = &agents.rows[usize::try_from(row).expect("an index")];
+        (what, row.id.as_str())
+    };
+    agents
+        .parts
+        .iter()
+        .map(|part| {
+            let lines = part.lines.iter().map(|shown| line(&shown.item)).collect();
+            (part.part, lines)
+        })
+        .collect()
+}
+
+/// Session `session`'s agents, on devbox, as the next list sent finds them
+/// with `want` holding.
+async fn agents_when(
+    client: &Client,
+    session: &str,
+    what: &str,
+    want: impl Fn(&AgentsListing) -> bool,
+) -> AgentsListing {
+    until(client, what, |event| match event {
+        ClientEvent::SessionsChanged { .. } => {
+            (client.agents("devbox", session)).filter(|agents| want(agents))
+        }
+        _ => None,
+    })
+    .await
 }
 
 /// The next list in which `want` holds.
@@ -1583,6 +1634,263 @@ fn a_lead_lists_its_workstreams_and_asks_not_its_workers() {
         assert!(
             list.rows.iter().any(|row| row.id == "w2"),
             "listed, not drawn"
+        );
+    });
+}
+
+/// A session's agents list as rho-ui's desktop Agents tab lists them. A
+/// lead's list its tree: the worker's question under Needs you, then the
+/// orchestrator as a workstream over both its workers, which the session
+/// list never draws. The orchestrator's list its two workers by what they
+/// need: the asking one needs you, the one at rest is finished. A lead
+/// with no agents has an empty list; a session that started nothing has
+/// none.
+#[test]
+fn agents_list_a_leads_tree_and_an_orchestrators_workers() {
+    let machine = Machine1::start(Script::default());
+    let fake = &machine.fake;
+    fake.save_lead("lead", Path::new("/leads/ship"), "Ship the phone", &[]);
+    fake.start_session("lead", "orch", "Wire the list", Started::Idle);
+    fake.set_agent("orch", "orchestrator");
+    for worker in ["w1", "w2"] {
+        fake.start_session("orch", worker, &format!("Worker {worker}"), Started::Idle);
+        fake.set_agent(worker, "pr-worker");
+    }
+    fake.pose("w1", Pose::Question("Merge #12 first?"));
+    fake.save_session("mine", Path::new("/w/a"), "My own session");
+    fake.save_lead("lone", Path::new("/leads/lone"), "Plan alone", &[]);
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        listed(&client, "the worker's question", |list| {
+            items(list).any(|item| matches!(item, ListItem::Ask { .. }))
+        })
+        .await;
+
+        let lead = client.agents("devbox", "lead").expect("a lead's agents");
+        assert_eq!(lead.count, 1, "the lead started one session");
+        let mut parts = agent_parts(&lead);
+        assert_eq!(parts.len(), 2, "{lead:#?}");
+        // Workers come newest first: which is newer is the fake's to say.
+        parts[1].1[1..].sort_unstable();
+        assert_eq!(
+            parts,
+            [
+                (AgentPart::NeedsYou, vec![("ask", "w1")]),
+                (
+                    AgentPart::Workstreams,
+                    vec![("stream", "orch"), ("worker", "w1"), ("worker", "w2")]
+                ),
+            ],
+            "{lead:#?}"
+        );
+        let stream = &lead.parts[1].lines[0].item;
+        let AgentItem::Stream {
+            kind: StreamKind::Orchestrator,
+            mark,
+            ..
+        } = stream
+        else {
+            panic!("an orchestrator's workstream: {stream:?}");
+        };
+        assert_eq!(mark.kind, MarkKind::NeedsYou, "a worker of it asks");
+        assert_eq!(lead.parts[1].count, 1, "one workstream, workers aside");
+
+        let orch = client.agents("devbox", "orch").expect("its workers");
+        assert_eq!(orch.count, 2);
+        assert_eq!(
+            agent_parts(&orch),
+            [
+                (AgentPart::NeedsYou, vec![("agent", "w1")]),
+                (AgentPart::Finished, vec![("agent", "w2")]),
+            ],
+            "{orch:#?}"
+        );
+        let roles: Vec<ChildRole> = (orch.parts.iter())
+            .flat_map(|part| &part.lines)
+            .filter_map(|line| match line.item {
+                AgentItem::Agent { role, .. } => Some(role),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(roles, [ChildRole::Started, ChildRole::Started]);
+        let mut titles: Vec<&str> = orch.rows.iter().map(|row| row.title.as_str()).collect();
+        titles.sort_unstable();
+        assert_eq!(
+            titles,
+            ["Worker w1", "Worker w2"],
+            "the rows its lines point at"
+        );
+
+        let lone = client.agents("devbox", "lone").expect("a lead's agents");
+        assert_eq!((lone.count, lone.parts.len()), (0, 0), "{lone:#?}");
+        assert_eq!(client.agents("devbox", "mine"), None, "it started nothing");
+        assert_eq!(client.agents("devbox", "gone"), None, "not listed");
+    });
+}
+
+/// A followed lead's agents come again as they change, though the list
+/// shows no change: with the leads folded, a worker that waits on the
+/// person asks something else, which only the lead's agents say. They
+/// come once as it is followed, so a read before is read again, and no
+/// more once it is not.
+#[test]
+fn a_followed_sessions_agents_change_though_the_list_does_not() {
+    let machine = Machine1::start(Script::default());
+    let fake = &machine.fake;
+    fake.save_lead("lead", Path::new("/leads/ship"), "Ship the phone", &[]);
+    fake.start_session("lead", "orch", "Wire the list", Started::Idle);
+    fake.set_agent("orch", "orchestrator");
+    fake.start_session("orch", "w1", "Worker w1", Started::Idle);
+    fake.set_agent("w1", "pr-worker");
+    fake.pose("w1", Pose::Question("Merge #12 first?"));
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    let asks = |list: &SessionListing| items(list).any(|item| matches!(item, ListItem::Ask { .. }));
+    let asked = |agents: &AgentsListing| -> Vec<String> {
+        (agents.parts.iter())
+            .flat_map(|part| &part.lines)
+            .filter_map(|line| match &line.item {
+                AgentItem::Ask { question, .. } => Some(question.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    block_on(async {
+        listed(&client, "the worker's question", asks).await;
+        client.toggle(&ListToggle::Leads);
+        let folded = listed(&client, "the leads folded", |list| !asks(list)).await;
+        client
+            .attach("devbox", "lead")
+            .await
+            .expect("the lead attaches");
+        listed(&client, "the list again, the lead followed", |list| {
+            *list == folded
+        })
+        .await;
+        let lead = client.agents("devbox", "lead").expect("a lead's agents");
+        assert_eq!(asked(&lead), ["Merge #12 first?"]);
+
+        fake.pose("w1", Pose::Question("Rebase onto main first?"));
+        agents_when(&client, "lead", "the other question", |agents| {
+            asked(agents) == ["Rebase onto main first?"]
+        })
+        .await;
+        assert_eq!(client.sessions(), folded, "the list showed no change");
+
+        client
+            .detach("devbox", "lead")
+            .await
+            .expect("the lead detaches");
+        fake.pose("w1", Pose::Question("Squash it first?"));
+        within("the third question read", async {
+            while client.agents("devbox", "lead").map(|lead| asked(&lead))
+                != Some(vec!["Squash it first?".to_owned()])
+            {
+                smol::Timer::after(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        // The next list is the search's: none came for the question.
+        client.search("first");
+        let next = until(&client, "the next list", |event| match event {
+            ClientEvent::SessionsChanged { list } => Some(list),
+            _ => None,
+        })
+        .await;
+        assert_ne!(next, folded, "a list came for the question");
+    });
+}
+
+/// A lead's workstream marked Done, and its own subagent once its run is
+/// over, land under Finished, which counts both; the subagent works under
+/// In progress first.
+#[test]
+fn a_leads_done_workstreams_and_subagents_finish() {
+    let machine = Machine1::start(Script::default());
+    let fake = &machine.fake;
+    fake.save_lead("lead", Path::new("/leads/ship"), "Ship the phone", &[]);
+    fake.start_session("lead", "orch", "Wire the list", Started::Idle);
+    fake.set_agent("orch", "orchestrator");
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    let has =
+        |part: AgentPart| move |agents: &AgentsListing| agents.parts.iter().any(|p| p.part == part);
+    block_on(async {
+        listed(&client, "the workstream", |list| {
+            items(list).any(|item| matches!(item, ListItem::Stream { .. }))
+        })
+        .await;
+        let lead = client.agents("devbox", "lead").expect("a lead's agents");
+        assert_eq!(
+            part_counts(&lead),
+            [(AgentPart::Workstreams, vec!["stream"], 1)]
+        );
+        // Its daemon tells a follower of the workstream its mark changed.
+        for session in ["lead", "orch"] {
+            client.attach("devbox", session).await.expect("it attaches");
+        }
+
+        fake.set_mark("orch", &NewSessionMark::Done);
+        let done = agents_when(
+            &client,
+            "lead",
+            "the workstream done",
+            has(AgentPart::Finished),
+        )
+        .await;
+        assert_eq!(
+            part_counts(&done),
+            [(AgentPart::Finished, vec!["stream"], 1)]
+        );
+
+        client
+            .prompt("devbox", "lead", "subagent", &PromptKey::new())
+            .await
+            .expect("the lead's turn begins");
+        let working = agents_when(
+            &client,
+            "lead",
+            "the subagent at work",
+            has(AgentPart::InProgress),
+        )
+        .await;
+        assert_eq!(
+            part_counts(&working),
+            [
+                (AgentPart::InProgress, vec!["agent"], 1),
+                (AgentPart::Finished, vec!["stream"], 1),
+            ],
+            "{working:#?}"
+        );
+        let subagent = &working.parts[0].lines[0].item;
+        assert!(
+            matches!(
+                subagent,
+                AgentItem::Agent {
+                    role: ChildRole::Delegated,
+                    ..
+                }
+            ),
+            "{subagent:?}"
+        );
+        assert_eq!(working.count, 2, "the workstream and the subagent");
+
+        fake.finish_subagent(&SessionId::from("lead"));
+        let finished = agents_when(&client, "lead", "the subagent finished", |agents| {
+            !has(AgentPart::InProgress)(agents)
+        })
+        .await;
+        assert_eq!(
+            part_counts(&finished),
+            [(AgentPart::Finished, vec!["stream", "agent"], 2)],
+            "{finished:#?}"
         );
     });
 }
