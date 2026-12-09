@@ -129,7 +129,7 @@ private struct WorkLine<Icon: View, Label: View, Facts: View>: View {
     @ScaledLayout private var layout
 
     var body: some View {
-        HStack {
+        HStack(spacing: layout[Space.sibling]) {
             icon
                 .frame(width: layout[Row.iconColumn])
             label
