@@ -16,6 +16,10 @@ struct SessionListView: View {
     @State var filter: String?
     /// The pairing sheet, while it shows.
     @State var pairing: PairView.Start?
+    /// The sheet starting a session or a lead, while it shows.
+    @State var starting: StartView.Setup?
+    /// Opens a screen on the stack, as the session a start started.
+    var open: (Route) -> Void = { _ in }
 
     var body: some View {
         Group {
@@ -38,6 +42,7 @@ struct SessionListView: View {
         }
         .toolbar { toolbar }
         .sheet(item: $pairing) { PairView(start: $0) }
+        .startSheet($starting) { open(.session($0)) }
     }
 
     /// The machines this list draws from.
@@ -181,6 +186,17 @@ struct SessionListView: View {
         ToolbarItem(placement: .topBarTrailing) {
             NavigationLink(value: Route.machines) {
                 Label("Machines", systemImage: "desktopcomputer")
+            }
+        }
+        if !store.machines.isEmpty {
+            ToolbarItem(placement: .topBarTrailing) {
+                // On the machine the list keeps to, else the first connected.
+                let connected = store.machines.filter(\.state.isConnected).map(\.id)
+                StartMenu { kind in
+                    let kept = filter.flatMap { connected.contains($0) ? $0 : nil }
+                    starting = StartView.Setup(kind: kind, machine: kept ?? connected.first)
+                }
+                .disabled(connected.isEmpty)
             }
         }
     }
