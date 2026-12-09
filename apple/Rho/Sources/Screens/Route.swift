@@ -11,4 +11,13 @@ enum Route: Hashable {
     var session: SessionKey? {
         if case let .session(key) = self { key } else { nil }
     }
+
+    /// The session the person sees on this screen: a session's, or its
+    /// agents', as the desktop's Agents tab keeps its session on screen.
+    var seen: SessionKey? {
+        switch self {
+        case let .session(key), let .agents(key): key
+        default: nil
+        }
+    }
 }

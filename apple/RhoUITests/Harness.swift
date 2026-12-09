@@ -95,6 +95,14 @@ extension XCTestCase {
         field.typeText(text)
     }
 
+    /// Keeps a screenshot of `app` as `name`, for the pull request.
+    func keep(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// Types `text` in the composer and sends it.
     func send(_ app: XCUIApplication, _ text: String) {
         let composer = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch

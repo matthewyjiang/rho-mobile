@@ -22,7 +22,7 @@ mod timeline;
 mod transcript;
 mod words;
 
-pub use client::{Client, InputReply, Machine, PromptKey};
+pub use client::{Client, Focus, InputReply, Machine, PromptKey};
 pub use event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume};
 pub use pairing::{pair, PairFailure, PairedMachine};
 /// rho-ui-core's own, which the app sees as they are (`event.rs`,
