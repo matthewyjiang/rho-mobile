@@ -194,39 +194,17 @@ struct SessionView: View {
 
     private var composer: some View {
         let running = timeline?.state.runningTurn != nil
-        let hint = running ? "Steer" : "Ask Rho to do something"
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        return HStack(alignment: .bottom, spacing: 8) {
-            WrappingField(hint: hint, text: $draft, lines: 1 ... 6, focus: $composing, identifier: "Composer")
-                .padding(.leading, 18)
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, minHeight: fieldHeight, alignment: .leading)
-                .contentShape(.rect)
-                .onTapGesture { composing = true }
-            if running {
-                Button("Stop", systemImage: "stop.fill", action: stop)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .tint(Color.rhoDanger)
-                    .disabled(!connected || deleted)
-            }
-            if sending {
-                ProgressView()
-                    .frame(width: touchTarget, height: touchTarget)
-                    .accessibilityLabel("Sending")
-            } else if !draft.isEmpty || !running {
-                Button(running ? "Steer" : "Send", systemImage: "arrow.up", action: send)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.circle)
-                    .disabled(text.isEmpty || !connected || deleted)
-            }
-        }
-        .controlSize(.large)
-        .padding(.trailing, 4)
-        .padding(.vertical, 2)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
+        let open = connected && !deleted
+        return Composer(
+            hint: running ? "Steer" : "Ask Rho to do something",
+            text: $draft,
+            focus: $composing,
+            stop: running ? .init(title: "Stop", enabled: open, run: stop) : nil,
+            send: !draft.isEmpty || !running
+                ? .init(title: running ? "Steer" : "Send", enabled: !text.isEmpty && open, run: send) : nil,
+            busy: sending ? "Sending" : nil
+        )
     }
 
     /// The card of `input`, while it is open: an answer that fails after

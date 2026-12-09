@@ -1,0 +1,160 @@
+import RhoMobileCore
+import SwiftUI
+
+/// A page the start sheet goes on to.
+enum StartPage: Hashable {
+    /// The projects to start in, or for a lead, to reach.
+    case projects
+    /// A folder of the machine, its home with nil.
+    case folder(String?)
+}
+
+/// The projects a session may start in, or a lead may reach, as rho-ui's
+/// project picker lists them: the recently used first, then the rest, and
+/// Browse to go to any folder. A session's is one, a lead's any number.
+struct ProjectsView: View {
+    let kind: Kind
+    let projects: [Project]
+    /// The machine's home, which paths show as `~`; nil where its folders
+    /// can't be browsed.
+    let home: String?
+    let selected: Project?
+    @Binding var picked: [Project]
+    let choose: (Project) -> Void
+    @Environment(Store.self) private var store
+    @State private var query = ""
+
+    var body: some View {
+        let shown = projects.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+        List {
+            let recent = shown.filter { $0.used != nil }
+            let others = shown.filter { $0.used == nil }
+            if !recent.isEmpty {
+                Section("Recent") { ForEach(recent, id: \.path, content: row) }
+            }
+            if !others.isEmpty {
+                Section("Projects") { ForEach(others, id: \.path, content: row) }
+            }
+            if home != nil, query.isEmpty {
+                Section {
+                    NavigationLink(value: StartPage.folder(nil)) {
+                        Label("Browse", systemImage: "folder")
+                    }
+                }
+            }
+        }
+        .searchable(text: $query)
+        .overlay {
+            if shown.isEmpty, !query.isEmpty { ContentUnavailableView.search(text: query) }
+        }
+        .navigationTitle(kind == .lead ? "Projects" : "Project")
+    }
+
+    private func row(_ project: Project) -> some View {
+        let checked = switch kind {
+        case .session: selected?.path == project.path
+        case .lead: picked.contains { $0.path == project.path }
+        }
+        return Button {
+            switch kind {
+            case .session: choose(project)
+            case .lead:
+                if checked { picked.removeAll { $0.path == project.path } } else { picked.append(project) }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                ProjectBadge(project: project.name)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(project.name)
+                        .foregroundStyle(.primary)
+                    Text(shortPath(project.path, home: home))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 8)
+                if let used = project.used {
+                    Text(store.ago(used))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                Image(systemName: "checkmark")
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Color.rhoAccent)
+                    .opacity(checked ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: touchTarget)
+        }
+        .accessibilityAddTraits(checked ? .isSelected : [])
+    }
+}
+
+/// One of the machine's folders, browsed through its daemon: its
+/// subfolders go on, and Choose (a lead's Add) takes the project the
+/// folder is in, as rho-ui adds a folder.
+struct FolderView: View {
+    let machine: String
+    /// The folder; nil for the machine's home.
+    let path: String?
+    let home: String?
+    let kind: Kind
+    let choose: (Project) -> Void
+    @Environment(Store.self) private var store
+    @State private var folders: Folders?
+    @State private var problem: String?
+
+    var body: some View {
+        List {
+            if let problem {
+                ProblemLabel(problem)
+            }
+            // Up from the folder, as rho-ui's `..`: a project may be
+            // outside the home.
+            if let at = folders?.path, at != "/" {
+                let parent = (at as NSString).deletingLastPathComponent
+                NavigationLink(value: StartPage.folder(parent)) {
+                    Label(shortPath(parent, home: home), systemImage: "arrow.turn.left.up")
+                }
+            }
+            ForEach(folders?.subfolders ?? [], id: \.path) { folder in
+                NavigationLink(value: StartPage.folder(folder.path)) {
+                    Label(folder.name, systemImage: folder.git ? "arrow.triangle.branch" : "folder")
+                }
+            }
+        }
+        .overlay {
+            if folders == nil, problem == nil { ProgressView() }
+        }
+        .navigationTitle(title)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(kind == .lead ? "Add" : "Choose", systemImage: "checkmark") {
+                    if let folders { choose(folders.project) }
+                }
+                .disabled(folders == nil)
+            }
+        }
+        .task {
+            do {
+                folders = try await store.folders(on: machine, at: path)
+            } catch {
+                problem = store.words(of: error)
+            }
+        }
+    }
+
+    private var title: String {
+        guard let path = folders?.path ?? path else { return "~" }
+        return path == home ? "~" : (path as NSString).lastPathComponent
+    }
+}
+
+/// `path` with the machine's home as `~`, as rho-ui shows a folder.
+func shortPath(_ path: String, home: String?) -> String {
+    guard let home else { return path }
+    if path == home { return "~" }
+    return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+}

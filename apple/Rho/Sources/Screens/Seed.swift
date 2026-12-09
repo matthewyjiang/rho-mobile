@@ -10,6 +10,8 @@ struct Seed {
         /// Pair, with the code it holds and why it paired nothing.
         case pairMachine(PairView.Start)
         case pairDevice
+        /// Start a session or a lead, as set up so far.
+        case start(StartView.Setup)
     }
 
     var sheet: Sheet?
@@ -36,5 +38,9 @@ struct Seed {
 
     var pairing: PairView.Start? {
         if case let .pairMachine(start) = sheet { start } else { nil }
+    }
+
+    var starting: StartView.Setup? {
+        if case let .start(start) = sheet { start } else { nil }
     }
 }

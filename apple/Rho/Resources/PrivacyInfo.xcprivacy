@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- The app's privacy manifest. The core's Rust links stat and fstat, which
      App Store Connect counts as reading file timestamps; they only ever
-     read files in the app's container. The app tracks no one and collects
+     read files in the app's container. It keeps its own settings in
+     UserDefaults, read by it alone. The app tracks no one and collects
      nothing for its developer. -->
 <plist version="1.0">
 <dict>
@@ -20,6 +21,14 @@
 			<key>NSPrivacyAccessedAPITypeReasons</key>
 			<array>
 				<string>C617.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>CA92.1</string>
 			</array>
 		</dict>
 	</array>

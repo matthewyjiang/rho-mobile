@@ -57,6 +57,11 @@ final class Store {
     /// desktop lists them in its Agents tab (`Client.agents`), again with
     /// each list the client sends.
     var agents: [SessionKey: AgentsListing]
+    /// What each machine offers a new session, and its folders by
+    /// machine and path ("" for its home), for the mockups; the app asks
+    /// its client.
+    @ObservationIgnored private let startFixtures: [String: StartChoices]
+    @ObservationIgnored private let folderFixtures: [String: [String: Folders]]
     /// The time the mockups' clock stands at, so every shot says the same;
     /// nil for the app, whose screens follow the real one.
     let clock: Date?
@@ -71,6 +76,9 @@ final class Store {
     /// The sessions the screens show, each followed while its machine is
     /// connected.
     @ObservationIgnored private var watched: Set<SessionKey> = []
+    /// The sessions `start` follows on their way to the screen that will
+    /// show them, which no screen of the stack names yet.
+    @ObservationIgnored private var starting: Set<SessionKey> = []
     /// The sessions the client follows, or is attaching.
     @ObservationIgnored private var following: Set<SessionKey> = []
     @ObservationIgnored private let reconnects = Reconnects()
@@ -89,6 +97,8 @@ final class Store {
         devices: [String: [PairedDevice]] = [:],
         pairings: [String: PairingCode] = [:],
         agents: [SessionKey: AgentsListing] = [:],
+        startChoices: [String: StartChoices] = [:],
+        folders: [String: [String: Folders]] = [:],
         clock: Date? = nil,
         offersDevices: Bool
     ) {
@@ -100,6 +110,8 @@ final class Store {
         self.devices = devices
         self.pairings = pairings
         self.agents = agents
+        startFixtures = startChoices
+        folderFixtures = folders
         self.clock = clock
         self.offersDevices = offersDevices
     }
@@ -232,6 +244,7 @@ final class Store {
     /// clears, and while the app is in front a turn that ends there
     /// leaves none.
     func follow(_ keys: Set<SessionKey>, onScreen top: SessionKey?) {
+        let keys = keys.union(starting)
         for key in watched.subtracting(keys) { unwatch(key) }
         for key in keys.subtracting(watched) { watch(key) }
         show(top)
@@ -475,6 +488,79 @@ final class Store {
         try await hold.onWire {
             try await client.answer(machine: key.machine, session: key.id, input: input, reply: reply)
         }
+    }
+
+    // MARK: Starting a session
+
+    /// What `machine` offers a new session or lead: its projects, the most
+    /// recently used first, and what may run it.
+    func startChoices(on machine: String) async throws -> StartChoices {
+        guard let client else {
+            guard let choices = startFixtures[machine] else { throw ClientError.NotConnected(machine: machine) }
+            return choices
+        }
+        return try await client.startChoices(machine: machine)
+    }
+
+    /// `folder` of `machine` and its subfolders, or its home's with nil.
+    func folders(on machine: String, at folder: String?) async throws -> Folders {
+        guard let client else {
+            guard let folders = folderFixtures[machine]?[folder ?? ""] else { throw ClientError.NotConnected(machine: machine) }
+            return folders
+        }
+        return try await client.folders(machine: machine, folder: folder)
+    }
+
+    /// Starts `opening` on `machine` with `prompt` as its first, as rho-ui's
+    /// desktop starts a draft: opens the session, follows it, and sends the
+    /// prompt, returning once its turn began. Going to the background waits
+    /// for all of it, as for one call. The prompt goes once: a session saved
+    /// nowhere yet doesn't outlive its connection, so a cut fails the start.
+    /// One whose prompt never went, or that its daemon refused, is let go
+    /// (`Client.letGo`), with the folder made for it; one whose prompt was
+    /// cut may have started, so it only stops being followed.
+    func start(_ opening: Opening, on machine: String, prompt: String) async throws -> SessionKey {
+        guard let client, let hold else { return SessionKey(machine: machine, id: "new") }
+        return try await hold.onWire {
+            let opened = switch opening {
+            case let .session(new): try await client.openSession(machine: machine, new: new)
+            case let .lead(projects): try await client.openLead(machine: machine, projects: projects, firstPrompt: prompt)
+            }
+            let key = SessionKey(machine: machine, id: opened.session)
+            // Followed before its first prompt, so its turn streams in live
+            // and the session's screen finds it followed.
+            starting.insert(key)
+            defer { starting.remove(key) }
+            watched.insert(key)
+            following.insert(key)
+            var sent = false
+            do {
+                try Task.checkCancellation()
+                try await client.attach(machine: machine, session: opened.session)
+                try Task.checkCancellation()
+                sent = true
+                try await client.prompt(machine: machine, session: opened.session, text: prompt, key: PromptKey())
+            } catch {
+                let refused = if case .Daemon? = error as? ClientError { true } else { false }
+                unwatch(key)
+                if !sent || refused { await client.letGo(machine: machine, opened: opened) }
+                throw error
+            }
+            return key
+        }
+    }
+
+    /// Stops following session `key`, which `start` followed for a screen
+    /// that won't show it: the start was cancelled once its turn began.
+    func unfollowStarted(_ key: SessionKey) {
+        unwatch(key)
+    }
+
+    /// What `start` opens.
+    enum Opening {
+        case session(NewSession)
+        /// A lead, reaching `projects`.
+        case lead(projects: [String])
     }
 
     /// What went wrong with a call to the client, in rho's words (the

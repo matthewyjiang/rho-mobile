@@ -16,6 +16,7 @@ mod link;
 mod pairing;
 mod session_list;
 mod snapshot;
+mod start;
 #[cfg(feature = "test-support")]
 mod testing;
 mod timeline;
@@ -26,11 +27,11 @@ pub use client::{Client, Focus, InputReply, Machine, PromptKey};
 pub use event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume};
 pub use pairing::{pair, PairFailure, PairedMachine};
 /// rho-ui-core's own, which the app sees as they are (`event.rs`,
-/// `session_list.rs`, `timeline.rs`).
+/// `session_list.rs`, `start.rs`, `timeline.rs`).
 pub use rho_ui_core::{
     session_list::{shelf::Shelf, StreamKind},
-    BridgeRefusal, CertificateProblem, ChildRole, ConnectionFailure, KeychainError, Lead,
-    OutputKind, RestartCost, RetryReason, Summary, ToolFact, ToolKind,
+    BridgeRefusal, CertificateProblem, Checkout, ChildRole, ConnectionFailure, KeychainError, Kind,
+    Lead, OutputKind, RestartCost, RetryReason, Runtime, Summary, ToolFact, ToolKind,
 };
 pub use session_list::{
     AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart, ListFold, ListItem, ListLine,
@@ -39,6 +40,10 @@ pub use session_list::{
 };
 pub use snapshot::{
     InputForm, InputOption, InputPrompt, OptionKind, QuestionOption, QuestionPrompt, TextBox,
+};
+pub use start::{
+    prompt_hint, start_title, Folders, ModelPick, NewSession, Opened, Project, RuntimeChoice,
+    StartChoices, Subfolder,
 };
 #[cfg(feature = "test-support")]
 pub use testing::{FakeDevice, FakeMachine};

@@ -451,6 +451,10 @@ impl Client {
         let id = SessionId::from(session);
         let turn = daemon.prompt(&id, &Prompt::from(text), &key.0).await?;
         link.change_open(&self.inner, session, |open| open.session.turn_began(&turn));
+        // A session's first prompt saves it, and a turn that starts and
+        // ends between two job reads changes no work under way: listed
+        // again, as rho-ui's desktop lists once a prompt was taken.
+        link.relist.notify_one();
         Ok(())
     }
 
@@ -537,6 +541,11 @@ impl Client {
             redial_wait,
             first_connect,
         };
+    }
+
+    /// The connection to machine `id`, for a call to its daemon.
+    pub(crate) fn daemon(&self, id: &str) -> Result<Daemon, ClientError> {
+        self.inner.machine(id)?.daemon(id)
     }
 
     fn connect_target(&self, id: &str, target: BridgeTarget) {

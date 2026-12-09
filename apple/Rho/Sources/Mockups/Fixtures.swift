@@ -288,6 +288,8 @@ enum Fixtures {
             devices: devices(),
             pairings: [workstation: pairing()],
             agents: agents(),
+            startChoices: [workstation: startChoices, devbox: startChoices],
+            folders: [workstation: folders, devbox: folders],
             clock: now,
             offersDevices: true
         )
