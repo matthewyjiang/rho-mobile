@@ -22,6 +22,7 @@ struct Mockup: Identifiable {
     }
 
     static let all: [Mockup] = pair + machines + list + session + approval + questions + devices + notification + connection
+        + agents
 
     static func named(_ name: String) -> Mockup? { all.first { $0.id == name } }
 
@@ -225,6 +226,23 @@ struct Mockup: Identifiable {
             store.detached[Fixtures.tally] = .failed(message: "session s-tally not found")
         },
     ]
+
+    // MARK: 10. Agents
+
+    private static let ship = Route.session(Fixtures.shipLead)
+    private static let wire = Route.session(Fixtures.wireOrchestrator)
+
+    static let agents = [
+        // The lead's whole tree: the requests under it, each workstream
+        // over its workers, its own subagent, the finished part folded.
+        Mockup(id: "10-agents-lead", path: [ship, .agents(Fixtures.shipLead)]),
+        Mockup(id: "10-agents-lead-finished", path: [ship, .agents(Fixtures.shipLead)], seed: Seed(finishedOpen: true)),
+        // An orchestrator's workers, opened from the lead's card, by what
+        // they need.
+        Mockup(id: "10-agents-orchestrator", path: [wire, .agents(Fixtures.wireOrchestrator)], seed: Seed(finishedOpen: true)),
+        // The session screen offers them, counted.
+        Mockup(id: "10-agents-button", path: [wire]),
+    ]
 }
 
 /// The screens iOS draws, which the notification mockups compose.
@@ -265,4 +283,5 @@ struct MockupHost: View {
 #Preview("Pair") { MockupHost(mockup: .named("01-pair-used")!) }
 #Preview("Machines") { MockupHost(mockup: .named("02-machines-states")!) }
 #Preview("Reconnecting") { MockupHost(mockup: .named("09-session-reconnecting")!) }
+#Preview("Agents") { MockupHost(mockup: .named("10-agents-lead")!) }
 #endif

@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use rho_ui_core::{
     session_list::{
         shelf::{self, Shelf},
-        Family, Fold, Item, LeadsLine, Named, Phase, Row, SessionList, Status, StreamKind,
-        SHELF_PAGE,
+        AskLine, Family, Fold, Item, LeadsLine, Named, Phase, Row, SessionList, Status, Stream,
+        StreamKind, SHELF_PAGE,
     },
     Kind, RunEnd, SessionKey,
 };
@@ -442,7 +442,10 @@ fn list_fold(fold: Fold) -> ListFold {
     }
 }
 
-fn list_row<'a>(row: &Row, named: &impl Fn(Kind, Option<usize>, &[usize]) -> Named<'a>) -> ListRow {
+pub(super) fn list_row<'a>(
+    row: &Row,
+    named: &impl Fn(Kind, Option<usize>, &[usize]) -> Named<'a>,
+) -> ListRow {
     let mut projects: Vec<String> = Vec::new();
     for (name, _) in named(row.kind, Some(row.workspace), &row.added) {
         // Two checkouts of one project are one project.
@@ -471,10 +474,7 @@ fn list_row<'a>(row: &Row, named: &impl Fn(Kind, Option<usize>, &[usize]) -> Nam
 /// drafts, which it makes none of, and the gap the desktop stretches above
 /// the shelves.
 fn line(list: &SessionList, item: Item, at: &impl Fn(usize) -> Option<u32>) -> Option<ListLine> {
-    let key = |ix: usize| {
-        let id = &list.row_at(ix).id;
-        format!("{}/{}", id.machine, id.id.as_str())
-    };
+    let key = |ix: usize| line_key(list.row_at(ix));
     let (id, item) = match item {
         Item::Draft(_)
         | Item::Gap
@@ -484,34 +484,27 @@ fn line(list: &SessionList, item: Item, at: &impl Fn(usize) -> Option<u32>) -> O
         | Item::LeadEnd => return None,
         Item::Lead(ix) => (format!("lead-{}", key(ix)), ListItem::Lead { row: at(ix)? }),
         Item::Ask(line) => {
-            let request = list.row_at(line.row).asks.get(line.ask);
-            debug_assert!(request.is_some(), "an ask the row has");
-            let request = request?;
-            let input = request.id().as_u64();
+            let asked = asked(list, line)?;
             (
-                format!("ask-{}-{input}", key(line.row)),
+                asked.id,
                 ListItem::Ask {
                     row: at(line.row)?,
-                    input,
-                    question: request.title().to_owned(),
+                    input: asked.input,
+                    question: asked.question,
                 },
             )
         }
         Item::Stream(ix) => {
             let stream = list.stream_at(ix);
-            // rho-ui-core: a workstream's workers show nowhere, as rho-ui
-            // lists them in its orchestrator's Agents tab, which the phone
-            // has none of yet; the one that asks shows under its Ask.
-            // With no pull request read (see `rebuild`), how
-            // far a workstream got ("2 of 4 merged") would always read
-            // none merged, so only what it does shows.
-            let phase = list.rollup(stream, |_| None).phase;
+            // A workstream's workers show nowhere here, as on the desktop:
+            // its orchestrator's and its lead's agents list them
+            // (`agents.rs`); the one that asks shows under its Ask.
             (
-                format!("stream-{}", key(stream.row)),
+                stream_id(list, stream),
                 ListItem::Stream {
                     row: at(stream.row)?,
                     kind: stream.kind,
-                    mark: phase_mark(phase),
+                    mark: stream_mark(list, stream),
                 },
             )
         }
@@ -612,7 +605,49 @@ fn status_mark(status: Status) -> Mark {
     }
 }
 
-fn phase_mark(phase: Phase) -> Mark {
+/// `row`'s session as a line's ID names it: `<machine>/<session>`.
+pub(super) fn line_key(row: &Row) -> String {
+    format!("{}/{}", row.id.machine, row.id.id.as_str())
+}
+
+/// The request an ask line points at, as its line shows it.
+pub(super) struct Asked {
+    /// The line's ID: `ask-<machine>/<session>-<input>`.
+    pub(super) id: String,
+    /// The request, as the daemon numbered it.
+    pub(super) input: u64,
+    /// What it asks, as the agent wrote it.
+    pub(super) question: String,
+}
+
+/// The request ask `line` points at; `None` for one its row no longer
+/// has.
+pub(super) fn asked(list: &SessionList, line: AskLine) -> Option<Asked> {
+    let asker = list.row_at(line.row);
+    let request = asker.asks.get(line.ask);
+    debug_assert!(request.is_some(), "an ask the row has");
+    let request = request?;
+    let input = request.id().as_u64();
+    Some(Asked {
+        id: format!("ask-{}-{input}", line_key(asker)),
+        input,
+        question: request.title().to_owned(),
+    })
+}
+
+/// Workstream `stream`'s line ID: `stream-<machine>/<session>`.
+pub(super) fn stream_id(list: &SessionList, stream: &Stream) -> String {
+    format!("stream-{}", line_key(list.row_at(stream.row)))
+}
+
+/// What workstream `stream` comes to, with its workers. With no pull
+/// request read (see `Sessions::rebuild`), how far it got ("2 of 4
+/// merged") would always read none merged, so only what it does shows.
+pub(super) fn stream_mark(list: &SessionList, stream: &Stream) -> Mark {
+    phase_mark(list.rollup(stream, |_| None).phase)
+}
+
+pub(super) fn phase_mark(phase: Phase) -> Mark {
     let kind = match phase {
         Phase::NeedsYou => MarkKind::NeedsYou,
         Phase::CantRestore => MarkKind::CantRestore,
@@ -636,6 +671,6 @@ fn phase_mark(phase: Phase) -> Mark {
 }
 
 /// A count for the app, which no list comes near overflowing.
-fn count(n: usize) -> u32 {
+pub(super) fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }

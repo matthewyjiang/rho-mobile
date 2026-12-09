@@ -165,6 +165,10 @@ extension BridgeRefusal {
 /// A row's or control's minimum, as the user asked: 44 pt.
 let touchTarget: CGFloat = 44
 
+/// How far a session another started sits in from its starter, and a
+/// worker from its workstream.
+let nestedIndent: CGFloat = 16
+
 /// A text field's minimum, as tall as a large glass button beside it.
 let fieldHeight: CGFloat = touchTarget + 6
 

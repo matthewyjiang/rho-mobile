@@ -24,6 +24,11 @@ struct AppRoot: View {
                     screen(route, seed: route == seeded ? seed : Seed())
                 }
         }
+        // The sessions the stack shows are followed, however deep: one
+        // stays followed under a screen pushed over it.
+        .onChange(of: path, initial: true) {
+            store.follow(Set(path.compactMap(\.session)))
+        }
         // Over the whole stack: the row that moved may be gone by then.
         .alert(
             "Couldn't move the session",
@@ -41,6 +46,8 @@ struct AppRoot: View {
         switch route {
         case let .session(key):
             SessionView(key: key, seed: seed)
+        case let .agents(key):
+            AgentsView(key: key, seed: seed)
         case .machines: MachinesView(pairing: seed.pairing)
         case let .machine(id): MachineView(id: id)
         case let .devices(machine):

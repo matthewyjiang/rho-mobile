@@ -50,17 +50,28 @@ struct LineRowView: View {
     let clock: Date?
     /// Settled or snoozed apart from its family.
     let muted: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 8) {
+        // At an accessibility size the status goes on its own line, rather
+        // than squeeze the title to nothing beside it.
+        let large = typeSize.isAccessibilitySize
+        let layout = large
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(spacing: 8))
+        layout {
             Text(row.plainTitle)
                 .foregroundStyle(muted ? .secondary : .primary)
-                .lineLimit(1)
-            Spacer(minLength: 8)
+                .lineLimit(large ? 2 : 1)
+            if !large {
+                Spacer(minLength: 8)
+            }
             RowStatus(row: row, clock: clock)
                 .font(.subheadline)
-                .fixedSize()
+                // Whole beside the title; free to wrap under it.
+                .fixedSize(horizontal: !large, vertical: false)
         }
+        .padding(.vertical, large ? 4 : 0)
         .frame(minHeight: touchTarget)
         .accessibilityElement(children: .combine)
     }
@@ -146,10 +157,24 @@ struct StreamRowView: View {
     let mark: Mark
 
     var body: some View {
+        TreeRowView(symbol: kind.symbol, glyph: kind == .orchestrator ? "Orchestrator" : "Worker", row: row, mark: mark)
+    }
+}
+
+/// A session in a lead's tree, a workstream or a worker under one: `symbol`,
+/// its title, and what it comes to under it. A finished one is muted.
+struct TreeRowView: View {
+    let symbol: String
+    /// What the glyph says to VoiceOver.
+    let glyph: String
+    let row: ListRow
+    let mark: Mark
+
+    var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: kind.symbol)
+            Image(systemName: symbol)
                 .foregroundStyle(.secondary)
-                .accessibilityLabel(kind == .orchestrator ? "Orchestrator" : "Worker")
+                .accessibilityLabel(glyph)
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.plainTitle)
                     .foregroundStyle(row.finished ? .secondary : .primary)

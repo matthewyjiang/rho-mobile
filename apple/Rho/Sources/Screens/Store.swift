@@ -53,6 +53,10 @@ final class Store {
     var devices: [String: [PairedDevice]]
     /// The code each machine's "Pair a device" minted, while it shows.
     var pairings: [String: PairingCode]
+    /// The agents of each session followed that has any, as rho-ui's
+    /// desktop lists them in its Agents tab (`Client.agents`), again with
+    /// each list the client sends.
+    var agents: [SessionKey: AgentsListing]
     /// The time the mockups' clock stands at, so every shot says the same;
     /// nil for the app, whose screens follow the real one.
     let clock: Date?
@@ -70,6 +74,9 @@ final class Store {
     /// The sessions the client follows, or is attaching.
     @ObservationIgnored private var following: Set<SessionKey> = []
     @ObservationIgnored private let reconnects = Reconnects()
+    /// The prompts each session followed is sending, which leaving it, or
+    /// removing its machine, gives up.
+    @ObservationIgnored private var sends: [SessionKey: [UUID: Task<Void, any Error>]] = [:]
     /// Going to the background and back; none for the mockups.
     @ObservationIgnored private var hold: BackgroundHold?
 
@@ -81,6 +88,7 @@ final class Store {
         detached: [SessionKey: DetachReason] = [:],
         devices: [String: [PairedDevice]] = [:],
         pairings: [String: PairingCode] = [:],
+        agents: [SessionKey: AgentsListing] = [:],
         clock: Date? = nil,
         offersDevices: Bool
     ) {
@@ -91,6 +99,7 @@ final class Store {
         self.detached = detached
         self.devices = devices
         self.pairings = pairings
+        self.agents = agents
         self.clock = clock
         self.offersDevices = offersDevices
     }
@@ -134,7 +143,10 @@ final class Store {
         case let .connection(machine, state):
             set(state, of: machine)
         case let .sessionsChanged(list):
-            self.list = list
+            // It comes again unchanged when only a followed session's
+            // agents did.
+            if self.list != list { self.list = list }
+            for key in watched { readAgents(key) }
         case let .sessionListState(machine, .stale(message)):
             staleLists[machine] = message
         case let .sessionListState(machine, .current):
@@ -213,20 +225,42 @@ final class Store {
 
     // MARK: Following sessions
 
-    /// Follows session `key` while a screen shows it: attached whenever its
-    /// machine is connected, and again after each reconnect, from where it
-    /// left off.
-    func watch(_ key: SessionKey) {
+    /// Follows the sessions `keys` names, the screens of the navigation
+    /// stack, and no others: a session stays followed while a screen it
+    /// opened, such as its agents, shows over it.
+    func follow(_ keys: Set<SessionKey>) {
+        for key in watched.subtracting(keys) { unwatch(key) }
+        for key in keys.subtracting(watched) { watch(key) }
+    }
+
+    /// Follows session `key`: attached whenever its machine is connected,
+    /// and again after each reconnect, from where it left off.
+    private func watch(_ key: SessionKey) {
         guard client != nil else { return }
         watched.insert(key)
+        readAgents(key)
         attach(key)
     }
 
+    /// Gives up the prompts session `key` is sending.
+    private func cancelSends(_ key: SessionKey) {
+        sends.removeValue(forKey: key)?.values.forEach { $0.cancel() }
+    }
+
+    /// Reads session `key`'s agents, which change only as a list comes.
+    private func readAgents(_ key: SessionKey) {
+        guard let client else { return }
+        let read = client.agents(machine: key.machine, session: key.id)
+        if agents[key] != read { agents[key] = read }
+    }
+
     /// Stops following session `key`, which no screen shows any more.
-    func unwatch(_ key: SessionKey) {
+    private func unwatch(_ key: SessionKey) {
         guard client != nil else { return }
         watched.remove(key)
         timelines[key] = nil
+        agents[key] = nil
+        cancelSends(key)
         detached[key] = nil
         if following.remove(key) != nil { detach(key) }
     }
@@ -320,6 +354,8 @@ final class Store {
         staleLists[machine] = nil
         timelines = timelines.filter { $0.key.machine != machine }
         detached = detached.filter { $0.key.machine != machine }
+        agents = agents.filter { $0.key.machine != machine }
+        for key in sends.keys where key.machine == machine { cancelSends(key) }
         following = following.filter { $0.machine != machine }
         reconnects.gaveUp(machine)
         guard let client else { return }
@@ -365,14 +401,24 @@ final class Store {
     /// prompt, which returns once its turn began. A prompt the connection
     /// cut off goes again under the same `PromptKey` once the machine is
     /// back, so it starts one turn at most, unless the machine fails
-    /// meanwhile or the caller's task is cancelled; a steer has no key, so
-    /// it isn't sent again.
+    /// meanwhile or the session leaves the stack (`unwatch`); a steer has
+    /// no key, so it isn't sent again.
     func send(_ text: String, to key: SessionKey) async throws {
         guard let client, let hold else { return }
         if timelines[key]?.state.runningTurn != nil {
             try await hold.onWire { try await client.steer(machine: key.machine, session: key.id, text: text) }
             return
         }
+        let id = UUID()
+        let sending = Task { try await prompt(text, to: key, client: client, hold: hold) }
+        sends[key, default: [:]][id] = sending
+        defer { sends[key]?[id] = nil }
+        try await sending.value
+    }
+
+    /// Sends `text` as a prompt to session `key` until a connection takes
+    /// it: see `send`.
+    private func prompt(_ text: String, to key: SessionKey, client: Client, hold: BackgroundHold) async throws {
         let prompt = PromptKey()
         // core: follow-up after M6, `Client.prompt` resends after a cut itself.
         while true {
@@ -382,8 +428,11 @@ final class Store {
                     try await client.prompt(machine: key.machine, session: key.id, text: text, key: prompt)
                 }
             } catch let error as ClientError where error.cutOff {
+                // Cancelled as the session left the stack, even once the
+                // wait is over.
                 guard machine(key.machine)?.state.isFailed == false,
-                      await reconnects.wait(key.machine, after: connection)
+                      await reconnects.wait(key.machine, after: connection),
+                      !Task.isCancelled
                 else { throw error }
             }
         }

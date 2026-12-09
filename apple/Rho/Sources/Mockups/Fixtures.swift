@@ -287,6 +287,7 @@ enum Fixtures {
             timelines: timelines,
             devices: devices(),
             pairings: [workstation: pairing()],
+            agents: agents(),
             clock: now,
             offersDevices: true
         )
