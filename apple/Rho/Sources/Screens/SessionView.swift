@@ -12,10 +12,10 @@ struct SessionView: View {
     @State private var draft: String
     @FocusState private var composing: Bool
     @State private var folds: Folds
-    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var position: ScrollPosition
     /// Whether the newest rows show, so rows that stream in keep them in
     /// view; scrolled up, the transcript stays put.
-    @State private var atBottom = true
+    @State private var atBottom: Bool
     /// Whether the draft is on its way, until its turn began or the steer
     /// was taken.
     @State private var sending: Bool
@@ -31,6 +31,10 @@ struct SessionView: View {
     @State private var height: CGFloat = .infinity
     /// What the screen opens with, once: the keyboard up.
     private let focusComposer: Bool
+    /// Where its transcript opens, once.
+    private let opensAtBottom: Bool
+    /// Its opening scroll offset when it doesn't open at the bottom.
+    private let transcriptY: CGFloat?
 
     init(key: SessionKey, seed: Seed = Seed()) {
         self.key = key
@@ -39,7 +43,11 @@ struct SessionView: View {
         _sending = State(initialValue: seed.sending)
         _problem = State(initialValue: seed.problem)
         _cards = State(initialValue: seed.cards)
+        _position = State(initialValue: seed.transcriptY.map { ScrollPosition(y: $0) } ?? ScrollPosition(edge: .bottom))
+        _atBottom = State(initialValue: seed.transcriptY == nil)
         focusComposer = seed.focusComposer
+        opensAtBottom = seed.transcriptY == nil
+        transcriptY = seed.transcriptY
     }
 
     private var row: ListRow? { store.row(key) }
@@ -69,9 +77,12 @@ struct SessionView: View {
         // Opens at the newest rows, once they're laid out: the anchor alone
         // stops short at large text sizes. A fold the user opens grows
         // downward.
-        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(opensAtBottom ? .bottom : .top, for: .initialOffset)
         .scrollPosition($position)
-        .task { position.scrollTo(edge: .bottom) }
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .task {
+            if let transcriptY { position.scrollTo(y: transcriptY) } else { position.scrollTo(edge: .bottom) }
+        }
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.visibleRect.maxY >= geometry.contentSize.height - 32
         } action: { _, bottom in
@@ -84,7 +95,7 @@ struct SessionView: View {
         // The keyboard or a card shrinks the view from below: the newest
         // rows stay in view above it.
         .onScrollGeometryChange(for: CGFloat.self, of: \.contentInsets.bottom) { old, new in
-            if new > old { position.scrollTo(edge: .bottom) }
+            if opensAtBottom, new > old { position.scrollTo(edge: .bottom) }
         }
         .scrollDismissesKeyboard(.interactively)
         // Interactive dismissal can put the keyboard away without clearing
@@ -133,6 +144,10 @@ struct SessionView: View {
         .navigationTitle(row?.title ?? "Untitled")
         .navigationSubtitle(subtitle)
         .navigationBarTitleDisplayMode(.inline)
+        // Liquid Glass leaves the bar clear, while a subtitle makes it
+        // taller than the soft edge alone separates. Use the system bar
+        // material, not an overlay over the transcript.
+        .toolbarBackground(.bar, for: .navigationBar)
         // The whole screen's, the composer's bar's too, so the card
         // doesn't size itself.
         .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
