@@ -191,8 +191,14 @@ struct StartView: View {
         .onChange(of: setup.machine) { moved() }
         // A session's runtime picks its models.
         .onChange(of: setup.runtime) { setup.model = nil }
-        .onChange(of: setup.project) {
-            if setup.project?.git != true { setup.checkout = .local }
+        // Only a git project has worktrees; a session in one starts as the
+        // last did.
+        .onChange(of: setup.project) { was, project in
+            if project?.git != true {
+                setup.checkout = .local
+            } else if was?.git != true {
+                setup.checkout = inWorktree ? .newWorktree : .local
+            }
         }
         .onChange(of: setup.prompt) { setup.problem = nil }
     }
