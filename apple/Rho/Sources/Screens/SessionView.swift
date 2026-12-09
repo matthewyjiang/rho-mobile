@@ -86,6 +86,11 @@ struct SessionView: View {
             if new > old { position.scrollTo(edge: .bottom) }
         }
         .scrollDismissesKeyboard(.interactively)
+        // Interactive dismissal can put the keyboard away without clearing
+        // the composer's focus. Keep the focus with the drag that did it.
+        .simultaneousGesture(DragGesture().onEnded { drag in
+            if composing, drag.translation.height > touchTarget { composing = false }
+        })
         .overlay {
             if timeline == nil, connected, store.detached[key] == nil {
                 ProgressView()
