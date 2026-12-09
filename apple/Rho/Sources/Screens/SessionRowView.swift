@@ -43,7 +43,7 @@ struct SessionRowView: View {
 
     /// The line with `names` beside the badges, and `machine` if any.
     private func projectLine(names: String?, machine: String?) -> some View {
-        HStack {
+        HStack(spacing: layout[Space.sibling]) {
             if !row.projects.isEmpty {
                 ProjectStack(projects: row.projects)
             }
