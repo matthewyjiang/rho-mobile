@@ -115,18 +115,18 @@ struct SessionListView: View {
         switch item {
         case let .lead(ix), let .session(ix):
             let row = listing.row(ix)
-            NavigationLink(value: Route.session(row.key)) {
+            rowLink(row) {
                 SessionRowView(row: row, machine: machineLabel(row), clock: store.clock)
             }
             .sessionMoves(row)
         case let .ask(ix, _, question):
             let row = listing.row(ix)
-            NavigationLink(value: Route.session(row.key)) {
+            rowLink(row) {
                 AskRowView(question: question, asker: row)
             }
         case let .stream(ix, kind, mark):
             let row = listing.row(ix)
-            NavigationLink(value: Route.session(row.key)) {
+            rowLink(row) {
                 StreamRowView(row: row, kind: kind, mark: mark)
             }
             .sessionMoves(row)
@@ -145,14 +145,14 @@ struct SessionListView: View {
             }
         case let .child(ix):
             let row = listing.row(ix)
-            NavigationLink(value: Route.session(row.key)) {
+            rowLink(row) {
                 LineRowView(row: row, clock: store.clock, muted: row.away)
                     .padding(.leading, nestedIndent)
             }
             .sessionMoves(row)
         case let .shelved(ix, nested):
             let row = listing.row(ix)
-            NavigationLink(value: Route.session(row.key)) {
+            rowLink(row) {
                 LineRowView(row: row, clock: store.clock, muted: false)
                     .padding(.leading, nested ? nestedIndent : 0)
             }
@@ -160,6 +160,18 @@ struct SessionListView: View {
         case let .more(count, toggle):
             Button("Show \(count) more") { store.toggle(toggle) }
                 .frame(minHeight: touchTarget)
+        }
+    }
+
+    /// `row`'s content, opening its session unless only a machine the app
+    /// doesn't reach lists it, as rho-ui's sidebar gives such a row no click.
+    @ViewBuilder private func rowLink<Content: View>(_ row: ListRow, @ViewBuilder content: () -> Content) -> some View {
+        if row.heardOnly {
+            content()
+        } else {
+            NavigationLink(value: Route.session(row.key)) {
+                content()
+            }
         }
     }
 

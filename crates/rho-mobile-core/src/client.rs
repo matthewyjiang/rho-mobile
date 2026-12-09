@@ -621,6 +621,7 @@ impl Client {
             commands,
             task: Mutex::new(None),
             relist: Notify::new(),
+            pull_request_events: Mutex::new(HashMap::new()),
             state: Mutex::new(LinkState::new(machines.link_events())),
             reads: AsyncMutex::new(()),
         });
@@ -909,14 +910,24 @@ impl Inner {
         else {
             return;
         };
-        let failed = read.as_ref().err().cloned();
+        let failed = match &read {
+            Ok(read) => read.failed.clone(),
+            Err(error) => Some(error.clone()),
+        };
         if let Some(state) = entry.freshness.read(failed) {
             machines.events.send(ClientEvent::SessionListState {
                 machine: machine.id.clone(),
                 state,
             });
         }
-        let Ok(read) = read else { return };
+        let Ok(mut read) = read else { return };
+        if let Some(list) = &mut read.pull_requests {
+            let events = lock(&machine.pull_request_events);
+            list.sets.retain(|(session, _)| {
+                list.asked.get(session).copied().unwrap_or(0)
+                    == events.get(session).copied().unwrap_or(0)
+            });
+        }
         machines.sessions.read(&machine.id, read);
         // An open session the read listed only now.
         let open: Vec<String> = machine.state().sessions.keys().cloned().collect();
@@ -1015,6 +1026,9 @@ pub(crate) struct MachineLink {
     /// Lists the machine's saved sessions again, through its connection's
     /// follow loop ([`session_list::follow`]), which alone reads them.
     relist: Notify,
+    /// How many pull-request events each session has sent on this link,
+    /// so a list answer asked before one doesn't replace it.
+    pull_request_events: Mutex<HashMap<SessionId, u64>>,
     state: Mutex<LinkState>,
     /// Held by the file read under way ([`Client::image`]).
     reads: AsyncMutex<()>,
@@ -1193,7 +1207,9 @@ impl MachineLink {
             }
             state.sessions.keys().cloned().collect()
         };
-        // What they said is stale until they are followed again.
+        // What they said is stale until they are followed again, and what
+        // the connection read of pull requests went with it.
+        inner.change_list(|sessions| sessions.disconnected(&self.id));
         inner.unfeed(self, open.iter().map(String::as_str));
     }
 
@@ -1218,9 +1234,14 @@ impl MachineLink {
         });
         futures::future::join(
             futures::future::join_all(attaches),
-            session_list::follow(&daemon, &machine.relist, |read| {
-                inner.list_read(&machine, read);
-            }),
+            session_list::follow(
+                &daemon,
+                &machine.relist,
+                &machine.pull_request_events,
+                |read| {
+                    inner.list_read(&machine, read);
+                },
+            ),
         )
         .await;
     }
@@ -1281,6 +1302,19 @@ impl MachineLink {
                 // follows.
                 if update.mark_changed().is_some() {
                     self.relist.notify_one();
+                }
+                // `Session::apply` holds no pull requests, so what this
+                // says of them replaces the list's own, as rho-ui's
+                // desktop does, before the session itself is changed.
+                if let Some(pull_requests) = update.pull_requests() {
+                    // Before the event itself is taken, so a list answer
+                    // asked before it never replaces it.
+                    *lock(&self.pull_request_events)
+                        .entry(SessionId::from(session.as_str()))
+                        .or_default() += 1;
+                    let key = session_key(&self.id, session.as_str());
+                    let set = pull_requests.clone();
+                    inner.change_list(|sessions| sessions.replace_pull_requests(&key, set));
                 }
                 self.change_open(inner, session.as_str(), |open| {
                     if let Some(index) = open.session.apply(update) {

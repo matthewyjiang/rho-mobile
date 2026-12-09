@@ -113,9 +113,6 @@ struct PairFirst: View {
                 // The view makes its actions small; a regular one is the
                 // size of the system's buttons elsewhere.
                 .controlSize(.regular)
-                // The view sets its actions under a description; with none,
-                // they sat on the title.
-                .padding(.top, 8)
         }
     }
 }

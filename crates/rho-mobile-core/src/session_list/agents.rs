@@ -13,20 +13,18 @@
 // (`RightPanel::offer_agents`), what its label counts
 // (`AgentsSurface::label`), its parts and their words (`Part::label`), how
 // it lays them out (`AgentsSurface::rows`), and which part a child falls
-// in (`Agent::stage`). The phone reads no pull requests (see
-// `Sessions::rebuild`), so none of them weighs here: a started session at
-// rest is finished, whatever its pull request says. What rho-ui-core could
-// hold is `AgentsSurface::rows` as row indices.
+// in (`Agent::stage`) once its pull request's state weighs there. What
+// rho-ui-core could hold is `AgentsSurface::rows` as row indices.
 
 use std::collections::HashMap;
 
 use rho_ui_core::{
     session_list::{AskLine, Named, Row, SessionList, Status, Stream, StreamKind},
-    ChildRole, Kind, SessionKey,
+    ChildRole, Kind, PullRequestState, SessionKey, SessionPullRequests,
 };
 
 use super::listing::{
-    asked, count, line_key, list_row, phase_mark, stream_id, stream_mark, ListRow, Mark,
+    asked, count, line_key, list_row, pr_state, rollup_mark, stream_id, stream_mark, ListRow, Mark,
 };
 
 /// A session's agents, as rho-ui's desktop lists them in its Agents tab:
@@ -148,6 +146,7 @@ pub enum ChildRole {
 pub(super) fn agents<'a>(
     list: &SessionList,
     named: impl Fn(Kind, Option<usize>, &[usize]) -> Named<'a>,
+    pull_requests: &HashMap<SessionKey, SessionPullRequests>,
     id: &SessionKey,
 ) -> Option<AgentsListing> {
     let session = list.row(id)?;
@@ -172,17 +171,19 @@ pub(super) fn agents<'a>(
         for stream in &tree.active {
             parts
                 .workstreams
-                .extend(stream_lines(list, stream, &mut rows));
+                .extend(stream_lines(list, stream, pull_requests, &mut rows));
         }
         for stream in &tree.done {
-            parts.finished.extend(stream_lines(list, stream, &mut rows));
+            parts
+                .finished
+                .extend(stream_lines(list, stream, pull_requests, &mut rows));
         }
     }
     for row in agents {
         let Some(line) = agent_line(row, &mut rows) else {
             continue;
         };
-        match Stage::of(row) {
+        match Stage::of(row, pull_requests) {
             Stage::NeedsYou => parts.needs_you.push(line),
             Stage::InProgress => parts.in_progress.push(line),
             Stage::Finished => parts.finished.push(line),
@@ -263,20 +264,34 @@ enum Stage {
 }
 
 impl Stage {
-    /// The part child `row` falls in: waiting for the person first, then a
-    /// run that is over or a session at rest is finished, and anything
-    /// else is in progress.
-    fn of(row: &Row) -> Self {
+    /// The part child `row` falls in, as rho-ui's desktop places it:
+    /// waiting for the person first; then a run that is over, or a session
+    /// whose pull request merged or closed, is finished; a session at rest
+    /// with no open pull request is finished; anything else is in progress.
+    fn of(row: &Row, pull_requests: &HashMap<SessionKey, SessionPullRequests>) -> Self {
+        let pr = (!row.is_delegated())
+            .then(|| pr_state(pull_requests, &row.id))
+            .flatten();
+        let pr_ended = pr.is_some_and(|pr| {
+            matches!(
+                pr.state,
+                PullRequestState::Merged | PullRequestState::Closed
+            )
+        });
         match row.status() {
             Some(Status::NeedsYou(_) | Status::CantRestore) => Stage::NeedsYou,
-            Some(Status::Ended(_) | Status::Done) | None => Stage::Finished,
+            Some(Status::Ended(_)) => Stage::Finished,
+            _ if pr_ended => Stage::Finished,
+            None | Some(Status::Done) if pr.is_none() => Stage::Finished,
             Some(
                 Status::Working(_)
                 | Status::Asking
                 | Status::Background
                 | Status::Watching
-                | Status::Queued(_),
-            ) => Stage::InProgress,
+                | Status::Queued(_)
+                | Status::Done,
+            )
+            | None => Stage::InProgress,
         }
     }
 }
@@ -297,13 +312,18 @@ fn ask_line<'l>(list: &'l SessionList, line: AskLine, rows: &mut Rows<'l>) -> Op
 
 /// `stream`'s line, then its workers', each with what it comes to, as the
 /// session list's workstreams say it ([`stream_mark`]).
-fn stream_lines<'l>(list: &'l SessionList, stream: &Stream, rows: &mut Rows<'l>) -> Vec<AgentLine> {
+fn stream_lines<'l>(
+    list: &'l SessionList,
+    stream: &Stream,
+    pull_requests: &HashMap<SessionKey, SessionPullRequests>,
+    rows: &mut Rows<'l>,
+) -> Vec<AgentLine> {
     let head = AgentLine {
         id: stream_id(list, stream),
         item: AgentItem::Stream {
             row: rows.at(list.row_at(stream.row)),
             kind: stream.kind,
-            mark: stream_mark(list, stream),
+            mark: stream_mark(list, stream, pull_requests),
         },
     };
     let workers = stream.workers.iter().map(|&ix| {
@@ -312,7 +332,7 @@ fn stream_lines<'l>(list: &'l SessionList, stream: &Stream, rows: &mut Rows<'l>)
             id: format!("worker-{}", line_key(worker)),
             item: AgentItem::Worker {
                 row: rows.at(worker),
-                mark: phase_mark(worker.rollup(None).phase),
+                mark: rollup_mark(worker.rollup(pr_state(pull_requests, &worker.id))),
             },
         }
     });

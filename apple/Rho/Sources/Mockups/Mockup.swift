@@ -124,6 +124,18 @@ struct Mockup: Identifiable {
             open: steps.open.union([.step(edits.steps[0].entry)])
         )), change: done),
         Mockup(id: "04-session-keyboard", path: [tally], seed: Seed(draft: jsonFlag, focusComposer: true), change: done),
+        // Long enough to cross the navigation bar: at its newest rows,
+        // scrolled up, and each with the keyboard up.
+        Mockup(id: "04-session-long", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.tallyLong },
+        Mockup(id: "04-session-long-scrolled", path: [tally], seed: Seed(transcriptY: 420)) {
+            $0.timelines[Fixtures.tally] = Fixtures.tallyLong
+        },
+        Mockup(id: "04-session-long-keyboard", path: [tally], seed: Seed(draft: jsonFlag, focusComposer: true)) {
+            $0.timelines[Fixtures.tally] = Fixtures.tallyLong
+        },
+        Mockup(id: "04-session-long-scrolled-keyboard", path: [tally], seed: Seed(
+            draft: jsonFlag, focusComposer: true, transcriptY: 420
+        )) { $0.timelines[Fixtures.tally] = Fixtures.tallyLong },
         Mockup(id: "04-session-lines", path: [tally], seed: Seed(draft: threeLines, focusComposer: true), change: done),
         // The keyboard up for nothing typed yet: Send greyed.
         Mockup(id: "04-session-composing", path: [tally], seed: Seed(focusComposer: true), change: done),

@@ -30,6 +30,9 @@ struct Seed {
     /// failed.
     var sending = false
     var problem: String?
+    /// The transcript's opening scroll offset, for shots of a long transcript
+    /// scrolled up; nil opens its newest rows.
+    var transcriptY: CGFloat?
     /// Whether a session's agents show their finished part.
     var finishedOpen = false
 

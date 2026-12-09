@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use rho_ui_core::{
     session_list::{
         shelf::{self, Shelf},
-        AskLine, Family, Fold, Item, LeadsLine, Named, Phase, Row, SessionList, Status, Stream,
-        StreamKind, SHELF_PAGE,
+        AskLine, Family, Fold, Item, LeadsLine, Named, Phase, PrState, Progress, Rollup, Row,
+        SessionList, Status, Stream, StreamKind, SHELF_PAGE,
     },
-    Kind, RunEnd, SessionKey,
+    Kind, RunEnd, SessionKey, SessionPullRequests,
 };
 
 use super::moves::{self, SessionMove};
@@ -88,6 +88,10 @@ pub struct ListLine {
 }
 
 /// One session in the list.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the row is a UniFFI view model; pinned, away, heard-only and finished are independent row states"
+)]
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ListRow {
     /// The machine it runs on, as the app named it in
@@ -117,6 +121,9 @@ pub struct ListRow {
     /// Under a session that started it, it is settled or snoozed apart
     /// from that one's family: its line is muted.
     pub away: bool,
+    /// Only a machine rho doesn't reach lists it, through one it does:
+    /// its row shows what was last heard, but opens nothing.
+    pub heard_only: bool,
     /// rho or the person marked it Done, and nothing ran since: as a
     /// workstream, its line is muted.
     pub finished: bool,
@@ -135,6 +142,10 @@ pub struct ListRow {
 pub struct Mark {
     /// Which, for its icon and color.
     pub kind: MarkKind,
+    /// How far a workstream got, before `word` as rho-ui's rollup line
+    /// shows it: "2 of 4 merged", "#320"; `None` for a session's own
+    /// status, and for a workstream whose pull requests weren't read yet.
+    pub progress: Option<String>,
     /// As rho-ui says it: "Needs you", "Queued · 2 ahead", "Failed".
     pub word: String,
 }
@@ -342,6 +353,7 @@ pub enum StreamKind {
 pub(super) fn listing<'a>(
     list: &SessionList,
     named: impl Fn(Kind, Option<usize>, &[usize]) -> Named<'a>,
+    pull_requests: &HashMap<SessionKey, SessionPullRequests>,
 ) -> SessionListing {
     let mut index: HashMap<&SessionKey, u32> = HashMap::new();
     let rows = list
@@ -358,14 +370,18 @@ pub(super) fn listing<'a>(
         at
     };
     SessionListing {
-        sections: sections(list, &at),
+        sections: sections(list, &at, pull_requests),
         rows,
     }
 }
 
 /// `list`'s items in sections, by where its headers and cards begin; see
 /// [`ListSection`]. The leads' header heads the first card.
-fn sections(list: &SessionList, at: &impl Fn(usize) -> Option<u32>) -> Vec<ListSection> {
+fn sections(
+    list: &SessionList,
+    at: &impl Fn(usize) -> Option<u32>,
+    pull_requests: &HashMap<SessionKey, SessionPullRequests>,
+) -> Vec<ListSection> {
     fn start(sections: &mut Vec<ListSection>, id: String, header: Option<SectionHeader>) {
         sections.push(ListSection {
             id,
@@ -405,7 +421,7 @@ fn sections(list: &SessionList, at: &impl Fn(usize) -> Option<u32>) -> Vec<ListS
             open = false;
             continue;
         }
-        let Some(line) = line(list, item, at) else {
+        let Some(line) = line(list, item, at, pull_requests) else {
             continue;
         };
         let first_card = |sections: &[ListSection]| {
@@ -468,6 +484,7 @@ pub(super) fn list_row<'a>(
         pinned: row.pinned.is_some(),
         wakes: shelf::wakes(row.mark),
         away: row.away(),
+        heard_only: row.only_heard(),
         finished: row.finished(),
         updated: row.updated,
         moves: moves::moves(row),
@@ -478,7 +495,12 @@ pub(super) fn list_row<'a>(
 /// item that heads or ends a section, and for what the phone never lists:
 /// drafts, which it makes none of, and the gap the desktop stretches above
 /// the shelves.
-fn line(list: &SessionList, item: Item, at: &impl Fn(usize) -> Option<u32>) -> Option<ListLine> {
+fn line(
+    list: &SessionList,
+    item: Item,
+    at: &impl Fn(usize) -> Option<u32>,
+    pull_requests: &HashMap<SessionKey, SessionPullRequests>,
+) -> Option<ListLine> {
     let key = |ix: usize| line_key(list.row_at(ix));
     let (id, item) = match item {
         Item::Draft(_)
@@ -509,7 +531,7 @@ fn line(list: &SessionList, item: Item, at: &impl Fn(usize) -> Option<u32>) -> O
                 ListItem::Stream {
                     row: at(stream.row)?,
                     kind: stream.kind,
-                    mark: stream_mark(list, stream),
+                    mark: stream_mark(list, stream, pull_requests),
                 },
             )
         }
@@ -606,6 +628,7 @@ fn status_mark(status: Status) -> Mark {
     };
     Mark {
         kind,
+        progress: None,
         word: status.word().to_string(),
     }
 }
@@ -645,11 +668,45 @@ pub(super) fn stream_id(list: &SessionList, stream: &Stream) -> String {
     format!("stream-{}", line_key(list.row_at(stream.row)))
 }
 
-/// What workstream `stream` comes to, with its workers. With no pull
-/// request read (see `Sessions::rebuild`), how far it got ("2 of 4
-/// merged") would always read none merged, so only what it does shows.
-pub(super) fn stream_mark(list: &SessionList, stream: &Stream) -> Mark {
-    phase_mark(list.rollup(stream, |_| None).phase)
+/// What workstream `stream` comes to, with its workers: rho-ui-core's
+/// rollup of their states and pull requests, as the desktop's line reads
+/// it.
+pub(super) fn stream_mark(
+    list: &SessionList,
+    stream: &Stream,
+    pull_requests: &HashMap<SessionKey, SessionPullRequests>,
+) -> Mark {
+    rollup_mark(list.rollup(stream, |key| pr_state(pull_requests, key)))
+}
+
+/// What `rollup` comes to on a row, as rho-ui's line reads it.
+pub(super) fn rollup_mark(rollup: Rollup) -> Mark {
+    let mut mark = phase_mark(rollup.phase);
+    mark.progress = rollup.progress.map(Progress::label);
+    mark
+}
+
+/// What a rollup reads of session `key`'s pull request in `pull_requests`:
+/// its branch's, else the last linked one read, as rho-ui's sidebar marks
+/// it.
+// rho-ui-core: which pull request marks a session is rho-ui's
+// (`pull_requests.rs`, `PullRequests::mark`), restated here.
+pub(super) fn pr_state(
+    pull_requests: &HashMap<SessionKey, SessionPullRequests>,
+    key: &SessionKey,
+) -> Option<PrState> {
+    let set = pull_requests.get(key)?;
+    let pr = set.branch_pull_request().or_else(|| {
+        set.linked
+            .iter()
+            .rev()
+            .find_map(|linked| linked.summary.as_ref())
+    })?;
+    Some(PrState {
+        number: pr.id.number,
+        state: pr.state,
+        checks: pr.rollup,
+    })
 }
 
 pub(super) fn phase_mark(phase: Phase) -> Mark {
@@ -671,6 +728,7 @@ pub(super) fn phase_mark(phase: Phase) -> Mark {
     };
     Mark {
         kind,
+        progress: None,
         word: phase.word(),
     }
 }

@@ -19,10 +19,10 @@ use std::{
 use rho_mobile_core::{
     AgentItem, AgentPart, AgentsListing, BridgeRefusal, ChildRole, Client, ClientError,
     ClientEvent, ConnectionFailure, ConnectionState, DetachReason, Focus, ImageError, ImageRef,
-    InputForm, InputReply, Lead, ListFold, ListItem, ListToggle, Machine, MarkKind, NoticeLine,
-    NoticeTone, OptionKind, PromptKey, Resume, RowSpan, SearchLine, SectionHeader, SessionListing,
-    SessionMove, SessionTimeline, Shelf, Snooze, StreamKind, TimelineRow, ToolBody, ToolFact,
-    ToolKind, Turn, TurnState, Urgency, WorkStep,
+    InputForm, InputReply, Lead, ListFold, ListItem, ListState, ListToggle, Machine, MarkKind,
+    NoticeLine, NoticeTone, OptionKind, PromptKey, Resume, RowSpan, SearchLine, SectionHeader,
+    SessionListing, SessionMove, SessionTimeline, Shelf, Snooze, StreamKind, TimelineRow, ToolBody,
+    ToolFact, ToolKind, Turn, TurnState, Urgency, WorkStep,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -30,8 +30,9 @@ use rho_ui_core::{
         Answers, Delivered, FakeDaemon, JobLists, NextHandoff, Pose, Script, SessionLists, Started,
         TuiJob, COMPACTED, LEAD_CARDS, TUI_SESSION,
     },
-    Attachment, BridgeTarget, Daemon, DaemonId, DaemonIdentity, DaemonTarget, Image, ImageFormat,
-    ModelRef, NewSessionMark, OptionChange, Prompt, SessionId, SessionMark,
+    Attachment, BranchLookup, BridgeTarget, Daemon, DaemonId, DaemonIdentity, DaemonTarget, Image,
+    ImageFormat, LinkedPullRequest, ModelRef, NewSessionMark, OptionChange, Prompt,
+    PullRequestLinkOrigin, PullRequestRollup, PullRequestState, SessionId, SessionMark,
 };
 use smol::block_on;
 
@@ -352,6 +353,69 @@ async fn asked(client: &Client) -> rho_mobile_core::InputPrompt {
         _ => None,
     })
     .await
+}
+
+/// A daemon's refusal of the background list or the saved-session list
+/// leaves the jobs it answered on screen, says the list is stale once, and
+/// says current once the next read answers. Covers the connection owner's
+/// whole read loop rather than `Freshness` alone: the rows are what the
+/// failure must not lose.
+#[test]
+fn a_failed_list_keeps_rows_then_turns_current() {
+    for script in [
+        Script {
+            tui_job: TuiJob::Running,
+            failed_session_lists: 1,
+            ..Script::default()
+        },
+        Script {
+            tui_job: TuiJob::Running,
+            failed_job_reads: 1,
+            ..Script::default()
+        },
+    ] {
+        let machine = Machine1::start(script);
+        let client = Client::new();
+        client
+            .connect(&machine.machine(TOKEN))
+            .expect("a valid machine");
+        block_on(async {
+            let mut rows = false;
+            let mut stale = false;
+            until(&client, "rows through the stale read", |event| {
+                match event {
+                    ClientEvent::SessionsChanged { list } => {
+                        rows |= list.rows.iter().any(|row| row.id == TUI_SESSION);
+                    }
+                    ClientEvent::SessionListState {
+                        state: ListState::Stale { .. },
+                        ..
+                    } => {
+                        stale = true;
+                    }
+                    _ => {}
+                }
+                (rows && stale).then_some(())
+            })
+            .await;
+            until(&client, "the list current again", |event| match event {
+                ClientEvent::SessionListState {
+                    state: ListState::Current,
+                    ..
+                } => Some(()),
+                _ => None,
+            })
+            .await;
+            assert!(
+                client
+                    .sessions()
+                    .rows
+                    .iter()
+                    .any(|row| row.id == TUI_SESSION),
+                "the rows stay through the recovery"
+            );
+        });
+    }
 }
 
 /// The client connects through the bridge with the token handed in, and
@@ -1473,6 +1537,37 @@ fn a_session_started_from_another_machine_folds_under_its_starter() {
     });
 }
 
+/// A worker only an unpaired machine's daemon heard of is a row of what
+/// was last heard, not one that opens: its machine isn't one the app
+/// reaches. Covers the row model the list hands Swift; Swift leaves such a
+/// row without a link, as rho-ui's desktop gives it no click.
+#[test]
+fn a_worker_only_heard_on_an_unpaired_machine_opens_nothing() {
+    let machine = Machine1::start(Script::default());
+    let mac_id = DaemonId::new("00000000-0000-4000-8000-000000000002").expect("a daemon's id");
+    let mac = DaemonIdentity::new(mac_id, "mac");
+    machine
+        .fake
+        .hear_of(&mac, ("worker", "s1"), "Build the Swift app", 1, None);
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        let list = listed(&client, "the heard-only worker", |list| {
+            list.rows.iter().any(|row| row.id == "worker")
+        })
+        .await;
+        let row = list
+            .rows
+            .iter()
+            .find(|row| row.id == "worker")
+            .expect("the worker's row");
+        assert!(row.heard_only, "{row:?}");
+        assert!(row.moves.is_empty(), "{row:?}");
+    });
+}
+
 /// A first connect whose deadline passes while a try's handshake is under
 /// way lets that try finish: the deadline bounds starting tries, not one
 /// that is getting through. Here it passes before any handshake could.
@@ -1867,6 +1962,79 @@ fn a_lead_lists_its_workstreams_and_asks_not_its_workers() {
             list.rows.iter().any(|row| row.id == "w2"),
             "listed, not drawn"
         );
+    });
+}
+
+/// A lead's workstream reads its workers' pull requests as rho-ui's sidebar
+/// reads them: how many merged before what it does, and a worker whose agent
+/// watches one says Watching. A watch that starts while the app follows the
+/// worker comes by its event, not a minute's list.
+#[test]
+fn pull_requests_mark_workstreams_and_watchers() {
+    let machine = Machine1::start(Script::default());
+    let fake = &machine.fake;
+    fake.save_lead("lead", Path::new("/leads/ship"), "Ship the phone", &[]);
+    fake.start_session("lead", "orch", "Wire the list", Started::Idle);
+    fake.set_agent("orch", "orchestrator");
+    for worker in ["w1", "w2"] {
+        fake.start_session("orch", worker, &format!("Worker {worker}"), Started::Idle);
+        fake.set_agent(worker, "pr-worker");
+        fake.open_pull_request(&SessionId::from(worker), "https://example.invalid");
+    }
+    fake.edit_pull_requests(&SessionId::from("w1"), |set| {
+        let mut pr = set
+            .branch_pull_request()
+            .expect("w1's pull request")
+            .clone();
+        pr.state = PullRequestState::Merged;
+        pr.rollup = PullRequestRollup::Passing;
+        set.branch.as_mut().expect("w1's branch").lookup = BranchLookup::Found {
+            pull_request: Box::new(pr),
+        };
+    });
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    let stream_mark = |list: &SessionListing| {
+        items(list).find_map(|item| match item {
+            ListItem::Stream { row, mark, .. } if id(list, *row) == "orch" => Some(mark.clone()),
+            _ => None,
+        })
+    };
+    block_on(async {
+        let list = listed(&client, "the workers' pull requests", |list| {
+            stream_mark(list).is_some_and(|mark| mark.progress.is_some())
+        })
+        .await;
+        let mark = stream_mark(&list).expect("the orchestrator's mark");
+        assert_eq!(mark.progress.as_deref(), Some("1 of 2 merged"));
+        assert_eq!(mark.kind, MarkKind::CiFailing);
+        assert_ne!(status(&list, "w2"), Some(MarkKind::Watching));
+
+        client
+            .attach("devbox", "w2")
+            .await
+            .expect("the worker attaches");
+        fake.edit_pull_requests(&SessionId::from("w2"), |set| {
+            let pr = set
+                .branch_pull_request()
+                .expect("w2's pull request")
+                .clone();
+            let mut link = LinkedPullRequest::new(
+                pr.id.clone(),
+                pr.url.clone(),
+                PullRequestLinkOrigin::Agent,
+                1,
+            );
+            link.watched = true;
+            link.summary = Some(pr);
+            set.linked.push(link);
+        });
+        listed(&client, "the worker watching", |list| {
+            status(list, "w2") == Some(MarkKind::Watching)
+        })
+        .await;
     });
 }
 

@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use rho_ui_core::{
-    Continuity, Delay, Entry, Row, RunState, Session, Timeline, TurnChange, TurnClock, TurnInstant,
+    Continuity, Delay, Entry, RunState, Session, Timeline, TurnChange, TurnClock, TurnInstant,
     TurnState as Busy,
 };
 
@@ -152,7 +152,7 @@ impl Transcript {
         // The daemon's replay can't tell a steer from a prompt, so each
         // opens a turn of its own, as a wake does: the turn it joined ends.
         for turn in known..count {
-            let opener = opener(&self.timeline, turn, entries);
+            let opener = self.timeline.opener(turn, entries);
             let steer = matches!(opener, Some(Entry::User(prompt)) if prompt.is_steer());
             if steer || matches!(opener, Some(Entry::Wake(_))) {
                 ended.extend(self.clock.split(turn, now));
@@ -276,15 +276,4 @@ impl Transcript {
                 .flatten(),
         }
     }
-}
-
-/// The entry that opens `turn`: its prompt, steer, or wake.
-// rho-ui-core: `Timeline::opener(turn, entries)`, which rho-ui's desktop
-// repeats too.
-fn opener<'a>(timeline: &Timeline, turn: usize, entries: &'a [Entry]) -> Option<&'a Entry> {
-    let row = *timeline.turns().get(turn)?;
-    let Row::Message(entry) = timeline.rows().get(row)? else {
-        return None;
-    };
-    entries.get(*entry)
 }

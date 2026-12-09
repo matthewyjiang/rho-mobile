@@ -51,6 +51,19 @@ enum Fixtures {
         took: tallyTook
     )
 
+    /// The same finished session, long enough to run under the navigation
+    /// bar at the default text size.
+    static let tallyLong = timeline(
+        [
+            user("Make ties alphabetical and add a test."),
+            agent((1 ... 18).map { n in
+                "Paragraph \(n). The sort now compares the count first and the word second, so equal counts come out alphabetically on every run. The test covers the tie at the cut-off as well as the order before it."
+            }.joined(separator: "\n\n")),
+        ],
+        state: .idle,
+        took: [39]
+    )
+
     /// How long the tally turns worked, by the daemon's times.
     static let tallyTook: [TimeInterval?] = [8.4, 39]
 
