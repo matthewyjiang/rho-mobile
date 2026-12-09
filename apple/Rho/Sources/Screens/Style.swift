@@ -231,7 +231,7 @@ private struct FieldBox: ViewModifier {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, layout[Field.horizontalInset])
             .padding(.vertical, layout[Field.verticalInset])
-            .frame(minHeight: layout[Field.height])
+            .frame(minHeight: max(Control.hitArea.points, layout[Field.height]))
             .fixedSize(horizontal: false, vertical: true)
             .contentShape(.rect)
             .onTapGesture { focus.wrappedValue = true }
