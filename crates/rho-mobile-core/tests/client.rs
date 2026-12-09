@@ -1537,6 +1537,37 @@ fn a_session_started_from_another_machine_folds_under_its_starter() {
     });
 }
 
+/// A worker only an unpaired machine's daemon heard of is a row of what
+/// was last heard, not one that opens: its machine isn't one the app
+/// reaches. Covers the row model the list hands Swift; Swift leaves such a
+/// row without a link, as rho-ui's desktop gives it no click.
+#[test]
+fn a_worker_only_heard_on_an_unpaired_machine_opens_nothing() {
+    let machine = Machine1::start(Script::default());
+    let mac_id = DaemonId::new("00000000-0000-4000-8000-000000000002").expect("a daemon's id");
+    let mac = DaemonIdentity::new(mac_id, "mac");
+    machine
+        .fake
+        .hear_of(&mac, ("worker", "s1"), "Build the Swift app", 1, None);
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        let list = listed(&client, "the heard-only worker", |list| {
+            list.rows.iter().any(|row| row.id == "worker")
+        })
+        .await;
+        let row = list
+            .rows
+            .iter()
+            .find(|row| row.id == "worker")
+            .expect("the worker's row");
+        assert!(row.heard_only, "{row:?}");
+        assert!(row.moves.is_empty(), "{row:?}");
+    });
+}
+
 /// A first connect whose deadline passes while a try's handshake is under
 /// way lets that try finish: the deadline bounds starting tries, not one
 /// that is getting through. Here it passes before any handshake could.

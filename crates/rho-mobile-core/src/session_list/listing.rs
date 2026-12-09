@@ -88,6 +88,10 @@ pub struct ListLine {
 }
 
 /// One session in the list.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the row is a UniFFI view model; pinned, away, heard-only and finished are independent row states"
+)]
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ListRow {
     /// The machine it runs on, as the app named it in
@@ -117,6 +121,9 @@ pub struct ListRow {
     /// Under a session that started it, it is settled or snoozed apart
     /// from that one's family: its line is muted.
     pub away: bool,
+    /// Only a machine rho doesn't reach lists it, through one it does:
+    /// its row shows what was last heard, but opens nothing.
+    pub heard_only: bool,
     /// rho or the person marked it Done, and nothing ran since: as a
     /// workstream, its line is muted.
     pub finished: bool,
@@ -477,6 +484,7 @@ pub(super) fn list_row<'a>(
         pinned: row.pinned.is_some(),
         wakes: shelf::wakes(row.mark),
         away: row.away(),
+        heard_only: row.only_heard(),
         finished: row.finished(),
         updated: row.updated,
         moves: moves::moves(row),
