@@ -227,6 +227,7 @@ private struct FieldBox: ViewModifier {
     @ScaledLayout private var layout
 
     func body(content: Content) -> some View {
+        let box = ConcentricRectangle(corners: .concentric(minimum: .fixed(Radius.field.points)))
         content
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, layout[Field.horizontalInset])
@@ -235,8 +236,8 @@ private struct FieldBox: ViewModifier {
             .fixedSize(horizontal: false, vertical: true)
             .contentShape(.rect)
             .onTapGesture { focus.wrappedValue = true }
-            .background(.background, in: ConcentricRectangle())
-            .overlay(ConcentricRectangle().strokeInside(.secondary.opacity(0.5), lineWidth: Stroke.hairline.points))
+            .background(.background, in: box)
+            .overlay(box.strokeInside(.secondary.opacity(0.5), lineWidth: Stroke.hairline.points))
     }
 }
 

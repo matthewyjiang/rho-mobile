@@ -156,6 +156,11 @@ enum Radius {
     static let promptBubble = LayoutLength(18, scalesWithText: false)
     /// A sheet-like card or scanner surface floating over the screen.
     static let card = LayoutLength(22, scalesWithText: false)
+    /// A field box's least corner inside a card. Near the card's corners
+    /// the box follows the container; in the card's middle no corner is
+    /// near enough to follow, and a concentric corner there resolves to
+    /// zero, so the box keeps this radius of its own.
+    static let field = LayoutLength(12, scalesWithText: false)
     /// The squared end of a rule that is itself only a few points wide.
     static let ruleEnd = LayoutLength(2, scalesWithText: false)
 }
