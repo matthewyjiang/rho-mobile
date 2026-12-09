@@ -60,6 +60,7 @@ struct SessionView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if let timeline {
                     TranscriptView(timeline: timeline, folds: $folds, clock: store.clock)
+                        .environment(\.pictureSource, PictureSource(pictures: store.pictures, session: key))
                 }
             }
             .padding(.horizontal)
@@ -125,6 +126,9 @@ struct SessionView: View {
             }
             .padding([.horizontal, .bottom])
             .padding(.top, 8)
+        }
+        .fullScreenCover(item: Bindable(store.pictures).viewing) { viewing in
+            PictureViewer(viewing: viewing, pictures: store.pictures)
         }
         .navigationTitle(row?.title ?? "Untitled")
         .navigationSubtitle(subtitle)

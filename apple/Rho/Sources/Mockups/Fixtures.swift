@@ -321,7 +321,8 @@ enum Fixtures {
             agents: agents(),
             startChoices: [workstation: startChoices, devbox: startChoices],
             folders: [workstation: folders, devbox: folders],
-            clock: now
+            clock: now,
+            pictures: Pictures { try picture($0) }
         )
     }
 }
@@ -385,8 +386,9 @@ extension Fixtures {
         }
         return rows.map { row in
             switch row {
-            case let .user(_, text):
-                return .user(entry: take(), text: text)
+            case let .user(_, text, images):
+                let entry = take()
+                return .user(entry: entry, text: text, images: images.map { $0.held(by: entry) })
             case let .agent(_, text):
                 return .agent(entry: take(), text: text)
             case var .work(work):
@@ -397,6 +399,7 @@ extension Fixtures {
                         return .thought(entry: take(), line: line, text: text)
                     case var .tool(tool):
                         tool.entry = take()
+                        tool.images = tool.images.map { $0.held(by: tool.entry) }
                         return .tool(tool)
                     }
                 }
@@ -411,8 +414,10 @@ extension Fixtures {
         }
     }
 
-    /// A prompt, numbered by `timeline`.
-    static func user(_ text: String) -> TimelineRow { .user(entry: 0, text: text) }
+    /// A prompt, with the images attached to it, numbered by `timeline`.
+    static func user(_ text: String, images: [ImageRef] = []) -> TimelineRow {
+        .user(entry: 0, text: text, images: images)
+    }
 
     /// A reply, numbered by `timeline`.
     static func agent(_ text: String) -> TimelineRow { .agent(entry: 0, text: text) }
@@ -441,7 +446,7 @@ extension Fixtures {
     /// `has_details` says.
     static func tool(
         _ label: String, _ kind: ToolKind, status: ToolState = .done, facts: [ToolFact] = [],
-        body: ToolBody = .none, diffs: [FileDiff] = []
+        body: ToolBody = .none, diffs: [FileDiff] = [], images: [ImageRef] = []
     ) -> WorkStep {
         let title = kind == .execute ? label : nil
         let notes = facts.contains { fact in
@@ -452,9 +457,19 @@ extension Fixtures {
         }
         return .tool(ToolStep(
             entry: 0, line: label, title: title, lead: .tool(kind), status: status, facts: facts, body: body,
-            diffs: diffs, deferred: [], hasDetails: body != ToolBody.none || !diffs.isEmpty || title != nil || notes
+            diffs: diffs, images: images, deferred: [],
+            hasDetails: body != ToolBody.none || !diffs.isEmpty || title != nil || notes || !images.isEmpty
         ))
     }
 }
 
+private extension ImageRef {
+    /// The same image, held by entry `entry`.
+    func held(by entry: UInt32) -> ImageRef {
+        switch self {
+        case let .held(_, index, bytes, hash): .held(entry: entry, index: index, bytes: bytes, hash: hash)
+        case .file: self
+        }
+    }
+}
 #endif

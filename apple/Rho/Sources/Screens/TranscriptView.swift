@@ -56,18 +56,25 @@ struct TranscriptView: View {
 
     @ViewBuilder private func row(_ ix: Int) -> some View {
         switch timeline.rows[ix] {
-        case let .user(_, text):
-            // The prose at the work lines' size, as the desktop sets them:
-            // at body size it read oversized on a phone.
-            Markdown(text: text)
-                .font(.subheadline)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(.fill.secondary, in: .rect(cornerRadius: 18))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.leading, 48)
-        case let .agent(_, text):
-            Markdown(text: text)
+        case let .user(entry, text, images):
+            // Its images in a row against its edge, above its text, as the
+            // desktop draws a prompt's attachments. The prose is at the work
+            // lines' size, as the desktop sets them: at body size it read
+            // oversized on a phone.
+            VStack(alignment: .trailing, spacing: 6) {
+                PictureTiles(images: images, label: "Attached image", alignment: .trailing)
+                if !text.isEmpty {
+                    Markdown(text: text, entry: entry)
+                        .font(.subheadline)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(.fill.secondary, in: .rect(cornerRadius: 18))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 48)
+        case let .agent(entry, text):
+            Markdown(text: text, entry: entry)
                 .font(.subheadline)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case let .notice(entry, lines, detail):

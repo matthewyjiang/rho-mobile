@@ -1,0 +1,92 @@
+import RhoMobileCore
+import XCTest
+
+/// What a reply's Markdown shows the user, in the ordinary app paired with
+/// a fake machine (`Harness.swift`): pictures read from the session's
+/// machine, which open full screen, the images a tool call returned, and
+/// tables.
+@MainActor
+final class PictureUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+        executionTimeAllowance = 180
+    }
+
+    /// The fake daemon's "pictures" reads an image with `read_file`, then
+    /// names two files: `plot.png`, in the session's folder on the
+    /// machine, shows in the reply, and `missing.png` says there's no file
+    /// there. A tap on the plot opens it full screen, and Close goes back.
+    /// Opened, the `read_file` step shows the image it returned, which
+    /// opens full screen too.
+    func testAReplysPictureShowsAndOpensFullScreen() {
+        withFakeMachine { fake in
+            fake.savePicturesSession(id: "pics", title: "pictures")
+            let app = launch(forgetting: true)
+            pair(app, fake.pairing(name: "devbox"))
+            openSession(app, titled: "pictures")
+            eventually("the session is followed") { fake.followers(session: "pics") == 1 }
+            send(app, "pictures")
+
+            // Textual's attachments don't reach the accessibility tree;
+            // the message exposes each as a button that opens it.
+            let plot = app.buttons["The plot, a square on blue"]
+            XCTAssertTrue(plot.waitForExistence(timeout: wait), "the reply's picture: \(app.debugDescription)")
+            holds(plot, "value == nil OR value == ''", "the plot shows")
+            let missing = app.buttons["A missing chart"]
+            XCTAssertTrue(missing.waitForExistence(timeout: wait), "the missing picture")
+            holds(missing, "value == %@", "it says why", "There's no file there.")
+
+            // Textual draws the picture where XCTest sees no element: it is
+            // the reply's second block, under the line "Here is the plot:".
+            let reply = app.otherElements.matching(identifier: "Message")
+                .containing(NSPredicate(format: "label == 'Here is the plot:'"))
+                .firstMatch
+            XCTAssertTrue(reply.exists, "the plot's reply")
+            reply.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 110)).tap()
+            closeFullScreen(app, "the plot")
+
+            let worked = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Worked for'")).firstMatch
+            XCTAssertTrue(worked.waitForExistence(timeout: wait), "the turn's header")
+            worked.tap()
+            let read = app.buttons.matching(NSPredicate(format: "label CONTAINS 'read_file'")).firstMatch
+            XCTAssertTrue(read.waitForExistence(timeout: wait), "the read: \(app.debugDescription)")
+            read.tap()
+            let image = app.buttons["Image"]
+            XCTAssertTrue(image.waitForExistence(timeout: wait), "the image it returned: \(app.debugDescription)")
+            image.tap()
+            closeFullScreen(app, "the read's image")
+        }
+    }
+
+    /// The fake daemon's "report" answers in sections, each with a table:
+    /// its cells show as text, the header's and the rows'.
+    func testAReplysTableShows() {
+        withFakeMachine { fake in
+            let app = launch(forgetting: true)
+            pair(app, fake.pairing(name: "devbox"))
+            openSession(app, titled: "first")
+            eventually("the session is followed") { fake.followers(session: "s1") == 1 }
+            send(app, "report")
+            for cell in ["Node", "Reached", "b5", "no"] {
+                XCTAssertTrue(
+                    app.staticTexts[cell].firstMatch.waitForExistence(timeout: wait),
+                    "the last table's \(cell): \(app.debugDescription)"
+                )
+            }
+        }
+    }
+
+    /// Waits for the full screen picture, then closes it.
+    private func closeFullScreen(_ app: XCUIApplication, _ what: String) {
+        let full = app.descendants(matching: .any)["Full screen picture"]
+        XCTAssertTrue(full.waitForExistence(timeout: wait), "\(what) opens full screen: \(app.debugDescription)")
+        app.buttons["Close"].tap()
+        XCTAssertTrue(full.waitForNonExistence(timeout: wait), "Close goes back")
+    }
+
+    /// Waits for `element` to match `format`.
+    private func holds(_ element: XCUIElement, _ format: String, _ what: String, _ arguments: CVarArg...) {
+        let holds = XCTNSPredicateExpectation(predicate: NSPredicate(format: format, argumentArray: arguments), object: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [holds], timeout: wait), .completed, "\(what): \(element.debugDescription)")
+    }
+}

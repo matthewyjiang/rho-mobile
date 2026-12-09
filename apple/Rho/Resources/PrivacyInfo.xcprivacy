@@ -3,7 +3,8 @@
 <!-- The app's privacy manifest. The core's Rust links stat and fstat, which
      App Store Connect counts as reading file timestamps; they only ever
      read files in the app's container. It keeps its own settings in
-     UserDefaults, read by it alone. The app tracks no one and collects
+     UserDefaults, and Textual reads its debug flag there, each read by
+     the app alone. The app tracks no one and collects
      nothing for its developer. -->
 <plist version="1.0">
 <dict>
