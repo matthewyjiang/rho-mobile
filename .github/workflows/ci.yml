@@ -75,7 +75,8 @@ jobs:
   apple:
     name: Swift bindings (XCTest)
     runs-on: xcode-27
-    timeout-minutes: 45
+    # A slow runner's build, first launch and UI tests use most of 45 minutes.
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
     steps:
