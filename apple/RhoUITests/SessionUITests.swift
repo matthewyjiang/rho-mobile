@@ -101,11 +101,14 @@ final class SessionUITests: XCTestCase {
             withFakeMachine { fake in
                 let app = follow(fake, textSize: size)
                 let bar = composerBar(app)
-                // The fake daemon's turn waits for `ls` to be allowed.
+                // The fake daemon's turn waits for `ls` to be allowed. Once
+                // its card shows the keyboard goes, which the sent prompt's
+                // draft and "Sending" went before: Stop is alone.
                 send(app, "list files")
+                XCTAssertTrue(app.buttons["Allow once"].waitForExistence(timeout: wait), "the card: \(app.debugDescription)")
+                XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: wait), "the keyboard went")
                 let stop = app.buttons["Stop"]
-                XCTAssertTrue(stop.waitForExistence(timeout: wait), "the turn runs: \(app.debugDescription)")
-                XCTAssertFalse(app.buttons["Send"].exists, "nothing to send")
+                XCTAssertTrue(stop.exists, "the turn runs: \(app.debugDescription)")
                 assertConcentric(stop, in: bar, "\(size): Stop")
                 keep(app, "composer-stop-\(size.rawValue)")
 
