@@ -224,7 +224,7 @@ async fn run(
         }
     };
     drop(sync);
-    machine.disconnected();
+    machine.disconnected(inner);
     ended
 }
 

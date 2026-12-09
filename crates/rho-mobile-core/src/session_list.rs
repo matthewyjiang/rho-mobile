@@ -15,20 +15,24 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use rho_ui_core::{
-    session_list::{Filter, JobSession, Named, SavedSession, SessionList},
-    Kind, MachineId, NewSessionMark, SessionId, SessionKey, SessionMark, SessionSummary,
+    session_list::{
+        Activity, Filter, JobSession, LiveSession, SavedSession, SessionList, UNTITLED,
+    },
+    GitFolder, Kind, MachineId, NewSessionMark, Runtime, SessionId, SessionKey, SessionMark,
+    SessionSummary,
 };
 
 mod agents;
 mod follow;
 mod listing;
 mod moves;
+mod workspaces;
 
 use agents::agents;
 pub use agents::{AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart};
@@ -39,6 +43,7 @@ pub use listing::{
     SessionListing,
 };
 pub use moves::{SessionMove, Snooze};
+use workspaces::Workspaces;
 
 /// Every machine's sessions in rho-ui-core's [`SessionList`], with what
 /// the app last saw of it.
@@ -182,6 +187,89 @@ impl Sessions {
         )
     }
 
+    /// Puts session `key` on screen, the one the person sees, whose Done
+    /// [`Self::see_on_screen`] clears, or with `None` none. Putting the one
+    /// there on screen again changes nothing, so a fold the person closed
+    /// stays closed.
+    pub(crate) fn show(&mut self, key: Option<&SessionKey>) {
+        if self.list.on_screen() != key {
+            self.list.set_on_screen(key);
+        }
+    }
+
+    /// The session on screen.
+    pub(crate) fn on_screen(&self) -> Option<&SessionKey> {
+        self.list.on_screen()
+    }
+
+    /// Clears the Done of the session on screen, as the person sees it, and
+    /// returns that session if it was Done, for its daemon to be told
+    /// ([`rho_ui_core::Daemon::see_session`]), which keeps Done for every
+    /// client: once per turn's end.
+    pub(crate) fn see_on_screen(&mut self) -> Option<SessionKey> {
+        self.list.mark_on_screen_seen()
+    }
+
+    /// Shows session `key` Done again, as its daemon still says, once
+    /// telling it the person saw the session failed.
+    pub(crate) fn unheard(&mut self, key: &SessionKey) {
+        self.list.unheard_seen(key);
+    }
+
+    /// The folders of `machine` its daemon wasn't asked yet which project
+    /// each is in, which are asked now ([`Self::learn`]).
+    pub(crate) fn take_unasked(&mut self, machine: &str) -> Vec<PathBuf> {
+        self.workspaces.take_unasked(&MachineId::from(machine))
+    }
+
+    /// Asks about every folder of `machine` again, as on each connection.
+    pub(crate) fn ask_anew(&mut self, machine: &str) {
+        self.workspaces.ask_anew(&MachineId::from(machine));
+    }
+
+    /// Names `machine`'s `folders` by their projects, as its daemon read
+    /// them (`read`, in their order).
+    pub(crate) fn learn(&mut self, machine: &str, folders: &[PathBuf], read: &[GitFolder]) {
+        let machine = MachineId::from(machine);
+        for (folder, read) in folders.iter().zip(read) {
+            self.workspaces.learn(&machine, folder, read);
+        }
+    }
+
+    /// Records what an open session says of itself, which is newer than
+    /// its machine's jobs: its title, what it is doing, and the folders it
+    /// works in. Returns whether that changed the list; `None` for a
+    /// session the list doesn't have, which it leaves out, as the phone
+    /// opens only listed ones.
+    pub(crate) fn set_live(&mut self, machine: &str, id: &str, live: Live) -> Option<bool> {
+        let key = session_key(machine, id);
+        let row = self.list.row(&key)?;
+        let (cwd, workspace) = (row.cwd.clone(), row.workspace);
+        let added = (live.added_dirs.as_deref()).map(|dirs| {
+            dirs.iter()
+                .map(|dir| self.workspaces.index(&key.machine, dir))
+                .collect()
+        });
+        let live = LiveSession {
+            id: key,
+            cwd,
+            title: live.title,
+            // A listed session is saved.
+            placeholder: UNTITLED,
+            activity: live.activity,
+            kind: live.kind,
+            added_dirs: live.added_dirs,
+            runtime: live.runtime,
+        };
+        Some(self.list.set_live(live, workspace, added, now_unix()))
+    }
+
+    /// Forgets what open session `id` of `machine` said of itself, once
+    /// nothing follows it: its row shows what the daemon's jobs say again.
+    pub(crate) fn forget_live(&mut self, machine: &str, id: &str) {
+        self.list.forget_live(&session_key(machine, id));
+    }
+
     /// Searches for `query` from the next rebuild: titles, and the names
     /// of the projects sessions work in.
     pub(crate) fn search(&mut self, query: &str) {
@@ -229,60 +317,19 @@ impl Sessions {
     }
 }
 
-/// The folders sessions work in, each with an index the list keys by, as
-/// rho-ui's `Workspaces` gives them.
-#[derive(Debug, Default)]
-struct Workspaces(Vec<Workspace>);
-
-#[derive(Debug)]
-struct Workspace {
-    machine: MachineId,
-    path: PathBuf,
-    /// Its folder's name, which names its project.
-    name: String,
-}
-
-impl Workspaces {
-    /// The index of folder `path` on `machine`, added if new.
-    fn index(&mut self, machine: &MachineId, path: &Path) -> usize {
-        let known = |workspace: &Workspace| workspace.machine == *machine && workspace.path == path;
-        if let Some(ix) = self.0.iter().position(known) {
-            return ix;
-        }
-        let name = path
-            .file_name()
-            .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy());
-        self.0.push(Workspace {
-            machine: machine.clone(),
-            path: path.to_path_buf(),
-            name: name.into_owned(),
-        });
-        self.0.len() - 1
-    }
-
-    // rho-ui-core: the workspaces and the projects they name are rho-ui's
-    // (`workspaces.rs`, `project_stack::session_workspaces`, `distinct`),
-    // which read each folder's repository: there, a worktree is named by
-    // its repository and a scratch folder names no project. The phone
-    // names each by its folder.
-    /// The names and folders of the projects a session of a kind works in,
-    /// by its own folder and its added directories, as rho-ui's
-    /// `project_stack::session_workspaces` finds them: a lead's own folder
-    /// is in no project, and its projects are its added directories.
-    // rho-ui-core: a plain session's added directories name its projects
-    // only where they are the person's own (rho-ui's `Projects`), which
-    // the phone doesn't know, so they name none here.
-    fn named<'a>(&'a self) -> impl Fn(Kind, Option<usize>, &[usize]) -> Named<'a> + Copy + 'a {
-        move |kind: Kind, own: Option<usize>, added: &[usize]| {
-            let own = own.filter(|_| kind != Kind::Lead);
-            let added = if kind == Kind::Lead { added } else { &[] };
-            own.into_iter()
-                .chain(added.iter().copied())
-                .filter_map(|ix| self.0.get(ix))
-                .map(|workspace| (workspace.name.as_str(), workspace.path.as_path()))
-                .collect()
-        }
-    }
+/// What an open session says of itself, for its row
+/// ([`Sessions::set_live`]): rho-ui-core's `LiveSession` but for what the
+/// list already knows of the row.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Live {
+    /// The agent's title; `None` leaves the saved list's.
+    pub(crate) title: Option<Arc<str>>,
+    pub(crate) activity: Activity,
+    /// By the agent it runs as, once the session says.
+    pub(crate) kind: Option<Kind>,
+    /// The folders its tools reach besides its own, once it says.
+    pub(crate) added_dirs: Option<Vec<PathBuf>>,
+    pub(crate) runtime: Option<Runtime>,
 }
 
 /// The time now, in Unix seconds.
@@ -296,33 +343,4 @@ fn now_unix() -> i64 {
 /// Session `session` of `machine`, as rho-ui-core keys it.
 pub(crate) fn session_key(machine: &str, session: &str) -> SessionKey {
     SessionKey::new(MachineId::from(machine), SessionId::from(session))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A lead's own folder names no project; its added directories do. A
-    /// plain session is named by its own folder alone.
-    #[test]
-    fn a_lead_is_named_by_its_projects() {
-        let mut workspaces = Workspaces::default();
-        let machine = MachineId::from("devbox");
-        let home = workspaces.index(&machine, Path::new("/home/m/.rho/leads/ship"));
-        let ui = workspaces.index(&machine, Path::new("/home/m/rho-ui"));
-        let core = workspaces.index(&machine, Path::new("/home/m/rho"));
-        assert_eq!(workspaces.index(&machine, Path::new("/home/m/rho-ui")), ui);
-        let naming = workspaces.named();
-        let names = |kind: Kind, own: Option<usize>, added: &[usize]| {
-            naming(kind, own, added)
-                .into_iter()
-                .map(|(name, _)| name)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            names(Kind::Lead, Some(home), &[ui, core]),
-            ["rho-ui", "rho"]
-        );
-        assert_eq!(names(Kind::Session, Some(ui), &[core]), ["rho-ui"]);
-    }
 }

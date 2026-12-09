@@ -18,10 +18,10 @@ use std::{
 
 use rho_mobile_core::{
     AgentItem, AgentPart, AgentsListing, BridgeRefusal, ChildRole, Client, ClientError,
-    ClientEvent, ConnectionFailure, ConnectionState, DetachReason, InputForm, InputReply, Lead,
-    ListFold, ListItem, ListToggle, Machine, MarkKind, OptionKind, PromptKey, Resume, RowSpan,
-    SearchLine, SectionHeader, SessionListing, SessionMove, SessionTimeline, Shelf, Snooze,
-    StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn, TurnState, WorkStep,
+    ClientEvent, ConnectionFailure, ConnectionState, DetachReason, Focus, InputForm, InputReply,
+    Lead, ListFold, ListItem, ListToggle, Machine, MarkKind, OptionKind, PromptKey, Resume,
+    RowSpan, SearchLine, SectionHeader, SessionListing, SessionMove, SessionTimeline, Shelf,
+    Snooze, StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn, TurnState, WorkStep,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -2187,5 +2187,169 @@ fn a_refused_move_puts_the_session_back() {
             settled(list) == 2 && top(list).is_empty()
         })
         .await;
+    });
+}
+
+/// Waits until `holds`, which the fake daemon answers, failing the test
+/// after [`WAIT`].
+async fn eventually(what: &str, holds: impl Fn() -> bool) {
+    within(what, async {
+        while !holds() {
+            smol::Timer::after(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+}
+
+/// The lists `client` sent and the test hasn't read, once it sends nothing
+/// for a moment.
+async fn pending_lists(client: &Client) -> Vec<SessionListing> {
+    let mut lists = Vec::new();
+    loop {
+        let quiet = async {
+            smol::Timer::after(Duration::from_millis(200)).await;
+            None
+        };
+        match smol::future::or(async { Some(client.next_event().await) }, quiet).await {
+            Some(ClientEvent::SessionsChanged { list }) => lists.push(list),
+            Some(_) => {}
+            None => return lists,
+        }
+    }
+}
+
+/// Putting a session the person hasn't seen since its turn ended on screen
+/// clears its Done, here and in its daemon, which keeps it for every
+/// client. While the app is in front, a turn that ends on screen shows no
+/// Done at all; one that ends while it isn't shows Done until it is again,
+/// and one that ends off screen until it is opened.
+#[test]
+fn a_session_on_screen_is_seen() {
+    let machine = Machine1::start(Script::default());
+    let fake = &machine.fake;
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    let done = |list: &SessionListing| status(list, "s1") == Some(MarkKind::Done);
+    let seen = || {
+        let seen = fake.seen("s1");
+        seen.turn_ended_at_ms.is_some() && seen.seen_at_ms >= seen.turn_ended_at_ms
+    };
+    let ended = || fake.seen("s1").turn_ended_at_ms;
+    block_on(async {
+        connected(&client).await;
+        fake.deliver(&SessionId::from("s1"), "Delivered.");
+        listed(&client, "s1 done", done).await;
+
+        client.on_screen("devbox", "s1");
+        listed(&client, "s1 seen at once", |list| !done(list)).await;
+        eventually("the daemon heard", seen).await;
+
+        let before = ended();
+        fake.deliver(&SessionId::from("s1"), "Again, in view.");
+        eventually("the turn ended in view, and was seen", || {
+            ended() != before && seen()
+        })
+        .await;
+        let lists = pending_lists(&client).await;
+        assert!(!lists.iter().any(done), "no Done in view: {lists:#?}");
+
+        client.set_focus(Focus::Unfocused);
+        fake.deliver(&SessionId::from("s1"), "While away.");
+        listed(&client, "s1 done while the app is away", done).await;
+        assert!(!seen(), "nobody saw it");
+        client.set_focus(Focus::Focused);
+        listed(&client, "s1 seen once back", |list| !done(list)).await;
+        eventually("the daemon heard again", seen).await;
+
+        client.off_screen();
+        fake.deliver(&SessionId::from("s1"), "Out of view.");
+        listed(&client, "s1 done again", done).await;
+        assert!(!seen(), "nobody saw it");
+    });
+}
+
+/// What an open session says of itself reaches its row at once: here a
+/// title its agent gave it, which no listing brings until the sessions at
+/// work change.
+#[test]
+fn an_open_session_feeds_its_row() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    let title = |list: &SessionListing| {
+        let row = list.rows.iter().find(|row| row.id == "s1");
+        row.map(|row| row.title.clone())
+    };
+    block_on(async {
+        // Listed first, so no listing brings the new title.
+        let list = listed(&client, "s1 listed", |list| title(list).is_some()).await;
+        assert_ne!(title(&list).as_deref(), Some("Renamed by its agent"));
+        client.attach("devbox", "s1").await.expect("s1 attaches");
+        replaced(&client, "s1").await;
+        machine.fake.retitle("s1", "Renamed by its agent");
+        listed(&client, "the row's new title", |list| {
+            title(list).as_deref() == Some("Renamed by its agent")
+        })
+        .await;
+    });
+}
+
+/// Runs `git` with `args` in `dir`, failing the test if it fails.
+fn git(dir: &Path, args: &[&str]) {
+    // Not the person's own settings, which may sign commits or run hooks.
+    let status = std::process::Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .status()
+        .expect("git runs");
+    assert!(status.success(), "git {args:?} in {}", dir.display());
+}
+
+/// A session in a linked worktree lists under its project, as its daemon
+/// reads the repository, as rho-ui names it: not after the worktree's own
+/// folder, which a lead's worker gets. Each connection reads it again.
+#[test]
+fn a_worktree_session_is_named_by_its_project() {
+    let folders = tempfile::tempdir().expect("a folder");
+    let project = folders.path().join("tally");
+    std::fs::create_dir(&project).expect("the project");
+    git(&project, &["init", "--quiet"]);
+    git(
+        &project,
+        &["commit", "--quiet", "--allow-empty", "-m", "first"],
+    );
+    let worktree = folders.path().join("tally-483fd74f");
+    let path = worktree.to_str().expect("a UTF-8 path");
+    git(
+        &project,
+        &["worktree", "add", "--quiet", "-b", "work", path],
+    );
+    let machine = Machine1::start(Script::default());
+    machine.fake.save_session("work", &worktree, "Sort ties");
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    let named = |name: &'static str| {
+        move |list: &SessionListing| {
+            let row = list.rows.iter().find(|row| row.id == "work");
+            row.is_some_and(|row| row.projects == [name])
+        }
+    };
+    block_on(async {
+        listed(&client, "the worktree's session, named", named("tally")).await;
+        // Each connection asks again, as the desktop does.
+        let origin = "git@github.com:owner/renamed.git";
+        git(&project, &["remote", "add", "origin", origin]);
+        client.suspend();
+        client.resume_now();
+        listed(&client, "named by its origin now", named("renamed")).await;
     });
 }

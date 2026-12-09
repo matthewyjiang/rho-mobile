@@ -193,6 +193,12 @@ impl Transcript {
         }
     }
 
+    /// When the running turn began, while one runs, as [`Self::sync`]
+    /// last timed it.
+    pub(crate) fn running_since(&self) -> Option<TurnInstant> {
+        self.clock.running_since()
+    }
+
     /// Where `session`'s turn stands, with the turn that runs, as
     /// [`Self::sync`] last timed it. A busy session's turn is timed once
     /// synced; before, as while an attach replays, it reads as idle.

@@ -227,10 +227,24 @@ final class Store {
 
     /// Follows the sessions `keys` names, the screens of the navigation
     /// stack, and no others: a session stays followed while a screen it
-    /// opened, such as its agents, shows over it.
-    func follow(_ keys: Set<SessionKey>) {
+    /// opened, such as its agents, shows over it. `top`, the session the
+    /// top screen shows, is on screen: the person sees it, so its Done
+    /// clears, and while the app is in front a turn that ends there
+    /// leaves none.
+    func follow(_ keys: Set<SessionKey>, onScreen top: SessionKey?) {
         for key in watched.subtracting(keys) { unwatch(key) }
         for key in keys.subtracting(watched) { watch(key) }
+        show(top)
+    }
+
+    /// Puts session `key` on screen, or none, in place of the one there.
+    private func show(_ key: SessionKey?) {
+        guard let client else { return }
+        if let key {
+            client.onScreen(machine: key.machine, session: key.id)
+        } else {
+            client.offScreen()
+        }
     }
 
     /// Follows session `key`: attached whenever its machine is connected,
@@ -299,9 +313,11 @@ final class Store {
 
     // MARK: Background and foreground
 
-    /// Follows the scene, going to the background and coming back
+    /// Follows the scene: whether the person sees the app, for what is on
+    /// screen, and going to the background and coming back
     /// (`BackgroundHold`).
     func sceneMoved(to phase: ScenePhase) {
+        client?.setFocus(focus: phase == .active ? .focused : .unfocused)
         hold?.sceneMoved(to: phase)
     }
 

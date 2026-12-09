@@ -33,6 +33,30 @@ final class SessionUITests: XCTestCase {
         }
     }
 
+    /// A session whose turn ended while nobody looked shows Done; opening
+    /// it is seeing it, so back on the list it shows Done no more.
+    func testOpeningASessionClearsItsDone() {
+        withFakeMachine { fake in
+            fake.saveSession(id: "fresh", title: "Sort tally ties")
+            fake.deliver(session: "fresh", reply: "Delivered.")
+            let app = launch(forgetting: true)
+            pair(app, fake.pairing(name: "devbox"))
+            pairingClosed(app)
+            let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Sort tally ties'")).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: wait), "fresh is listed: \(app.debugDescription)")
+            eventually("fresh shows Done") { row.label.contains("Done") }
+            keep(app, "done-before-opening")
+
+            row.tap()
+            let bar = app.navigationBars["Sort tally ties"]
+            XCTAssertTrue(bar.waitForExistence(timeout: wait), "the session opened")
+            bar.buttons.element(boundBy: 0).tap()
+            XCTAssertTrue(row.waitForExistence(timeout: wait), "back on the list")
+            eventually("fresh shows Done no more") { !row.label.contains("Done") }
+            keep(app, "seen-after-opening")
+        }
+    }
+
     /// In the background the app closes its connection; meanwhile the
     /// session goes on. Back in the foreground the app dials again, and the
     /// session catches up from where it left off (a tail, not a replay).

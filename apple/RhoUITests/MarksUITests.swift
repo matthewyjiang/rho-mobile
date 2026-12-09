@@ -91,12 +91,4 @@ final class MarksUITests: XCTestCase {
             XCTAssertTrue(restore.waitForExistence(timeout: wait), "back on its shelf: \(app.debugDescription)")
         }
     }
-
-    /// Keeps a screenshot of `app` as `name`, for the pull request.
-    private func keep(_ app: XCUIApplication, _ name: String) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
-    }
 }

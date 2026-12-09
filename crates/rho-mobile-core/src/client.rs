@@ -10,13 +10,15 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt,
     future::Future,
+    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rho_ui_core::{
-    Answer, BridgeAddress, BridgeTarget, Continuity, Cursor, Daemon, DaemonEvent, DaemonTarget,
-    Detached, Form, Prompt, Session, SessionId, TurnInstant,
+    session_list::Activity, Answer, BridgeAddress, BridgeTarget, Continuity, Cursor, Daemon,
+    DaemonEvent, DaemonTarget, Delay, Detached, Form, Kind, Prompt, RunState, Session, SessionId,
+    SessionKey, TurnInstant,
 };
 use tokio::{
     sync::{mpsc, Mutex as AsyncMutex, Notify},
@@ -28,8 +30,8 @@ use crate::{
     link::{self, Command},
     lock,
     session_list::{
-        self, session_key, AgentsListing, Freshness, ListToggle, Read, SessionListing, SessionMove,
-        Sessions,
+        self, session_key, AgentsListing, Freshness, ListToggle, Live, Read, SessionListing,
+        SessionMove, Sessions,
     },
     snapshot::InputPrompt,
     timeline::{SessionTimeline, TurnState},
@@ -82,6 +84,16 @@ impl Default for PromptKey {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Whether the app is in front, where the person sees what it shows
+/// ([`Client::set_focus`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Focus {
+    /// In front, where the person sees it.
+    Focused,
+    /// Behind something, as the app switcher, or in the background.
+    Unfocused,
 }
 
 /// An answer to an [`InputPrompt`]. `Debug` leaves a secret out, and Swift
@@ -185,6 +197,7 @@ impl Client {
                 events: Events(sender),
                 entries: BTreeMap::new(),
                 sessions: Sessions::default(),
+                focus: Focus::Focused,
             }),
             timing: Mutex::new(link::Timing::default()),
         });
@@ -311,6 +324,40 @@ impl Client {
         marked.map_err(ClientError::from)
     }
 
+    /// Puts session `session` of `machine` on screen, in place of any
+    /// other: the person sees it, so its Done clears, here and in its
+    /// daemon, which keeps Done for every client, as rho-ui's desktop does
+    /// for the session it shows. While the app is in front
+    /// ([`Self::set_focus`]), a turn that ends on screen leaves it not
+    /// Done. One whose machine isn't connected stays Done until it is.
+    pub fn on_screen(&self, machine: &str, session: &str) {
+        let mut machines = lock(&self.inner.machines);
+        machines.sessions.show(Some(&session_key(machine, session)));
+        // Opening a session is seeing it, in front or not.
+        let seen = machines.see_on_screen();
+        self.inner.emit_seen(machines, seen);
+    }
+
+    /// Puts no session on screen, as on the session list.
+    pub fn off_screen(&self) {
+        self.inner.change_list(|sessions| sessions.show(None));
+    }
+
+    /// Says whether the app is in front, where the person sees the session
+    /// on screen ([`Self::on_screen`]), as rho-ui's desktop takes its
+    /// window's focus: a turn that ends on screen while the app isn't in
+    /// front, as in the app switcher, shows Done until it is again. It is
+    /// in front from the start.
+    pub fn set_focus(&self, focus: Focus) {
+        let mut machines = lock(&self.inner.machines);
+        if machines.focus == focus {
+            return;
+        }
+        machines.focus = focus;
+        let seen = machines.see_in_focus();
+        self.inner.emit_seen(machines, seen);
+    }
+
     /// Dials every machine again at once, as the app does when it comes to
     /// the foreground: each connection that gets through attaches the open
     /// sessions again from their cursors, then reads the session list
@@ -344,9 +391,9 @@ impl Client {
         // A change since the app read its agents, before this follow,
         // comes now.
         lock(&self.inner.machines).emit_list();
-        let attached = link.attach(&daemon, session, None).await;
+        let attached = link.attach(&self.inner, &daemon, session, None).await;
         if attached.is_err() {
-            link.state().sessions.remove(session);
+            link.close(&self.inner, session, None);
         }
         attached
     }
@@ -359,7 +406,7 @@ impl Client {
     /// If the daemon refuses; the session is forgotten here anyway.
     pub async fn detach(&self, machine: &str, session: &str) -> Result<(), ClientError> {
         let link = self.inner.machine(machine)?;
-        link.state().sessions.remove(session);
+        link.close(&self.inner, session, None);
         let Ok(daemon) = link.daemon(machine) else {
             return Ok(());
         };
@@ -403,10 +450,7 @@ impl Client {
         let daemon = link.daemon(machine)?;
         let id = SessionId::from(session);
         let turn = daemon.prompt(&id, &Prompt::from(text), &key.0).await?;
-        if let Some((events, open)) = link.state().session(session) {
-            open.session.turn_began(&turn);
-            note_changes(events, machine, session, open);
-        }
+        link.change_open(&self.inner, session, |open| open.session.turn_began(&turn));
         Ok(())
     }
 
@@ -468,11 +512,9 @@ impl Client {
         daemon
             .answer(&SessionId::from(session), id, &answer)
             .await?;
-        if let Some((events, open)) = link.state().session(session) {
-            if open.session.close_input(id).is_some() {
-                note_changes(events, machine, session, open);
-            }
-        }
+        link.change_open(&self.inner, session, |open| {
+            open.session.close_input(id);
+        });
         Ok(())
     }
 }
@@ -615,6 +657,15 @@ struct Machines {
     events: Events,
     entries: BTreeMap<String, Entry>,
     sessions: Sessions,
+    /// Whether the app is in front ([`Client::set_focus`]).
+    focus: Focus,
+}
+
+/// A session the person saw, whose daemon is to be told
+/// ([`Inner::tell_seen`]).
+struct Seen {
+    key: SessionKey,
+    daemon: Daemon,
 }
 
 /// One machine, and whether its part of the session list is current.
@@ -640,6 +691,59 @@ impl Machines {
         self.sessions.remove_machine(id);
         self.emit_list();
         Some(link)
+    }
+
+    /// Whether `link` is machine `link.id`'s, not one removed or replaced.
+    fn serves(&self, link: &Arc<MachineLink>) -> bool {
+        (self.entries.get(&link.id)).is_some_and(|entry| Arc::ptr_eq(&entry.link, link))
+    }
+
+    /// Clears the Done of the session on screen, if its daemon can be told,
+    /// and returns it, for [`Inner::tell_seen`]. One whose machine isn't
+    /// connected shows Done until it is, as its daemon still says.
+    fn see_on_screen(&mut self) -> Option<Seen> {
+        let machine = self.sessions.on_screen()?.machine.as_str();
+        let daemon = self.entries.get(machine)?.link.daemon(machine).ok()?;
+        let key = self.sessions.see_on_screen()?;
+        Some(Seen { key, daemon })
+    }
+
+    /// Records what open session `session` of `link`, this machine's, says
+    /// of itself in its row, once its replay caught up on a connection and
+    /// when that changed. Takes the link's lock after this one, as their
+    /// order says, so the row gets the session as it stands, not as some
+    /// caller saw it. Returns whether that changed the list.
+    fn feed(&mut self, link: &MachineLink, session: &str) -> bool {
+        let mut state = link.state();
+        // An attach answered as the connection ended says nothing current.
+        if state.daemon.is_none() {
+            return false;
+        }
+        let Some(open) = (state.sessions.get_mut(session)).filter(|open| open.caught_up()) else {
+            return false;
+        };
+        let live = open.live();
+        if open.reported.as_ref() == Some(&live) {
+            return false;
+        }
+        match self.sessions.set_live(&link.id, session, live.clone()) {
+            Some(changed) => {
+                open.reported = Some(live);
+                changed
+            }
+            // Until it is listed, as before its machine's first read: the
+            // next read or change tries again.
+            None => false,
+        }
+    }
+
+    /// As [`Self::see_on_screen`], while the app is in front: the person
+    /// sees a turn that ends on screen then.
+    fn see_in_focus(&mut self) -> Option<Seen> {
+        match self.focus {
+            Focus::Focused => self.see_on_screen(),
+            Focus::Unfocused => None,
+        }
     }
 
     /// Where a new machine's own events go, in order with these.
@@ -702,7 +806,7 @@ impl Inner {
     /// Takes a read of `machine`'s daemon, or why it failed, which keeps
     /// the list as last read, and tells the app what changed. Nothing, for
     /// a machine removed or replaced meanwhile.
-    fn list_read(&self, machine: &Arc<MachineLink>, read: Result<Read, String>) {
+    fn list_read(self: &Arc<Self>, machine: &Arc<MachineLink>, read: Result<Read, String>) {
         let mut machines = lock(&self.machines);
         let Some(entry) = machines
             .entries
@@ -718,10 +822,93 @@ impl Inner {
                 state,
             });
         }
-        if let Ok(read) = read {
-            machines.sessions.read(&machine.id, read);
+        let Ok(read) = read else { return };
+        machines.sessions.read(&machine.id, read);
+        // An open session the read listed only now.
+        let open: Vec<String> = machine.state().sessions.keys().cloned().collect();
+        for session in &open {
+            machines.feed(machine, session);
+        }
+        // A turn that ended on screen is seen, as on a focused desktop.
+        let seen = machines.see_in_focus();
+        let unasked = machines.sessions.take_unasked(&machine.id);
+        self.emit_seen(machines, seen);
+        if !unasked.is_empty() {
+            self.read_projects(machine, unasked);
+        }
+    }
+
+    /// Sends the list held by `machines` if it changed, then, once the
+    /// lock is released, tells the daemon of the session `seen`, if any
+    /// ([`Self::tell_seen`]).
+    fn emit_seen(self: &Arc<Self>, mut machines: MutexGuard<'_, Machines>, seen: Option<Seen>) {
+        machines.emit_list();
+        drop(machines);
+        if let Some(seen) = seen {
+            self.tell_seen(seen);
+        }
+    }
+
+    /// Tells `seen.daemon` that the person saw session `seen.key`. If it
+    /// doesn't hear, the session shows Done again, as its daemon still
+    /// says, and nothing else tells the person.
+    fn tell_seen(self: &Arc<Self>, seen: Seen) {
+        let inner = Arc::downgrade(self);
+        self.spawn(async move {
+            let Seen { key, daemon } = seen;
+            if daemon.see_session(&key.id).await.is_err() {
+                if let Some(inner) = inner.upgrade() {
+                    inner.change_list(|sessions| sessions.unheard(&key));
+                }
+            }
+        });
+    }
+
+    /// Asks `link`'s daemon which project each of `folders` is in, and
+    /// names them by it once it answers, apart from the list's reads, as
+    /// rho-ui's desktop does (`workspaces.rs`): a slow answer holds up no
+    /// read. A daemon that reads no repositories, or fails to, leaves them
+    /// named by their folders until its next connection asks again.
+    fn read_projects(self: &Arc<Self>, link: &Arc<MachineLink>, folders: Vec<PathBuf>) {
+        let (inner, link) = (Arc::downgrade(self), Arc::clone(link));
+        self.spawn(async move {
+            let Ok(daemon) = link.daemon(&link.id) else {
+                return;
+            };
+            let Some(host) = daemon.host() else { return };
+            let Ok(read) = host.repos(&folders, Vec::new()).await else {
+                return;
+            };
+            let Some(inner) = inner.upgrade() else { return };
+            let mut machines = lock(&inner.machines);
+            // Not for a machine removed or replaced meanwhile.
+            if machines.serves(&link) {
+                machines.sessions.learn(&link.id, &folders, &read);
+                machines.emit_list();
+            }
+        });
+    }
+
+    /// Records what open session `session` of `link` says of itself in its
+    /// row ([`Machines::feed`]), and sends the list if that changed it.
+    fn feed(&self, link: &Arc<MachineLink>, session: &str) {
+        let mut machines = lock(&self.machines);
+        if machines.serves(link) && machines.feed(link, session) {
             machines.emit_list();
         }
+    }
+
+    /// Forgets what `sessions` of `link` said of themselves, once nothing
+    /// follows them: their rows show what the daemon's jobs say again.
+    fn unfeed<'a>(&self, link: &Arc<MachineLink>, sessions: impl IntoIterator<Item = &'a str>) {
+        let mut machines = lock(&self.machines);
+        if !machines.serves(link) {
+            return;
+        }
+        for session in sessions {
+            machines.sessions.forget_live(&link.id, session);
+        }
+        machines.emit_list();
     }
 }
 
@@ -799,6 +986,41 @@ impl MachineLink {
         lock(&self.state)
     }
 
+    /// Changes open `session` with `change`, tells the app what that
+    /// changed, and records what it says of itself in its row
+    /// ([`Inner::feed`]). Nothing for a session not open.
+    fn change_open(self: &Arc<Self>, inner: &Inner, session: &str, change: impl FnOnce(&mut Open)) {
+        let mut state = self.state();
+        let Some((events, open)) = state.session(session) else {
+            return;
+        };
+        change(open);
+        note_changes(events, &self.id, session, open);
+        let changed = open.caught_up() && open.live_changed();
+        drop(state);
+        if changed {
+            inner.feed(self, session);
+        }
+    }
+
+    /// Stops following `session`, and tells the app why with `reason` if
+    /// it was open: its row shows what the daemon's jobs say again.
+    fn close(self: &Arc<Self>, inner: &Inner, session: &str, reason: Option<DetachReason>) {
+        let mut state = self.state();
+        if state.sessions.remove(session).is_none() {
+            return;
+        }
+        if let Some(reason) = reason {
+            state.events.send(ClientEvent::SessionDetached {
+                machine: self.id.clone(),
+                session: session.to_owned(),
+                reason,
+            });
+        }
+        drop(state);
+        inner.unfeed(self, [session]);
+    }
+
     /// Has the machine, once removed, tell the app nothing more: a
     /// connection task still finishing its last step, or an attach
     /// answered meanwhile, finds it gone.
@@ -865,12 +1087,18 @@ impl MachineLink {
 
     /// The connection ended: each open session holds its events until it
     /// is attached again.
-    pub(crate) fn disconnected(&self) {
-        let mut state = self.state();
-        state.daemon = None;
-        for open in state.sessions.values_mut() {
-            open.cursor = open.session.reattach();
-        }
+    pub(crate) fn disconnected(self: &Arc<Self>, inner: &Inner) {
+        let open: Vec<String> = {
+            let mut state = self.state();
+            state.daemon = None;
+            for open in state.sessions.values_mut() {
+                open.cursor = open.session.reattach();
+                open.reported = None;
+            }
+            state.sessions.keys().cloned().collect()
+        };
+        // What they said is stale until they are followed again.
+        inner.unfeed(self, open.iter().map(String::as_str));
     }
 
     /// A connection that got through: the open sessions follow again, each
@@ -883,9 +1111,12 @@ impl MachineLink {
         daemon: Daemon,
         open: Vec<(String, Option<Cursor>)>,
     ) {
+        // As rho-ui's desktop does on each connection: its daemon may read
+        // them now, as an upgraded one.
+        lock(&inner.machines).sessions.ask_anew(&machine.id);
         let attaches = open.into_iter().map(|(id, cursor)| {
-            let (machine, daemon) = (&machine, &daemon);
-            async move { machine.reattach(daemon, &id, cursor).await }
+            let (inner, machine, daemon) = (&inner, &machine, &daemon);
+            async move { machine.reattach(inner, daemon, &id, cursor).await }
         });
         futures::future::join(
             futures::future::join_all(attaches),
@@ -898,7 +1129,8 @@ impl MachineLink {
 
     /// Follows `session`, from `cursor` if it has one.
     async fn attach(
-        &self,
+        self: &Arc<Self>,
+        inner: &Inner,
         daemon: &Daemon,
         session: &str,
         cursor: Option<Cursor>,
@@ -907,19 +1139,16 @@ impl MachineLink {
             .attach(&SessionId::from(session), cursor.as_ref())
             .await?;
         let elapsed = attached.turn_elapsed();
-        let mut state = self.state();
-        let Some((events, open)) = state.session(session) else {
-            return Ok(());
-        };
-        let continuity = open.session.attached(attached);
-        open.resume = Some(match continuity {
-            Continuity::Kept if cursor.is_some() => Resume::Tail,
-            // A first attach, or one the daemon replayed whole.
-            Continuity::Kept | Continuity::Replaced { .. } => Resume::Reset,
+        self.change_open(inner, session, |open| {
+            let continuity = open.session.attached(attached);
+            open.resume = Some(match continuity {
+                Continuity::Kept if cursor.is_some() => Resume::Tail,
+                // A first attach, or one the daemon replayed whole.
+                Continuity::Kept | Continuity::Replaced { .. } => Resume::Reset,
+            });
+            open.transcript
+                .attached(elapsed, TurnInstant::now(), continuity);
         });
-        open.transcript
-            .attached(elapsed, TurnInstant::now(), continuity);
-        note_changes(events, &self.id, session, open);
         Ok(())
     }
 
@@ -927,24 +1156,19 @@ impl MachineLink {
     /// before. One the daemon won't follow is forgotten, and the app told
     /// why; one whose connection closed first is attached again by the
     /// next.
-    async fn reattach(&self, daemon: &Daemon, session: &str, cursor: Option<Cursor>) {
-        let Err(error) = self.attach(daemon, session, cursor).await else {
+    async fn reattach(
+        self: &Arc<Self>,
+        inner: &Inner,
+        daemon: &Daemon,
+        session: &str,
+        cursor: Option<Cursor>,
+    ) {
+        let Err(error) = self.attach(inner, daemon, session, cursor).await else {
             return;
         };
         if error != ClientError::Closed {
             let message = error.to_string();
-            self.forget(&mut self.state(), session, DetachReason::Failed { message });
-        }
-    }
-
-    /// Forgets open `session`, if it still is, and tells the app why.
-    fn forget(&self, state: &mut LinkState, session: &str, reason: DetachReason) {
-        if state.sessions.remove(session).is_some() {
-            state.events.send(ClientEvent::SessionDetached {
-                machine: self.id.clone(),
-                session: session.to_owned(),
-                reason,
-            });
+            self.close(inner, session, Some(DetachReason::Failed { message }));
         }
     }
 
@@ -959,15 +1183,11 @@ impl MachineLink {
                 if update.mark_changed().is_some() {
                     self.relist.notify_one();
                 }
-                let id = session.as_str();
-                let mut state = self.state();
-                let Some((events, open)) = state.session(id) else {
-                    return;
-                };
-                if let Some(index) = open.session.apply(update) {
-                    open.transcript.touch(index);
-                }
-                note_changes(events, &self.id, id, open);
+                self.change_open(inner, session.as_str(), |open| {
+                    if let Some(index) = open.session.apply(update) {
+                        open.transcript.touch(index);
+                    }
+                });
             }
             DaemonEvent::Detached { session, reason } => match reason {
                 Detached::Behind => {
@@ -979,12 +1199,13 @@ impl MachineLink {
                         open.session.reattach()
                     };
                     let (machine, daemon) = (Arc::clone(self), daemon.clone());
+                    let shared = Arc::clone(inner);
                     inner.spawn(async move {
-                        machine.reattach(&daemon, session.as_str(), cursor).await;
+                        (machine.reattach(&shared, &daemon, session.as_str(), cursor)).await;
                     });
                 }
                 Detached::Deleted => {
-                    self.forget(&mut self.state(), session.as_str(), DetachReason::Deleted);
+                    self.close(inner, session.as_str(), Some(DetachReason::Deleted));
                 }
                 // The connection closes next, and a redial attaches it
                 // again; or nothing more follows an observed session.
@@ -1002,10 +1223,15 @@ impl MachineLink {
 /// the rows and turns that changed, its turn's state, and its requests.
 /// Under the machine's state lock, which holds `open`.
 fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) {
-    if open.session.is_attaching() || open.session.is_replaying() {
+    if !open.caught_up() {
         return;
     }
-    let changed = open.transcript.sync(&mut open.session, TurnInstant::now());
+    let now = TurnInstant::now();
+    let changed = open.transcript.sync(&mut open.session, now);
+    open.waiting_since = match (open.session.waits_on_person(), open.waiting_since) {
+        (false, _) => None,
+        (true, since) => Some(since.unwrap_or_else(|| now.monotonic())),
+    };
     let state = open.transcript.state(&open.session);
     if let Some(resume) = open.resume.take() {
         let timeline = open
@@ -1037,7 +1263,7 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
         });
     }
     let inputs = open.inputs();
-    let now: BTreeSet<u64> = inputs.iter().map(|input| input.id).collect();
+    let open_now: BTreeSet<u64> = inputs.iter().map(|input| input.id).collect();
     for input in inputs {
         if !open.shown_inputs.contains(&input.id) {
             events.send(ClientEvent::InputAsked {
@@ -1047,14 +1273,14 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
             });
         }
     }
-    for gone in open.shown_inputs.difference(&now) {
+    for gone in open.shown_inputs.difference(&open_now) {
         events.send(ClientEvent::InputResolved {
             machine: machine.to_owned(),
             session: session.to_owned(),
             input: *gone,
         });
     }
-    open.shown_inputs = now;
+    open.shown_inputs = open_now;
 }
 
 /// A session the app follows.
@@ -1070,6 +1296,13 @@ struct Open {
     /// What the app was last told.
     shown_state: Option<TurnState>,
     shown_inputs: BTreeSet<u64>,
+    /// Since when it has waited on a person, while it does.
+    waiting_since: Option<Instant>,
+    /// What its row was last told of it ([`Machines::feed`]): `Some` just
+    /// while the session list holds it, from this connection; none until
+    /// its replay caught up, before it is listed, and once its connection
+    /// ended ([`MachineLink::disconnected`]).
+    reported: Option<Live>,
 }
 
 impl Open {
@@ -1081,6 +1314,46 @@ impl Open {
             resume: None,
             shown_state: None,
             shown_inputs: BTreeSet::new(),
+            waiting_since: None,
+            reported: None,
+        }
+    }
+
+    /// Whether an attach's replay caught up: until then what changes is
+    /// history, not what it does now.
+    fn caught_up(&self) -> bool {
+        !self.session.is_replaying()
+    }
+
+    /// Whether what it says of itself differs from what its row was told.
+    fn live_changed(&self) -> bool {
+        self.reported.as_ref() != Some(&self.live())
+    }
+
+    /// What it says of itself, for its row in the session list.
+    // rho-ui-core: what an open session's row shows is rho-ui's
+    // (`session_view.rs` `SessionView::live`, `activity`), restated here;
+    // a session with no title yet keeps the saved list's, where rho-ui's
+    // shows its first prompt.
+    fn live(&self) -> Live {
+        let session = &self.session;
+        let activity = match (self.waiting_since, self.transcript.running_since()) {
+            _ if matches!(session.state(), RunState::NotRestored(_)) => Activity::Lost,
+            (Some(since), _) => Activity::Waiting(since),
+            (None, _) if !session.inputs().is_empty() => Activity::Asking,
+            // The daemon's jobs say where it waits.
+            (None, Some(_)) if session.delay() == Some(Delay::Queued) => Activity::Queued(None),
+            (None, Some(since)) => Activity::Working(since.monotonic()),
+            (None, None) if session.waits_on_background() => Activity::Background,
+            (None, None) => Activity::Idle,
+        };
+        Live {
+            title: session.title().map(Arc::from),
+            activity,
+            kind: session.agent().map(Kind::of),
+            // None until the session's options arrive, which isn't empty.
+            added_dirs: session.options().map(|_| session.added_dirs().to_vec()),
+            runtime: session.engine().runtime(),
         }
     }
 

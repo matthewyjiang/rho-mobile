@@ -25,9 +25,10 @@ struct AppRoot: View {
                 }
         }
         // The sessions the stack shows are followed, however deep: one
-        // stays followed under a screen pushed over it.
+        // stays followed under a screen pushed over it. The top one is on
+        // screen.
         .onChange(of: path, initial: true) {
-            store.follow(Set(path.compactMap(\.session)))
+            store.follow(Set(path.compactMap(\.session)), onScreen: path.last?.seen)
         }
         // Over the whole stack: the row that moved may be gone by then.
         .alert(
