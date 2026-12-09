@@ -58,9 +58,9 @@ final class PictureUITests: XCTestCase {
         }
     }
 
-    /// Markdown keeps prices as prose rather than math, and a picture
-    /// linked to its own file opens that file full screen rather than the
-    /// dead relative link.
+    /// Markdown keeps prices as prose rather than math, its prose selects
+    /// for copying, and a picture linked to its own file opens that file
+    /// full screen rather than the dead relative link.
     func testAReplyKeepsPricesAndOpensSelfLinkedPictures() {
         withFakeMachine { fake in
             fake.savePicturesSession(id: "pics", title: "pictures")
@@ -76,10 +76,26 @@ final class PictureUITests: XCTestCase {
             )
             let literalMath = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '$$'")).firstMatch
             XCTAssertFalse(literalMath.exists, "the display equation is not literal TeX: \(app.debugDescription)")
-            let plot = app.links["plot.png"]
+            // The link's visible text is the picture's alt text; `plot.png`
+            // is its accessibility identifier.
+            let plot = app.links["The plot, a square on blue"]
             XCTAssertTrue(plot.waitForExistence(timeout: wait), "the self-linked picture: \(app.debugDescription)")
-            plot.tap()
+            // On iOS 26 XCTest can't hit-test the link through Textual's
+            // text-selection overlay (its hit point is {-1, -1}), although
+            // that overlay is what receives a user's tap. Tap the visible
+            // link's centre by coordinate.
+            plot.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             closeFullScreen(app, "the self-linked picture")
+
+            // Text selects, as the desktop transcript's does, so the user
+            // can copy it.
+            let text = app.staticTexts["Costs $10 or $20."]
+            text.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
+                .press(
+                    forDuration: 0.6,
+                    thenDragTo: text.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5))
+                )
+            XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: wait), "Copy shows: \(app.debugDescription)")
         }
     }
 

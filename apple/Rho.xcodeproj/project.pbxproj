@@ -847,8 +847,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/gonzalezreal/textual";
 			requirement = {
-				kind = exactVersion;
-				version = 0.5.0;
+				kind = revision;
+				revision = 647070aec3cd5a857db1060418d08b37fca82c1a;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
