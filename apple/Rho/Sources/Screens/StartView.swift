@@ -103,6 +103,8 @@ struct StartView: View {
     @State private var reads = 0
     /// The start on its way.
     @State private var startTask: Task<Void, Never>?
+    /// The first prompt's attachments, until sent or removed.
+    @State private var attachments = ComposerAttachments()
     @FocusState private var composing: Bool
     @ScaledLayout private var layout
     private let focusPrompt: Bool
@@ -256,17 +258,20 @@ struct StartView: View {
             hint: promptHint(kind: kind, runtime: setup.runtime),
             text: $setup.prompt,
             focus: $composing,
+            attachments: attachments,
             send: .init(title: "Send", enabled: ready, run: start),
             busy: setup.starting ? "Starting" : nil
         )
     }
 
-    /// Whether Send starts it: a prompt, a connected machine whose choices
-    /// read and that can start it, and for a session, its project.
+    /// Whether Send starts it: a prompt or attachments, a connected
+    /// machine whose choices read and that can start it, and for a
+    /// session, its project.
     private var ready: Bool {
         let connected = setup.machine.flatMap { store.machine($0) }?.state.isConnected == true
         let text = setup.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !text.isEmpty && connected && choices != nil && refused == nil
+        let content = !text.isEmpty || !attachments.items.isEmpty
+        return content && attachments.loading == 0 && connected && choices != nil && refused == nil
             && (kind == .lead || setup.project != nil)
     }
 
@@ -349,7 +354,7 @@ struct StartView: View {
         startTask = Task {
             defer { setup.starting = false }
             do {
-                let key = try await store.start(opening, on: machine, prompt: text)
+                let key = try await store.start(opening, on: machine, prompt: text, attachments: attachments.outgoing)
                 // Cancelled once its turn began: it runs, from the list.
                 guard !Task.isCancelled else { return store.unfollowStarted(key) }
                 if kind == .session { inWorktree = setup.checkout == .newWorktree }

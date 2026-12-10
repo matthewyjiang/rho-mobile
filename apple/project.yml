@@ -64,8 +64,10 @@ targets:
         # token there.
         "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
         INFOPLIST_KEY_CFBundleDisplayName: rho
-        # The pairing screen scans a machine's QR code.
-        INFOPLIST_KEY_NSCameraUsageDescription: Scan a machine's pairing code.
+        # The pairing screen scans a machine's QR code, and the composer
+        # takes a photo to send.
+        INFOPLIST_KEY_NSCameraUsageDescription: Scan pairing codes and take photos to send.
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: Choose photos to send.
         # A bridge on a VPN's address (Tailscale's or NetBird's 100.64/10)
         # may count as the local network, which iOS asks before the app
         # reaches.

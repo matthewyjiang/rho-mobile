@@ -16,8 +16,8 @@ use std::{
 };
 
 use rho_ui_core::{
-    session_list::Activity, Answer, BridgeAddress, BridgeTarget, Continuity, Cursor, Daemon,
-    DaemonEvent, DaemonTarget, Delay, Detached, Form, Kind, NewSessionMark, Prompt, RunState,
+    session_list::Activity, Answer, BridgeAddress, BridgeTarget, Capability, Continuity, Cursor,
+    Daemon, DaemonEvent, DaemonTarget, Delay, Detached, Form, Kind, NewSessionMark, RunState,
     Session, SessionId, SessionKey, TurnInstant,
 };
 use tokio::{
@@ -30,6 +30,7 @@ use crate::{
     image::{self, ImageError, ImageRef},
     link::{self, Command},
     lock,
+    outgoing::{prompt_for, OutgoingAttachment},
     session_list::{
         self, session_key, AgentsListing, Freshness, ListToggle, Live, Read, SessionListing,
         SessionMove, Sessions,
@@ -439,25 +440,50 @@ impl Client {
         Ok(open.timeline())
     }
 
-    /// Sends `text` as a prompt to `session`, named `key`. Returns once its
-    /// turn began; the turn streams as events. Send it again with the same
-    /// key after [`ClientError::Closed`], once connected again.
+    /// Why `session`'s runtime takes no attachments, in the daemon's
+    /// words; `None` when it does, or before the daemon has said.
+    pub fn attachments_refused(&self, machine: &str, session: &str) -> Option<String> {
+        let link = self.inner.machine(machine).ok()?;
+        let state = link.state();
+        state
+            .sessions
+            .get(session)?
+            .session
+            .engine()
+            .unavailable(Capability::Attachments)
+            .map(str::to_owned)
+    }
+
+    /// Sends `text` and `attachments` as a prompt to `session`, named
+    /// `key`. Returns once its turn began; the turn streams as events.
+    /// Send it again with the same key after [`ClientError::Closed`], once
+    /// connected again.
     ///
     /// # Errors
     ///
-    /// [`ClientError::Busy`] when a turn runs (steer it instead), or as the
-    /// daemon refuses.
+    /// [`ClientError::Busy`] when a turn runs (steer it instead),
+    /// [`ClientError::InvalidAttachment`] when one can't go,
+    /// [`ClientError::Unsupported`] when the session's runtime takes text
+    /// alone, or as the daemon refuses. Attachments over the daemon's
+    /// message limit are refused before any of the prompt is written.
     pub async fn prompt(
         &self,
         machine: &str,
         session: &str,
         text: &str,
+        attachments: Vec<OutgoingAttachment>,
         key: &PromptKey,
     ) -> Result<(), ClientError> {
         let link = self.inner.machine(machine)?;
         let daemon = link.daemon(machine)?;
+        if !attachments.is_empty() {
+            if let Some(message) = self.attachments_refused(machine, session) {
+                return Err(ClientError::Unsupported { message });
+            }
+        }
         let id = SessionId::from(session);
-        let turn = daemon.prompt(&id, &Prompt::from(text), &key.0).await?;
+        let prompt = prompt_for(text, attachments)?;
+        let turn = daemon.prompt(&id, &prompt, &key.0).await?;
         link.change_open(&self.inner, session, |open| open.session.turn_began(&turn));
         // A session's first prompt saves it, and a turn that starts and
         // ends between two job reads changes no work under way: listed
@@ -466,17 +492,43 @@ impl Client {
         Ok(())
     }
 
-    /// Adds `text` to the running turn of `session`, which reads it at its
-    /// next model request.
+    /// Whether machine `machine`'s daemon takes attachments in a steer.
+    /// Disconnected, or unknown, reads as not taking them.
+    pub fn steers_with_attachments(&self, machine: &str) -> bool {
+        self.daemon(machine)
+            .is_ok_and(|daemon| daemon.info().steers_with_attachments())
+    }
+
+    /// Adds `text` and `attachments` to the running turn of `session`,
+    /// which reads it at its next model request.
     ///
     /// # Errors
     ///
-    /// [`ClientError::Busy`] when no turn takes it, or as the daemon
-    /// refuses.
-    pub async fn steer(&self, machine: &str, session: &str, text: &str) -> Result<(), ClientError> {
+    /// [`ClientError::Busy`] when no turn takes it,
+    /// [`ClientError::Unsupported`] when the daemon steers with text alone
+    /// or the session's runtime takes text alone, or as the daemon refuses.
+    /// Attachments over the daemon's message limit are refused before any
+    /// of the steer is written.
+    pub async fn steer(
+        &self,
+        machine: &str,
+        session: &str,
+        text: &str,
+        attachments: Vec<OutgoingAttachment>,
+    ) -> Result<(), ClientError> {
         let link = self.inner.machine(machine)?;
         let daemon = link.daemon(machine)?;
-        let prompt = Prompt::from(text);
+        if !attachments.is_empty() {
+            if !daemon.info().steers_with_attachments() {
+                return Err(ClientError::Unsupported {
+                    message: "this daemon steers with text alone".to_owned(),
+                });
+            }
+            if let Some(message) = self.attachments_refused(machine, session) {
+                return Err(ClientError::Unsupported { message });
+            }
+        }
+        let prompt = prompt_for(text, attachments)?;
         let steer = daemon.steer(&SessionId::from(session), &prompt).await?;
         if let Some(open) = link.state().sessions.get_mut(session) {
             open.session.steer_sent(steer, prompt);

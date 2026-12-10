@@ -201,15 +201,23 @@ enum ComposerLayout {
     /// The composer's end corner as a share of its end square: half makes
     /// the end a semicircle concentric with the circular button inside it.
     static let endCornerRatio: CGFloat = 0.5
-    /// From the field's leading edge to the prompt text: the visual match
-    /// of the trailing button's inset once the field is rounded. Fixed with
-    /// the control's own geometry.
-    static let textLeading = LayoutLength(18, scalesWithText: false)
     /// Above and below the prompt text, centering one line in the composer
     /// while leaving room for the field to grow with more lines. Fixed
     /// because the text's own line height already grows; scaling this too
     /// would make one line taller than the composer's end.
     static let textVertical = LayoutLength(14, scalesWithText: false)
+    /// An attachment chip's height: the thumbnail's side too, as rho-ui's
+    /// large cards, scaling so the picture stays visible at accessibility sizes.
+    static let attachmentHeight = LayoutLength(64)
+    /// A file attachment chip's widest width: enough for its icon and a
+    /// useful part of the file's name before the row scrolls sideways.
+    static let attachmentFileWidth = LayoutLength(192)
+    /// The visible remove mark. Fixed because its control already has the
+    /// platform's hit area; growing the mark would cover the picture it removes.
+    static let attachmentRemoveGlyph = LayoutLength(18, scalesWithText: false)
+    /// From an image attachment's corner to its remove mark. Fixed for the
+    /// same reason as the mark.
+    static let attachmentRemoveInset = LayoutLength(4, scalesWithText: false)
 }
 
 /// Transcript-specific relationships.

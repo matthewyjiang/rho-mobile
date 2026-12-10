@@ -25,6 +25,8 @@ struct MachineSummary: Identifiable, Hashable {
     var canPush: Bool
     /// Whether this device registered for its notifications.
     var pushOn: Bool = false
+    /// Whether its daemon takes attachments in a steer.
+    var steersWithAttachments = false
 }
 
 /// What the screens show: the client's state as its events leave it, and
@@ -204,6 +206,7 @@ final class Store {
     private func set(_ state: ConnectionState, of machine: String) {
         guard let index = machines.firstIndex(where: { $0.id == machine }) else { return }
         machines[index].state = state
+        machines[index].steersWithAttachments = state.isConnected && client?.steersWithAttachments(machine: machine) == true
         if state.isConnected {
             reconnects.connected(machine)
             // The client follows its sessions again itself; these it
@@ -230,6 +233,12 @@ final class Store {
 
     func row(_ key: SessionKey) -> ListRow? {
         list.rows.first { $0.key == key }
+    }
+
+    /// Why the session's runtime takes no attachments, once its engine has
+    /// said; nil when it takes them.
+    func attachmentsRefused(for key: SessionKey) -> String? {
+        client?.attachmentsRefused(machine: key.machine, session: key.id)
     }
 
     /// How many sessions need you, leaving out `except`: what the back
@@ -491,20 +500,22 @@ final class Store {
 
     // MARK: Sessions
 
-    /// Sends `text` to session `key`: a steer while its turn runs, else a
-    /// prompt, which returns once its turn began. A prompt the connection
-    /// cut off goes again under the same `PromptKey` once the machine is
-    /// back, so it starts one turn at most, unless the machine fails
-    /// meanwhile or the session leaves the stack (`unwatch`); a steer has
-    /// no key, so it isn't sent again.
-    func send(_ text: String, to key: SessionKey) async throws {
+    /// Sends `text` and its attachments to session `key`: a steer while
+    /// its turn runs, else a prompt, which returns once its turn began. A
+    /// prompt the connection cut off goes again under the same `PromptKey`
+    /// once the machine is back, so it starts one turn at most, unless the
+    /// machine fails meanwhile or the session leaves the stack (`unwatch`);
+    /// a steer has no key, so it isn't sent again.
+    func send(_ text: String, attachments: [OutgoingAttachment] = [], to key: SessionKey) async throws {
         guard let client, let hold else { return }
         if timelines[key]?.state.runningTurn != nil {
-            try await hold.onWire { try await client.steer(machine: key.machine, session: key.id, text: text) }
+            try await hold.onWire {
+                try await client.steer(machine: key.machine, session: key.id, text: text, attachments: attachments)
+            }
             return
         }
         let id = UUID()
-        let sending = Task { try await prompt(text, to: key, client: client, hold: hold) }
+        let sending = Task { try await prompt(text, attachments: attachments, to: key, client: client, hold: hold) }
         sends[key, default: [:]][id] = sending
         defer { sends[key]?[id] = nil }
         try await sending.value
@@ -512,14 +523,20 @@ final class Store {
 
     /// Sends `text` as a prompt to session `key` until a connection takes
     /// it: see `send`.
-    private func prompt(_ text: String, to key: SessionKey, client: Client, hold: BackgroundHold) async throws {
+    private func prompt(
+        _ text: String,
+        attachments: [OutgoingAttachment],
+        to key: SessionKey,
+        client: Client,
+        hold: BackgroundHold
+    ) async throws {
         let prompt = PromptKey()
         // core: follow-up after M6, `Client.prompt` resends after a cut itself.
         while true {
             let connection = reconnects.count(key.machine)
             do {
                 return try await hold.onWire {
-                    try await client.prompt(machine: key.machine, session: key.id, text: text, key: prompt)
+                    try await client.prompt(machine: key.machine, session: key.id, text: text, attachments: attachments, key: prompt)
                 }
             } catch let error as ClientError where error.cutOff {
                 // Cancelled as the session left the stack, even once the
@@ -584,7 +601,12 @@ final class Store {
     /// One whose prompt never went, or that its daemon refused, is let go
     /// (`Client.letGo`), with the folder made for it; one whose prompt was
     /// cut may have started, so it only stops being followed.
-    func start(_ opening: Opening, on machine: String, prompt: String) async throws -> SessionKey {
+    func start(
+        _ opening: Opening,
+        on machine: String,
+        prompt: String,
+        attachments: [OutgoingAttachment] = []
+    ) async throws -> SessionKey {
         guard let client, let hold else { return SessionKey(machine: machine, id: "new") }
         return try await hold.onWire {
             let opened = switch opening {
@@ -604,9 +626,12 @@ final class Store {
                 try await client.attach(machine: machine, session: opened.session)
                 try Task.checkCancellation()
                 sent = true
-                try await client.prompt(machine: machine, session: opened.session, text: prompt, key: PromptKey())
+                try await client.prompt(machine: machine, session: opened.session, text: prompt, attachments: attachments, key: PromptKey())
             } catch {
-                let refused = if case .Daemon? = error as? ClientError { true } else { false }
+                let refused = switch error as? ClientError {
+                case .Daemon?, .Unsupported?, .InvalidAttachment?: true
+                default: false
+                }
                 unwatch(key)
                 if !sent || refused { await client.letGo(machine: machine, opened: opened) }
                 throw error
