@@ -1,14 +1,44 @@
 import RhoMobileCore
+import UniformTypeIdentifiers
 import XCTest
 
 /// Composer attachments in the ordinary app paired with a fake machine:
-/// pasted images join the composer, one can be removed, and what is sent
-/// shows in the user's message.
+/// pasted files and images join the composer, one can be removed, and what
+/// is sent shows in the user's message.
 @MainActor
 final class AttachmentUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
         executionTimeAllowance = 180
+    }
+
+    func testPastedFileURLsCanBeAttached() {
+        withFakeMachine { fake in
+            let app = follow(fake)
+            let objectURL = FileManager.default.temporaryDirectory.appendingPathComponent("paste-object.txt")
+            let dataURL = FileManager.default.temporaryDirectory.appendingPathComponent("paste-data.txt")
+            try? "object".write(to: objectURL, atomically: true, encoding: .utf8)
+            try? "data".write(to: dataURL, atomically: true, encoding: .utf8)
+            UIPasteboard.general.setItems([
+                [UTType.fileURL.identifier: objectURL],
+                [UTType.fileURL.identifier: dataURL.dataRepresentation],
+            ])
+
+            let attach = app.buttons["Attach"]
+            XCTAssertTrue(attach.waitForExistence(timeout: wait), "the attachment menu: \(app.debugDescription)")
+            attach.tap()
+            let paste = app.buttons["Paste"]
+            XCTAssertTrue(paste.waitForExistence(timeout: wait), "Paste in the menu")
+            paste.tap()
+            XCTAssertTrue(
+                app.buttons["Remove paste-object.txt"].waitForExistence(timeout: wait),
+                "the object file URL: \(app.debugDescription)"
+            )
+            XCTAssertTrue(
+                app.buttons["Remove paste-data.txt"].waitForExistence(timeout: wait),
+                "the data file URL: \(app.debugDescription)"
+            )
+        }
     }
 
     func testPastedAttachmentsCanBeRemovedAndSent() {

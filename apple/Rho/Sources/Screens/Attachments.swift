@@ -338,10 +338,29 @@ final class ComposerAttachments {
         }
     }
 
+    /// A pasted file reference. Some sources hand the system control a URL
+    /// object; others carry `public.file-url` as its data representation.
     private static func pastedURL(from provider: NSItemProvider) async -> URL? {
+        if let url = await pastedURLObject(from: provider), url.isFileURL { return url }
+        guard let data = await pastedURLData(from: provider),
+              let url = URL(dataRepresentation: data, relativeTo: nil),
+              url.isFileURL
+        else { return nil }
+        return url
+    }
+
+    private static func pastedURLObject(from provider: NSItemProvider) async -> URL? {
         await withCheckedContinuation { continuation in
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
                 continuation.resume(returning: url)
+            }
+        }
+    }
+
+    private static func pastedURLData(from provider: NSItemProvider) async -> Data? {
+        await withCheckedContinuation { continuation in
+            _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
+                continuation.resume(returning: data)
             }
         }
     }
