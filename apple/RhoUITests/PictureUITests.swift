@@ -117,6 +117,35 @@ final class PictureUITests: XCTestCase {
         }
     }
 
+    /// A table wider than the screen scrolls sideways, so its columns keep
+    /// their text instead of squeezing into the width they have.
+    func testAWideTableScrollsSideways() {
+        withFakeMachine { fake in
+            let app = follow(fake)
+            fake.deliver(
+                session: "s1",
+                reply: """
+                Here is the table.
+
+                | Build | Commit | Result | First failure | Duration | Owner | Notes |
+                |---:|:---:|---|---|---:|---|---|
+                | 410 | `a91f2c0` | passed | none in fifty consecutive runs | 1.9 s | release | ordinary steady-state case |
+                | 412 | `e77b19d` | failed | heartbeat waits past the deadline before redial | 5.4 s | runtime | redial starts too late |
+                """
+            )
+            let build = app.staticTexts["Build"]
+            XCTAssertTrue(build.waitForExistence(timeout: wait), "the table's first header: \(app.debugDescription)")
+            let before = build.frame
+            let row = build.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            row.withOffset(CGVector(dx: 300, dy: 0))
+                .press(forDuration: 0.2, thenDragTo: row.withOffset(CGVector(dx: 20, dy: 0)))
+
+            let owner = app.staticTexts["Owner"]
+            XCTAssertTrue(owner.wait(for: \.isHittable, toEqual: true, timeout: wait), "the far column scrolls in: \(app.debugDescription)")
+            eventually("the table scrolled sideways") { build.frame.minX < before.minX }
+        }
+    }
+
     /// Waits for the full screen picture, then closes it.
     private func closeFullScreen(_ app: XCUIApplication, _ what: String) {
         let full = app.descendants(matching: .any)["Full screen picture"]
