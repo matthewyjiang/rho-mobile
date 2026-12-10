@@ -34,14 +34,31 @@ struct InputCard: View {
     @Environment(Store.self) private var store
     @ScaledLayout private var layout
 
+    /// The header's most, the screen share scaled with the text as every
+    /// other length in the card is: a fixed pixel cap would clip at
+    /// accessibility sizes what fits whole at the default.
+    private var cap: CGFloat { headerHeight * layout.unit }
+
     var body: some View {
         VStack(alignment: .leading, spacing: layout[CardLayout.section]) {
             // As tall as it is, up to `headerHeight`, where it scrolls: a
             // long command stays readable, and the answers stay on screen.
-            AtMost(height: headerHeight) {
-                ViewThatFits(in: .vertical) {
-                    header
-                    ScrollView { header }.scrollBounceBehavior(.basedOnSize)
+            // A plan's preview never scrolls: its lineLimit decides how many
+            // whole lines fit, so it ends on a line with an ellipsis rather
+            // than clipped mid-line, and its sheet has the whole of it.
+            AtMost(height: cap) {
+                if plan != nil {
+                    ViewThatFits(in: .vertical) {
+                        header(previewLines: 3)
+                        header(previewLines: 2)
+                        header(previewLines: 1)
+                        ScrollView { header(previewLines: 3) }.scrollBounceBehavior(.basedOnSize)
+                    }
+                } else {
+                    ViewThatFits(in: .vertical) {
+                        header()
+                        ScrollView { header() }.scrollBounceBehavior(.basedOnSize)
+                    }
                 }
             }
             // Not the sheets, presented from the card itself: their Close
@@ -55,8 +72,9 @@ struct InputCard: View {
         .sheet(isPresented: $state.sheetOpen) { sheet }
     }
 
-    /// The title, and the detail.
-    private var header: some View {
+    /// The title, and the detail. `previewLines` caps a plan's preview:
+    /// the most lines the card offers that fit whole.
+    private func header(previewLines: Int = 3) -> some View {
         VStack(alignment: .leading, spacing: layout[CardLayout.section]) {
             Label {
                 // As is, as the desktop shows it: the title quotes the
@@ -79,7 +97,7 @@ struct InputCard: View {
                         Text(description)
                     } else if plan != nil {
                         // The plan's start; the whole of it is in its sheet.
-                        Text(Markdown.inline(description)).lineLimit(3)
+                        Text(Markdown.inline(description)).lineLimit(previewLines)
                     } else {
                         Markdown(text: description)
                     }

@@ -242,7 +242,10 @@ enum CardLayout {
     /// its form and any problem line.
     static let section = LayoutLength(10)
     /// The most of the screen's height the card's title and detail take
-    /// before they scroll, leaving the answers and composer in view.
+    /// before they scroll, leaving the answers and composer in view. The
+    /// cap scales with the text, as the lengths inside it do: a fixed
+    /// share of the screen would clip at accessibility sizes what fits
+    /// whole at the default.
     static let headerHeightShare: CGFloat = 0.25
 }
 
