@@ -55,10 +55,11 @@ final class BackgroundHold {
         state = .away
     }
 
-    /// iOS ends the background time. The core's suspend still closes what
-    /// it can; the app only lets the task go, as iOS requires.
+    /// iOS ends the background time: whatever is still on its way is cut,
+    /// and goes again once the app is back.
     private func outOfTime() {
         guard case let .suspending(task) = state else { return }
+        client.suspendNow()
         UIApplication.shared.endBackgroundTask(task)
         state = .away
     }

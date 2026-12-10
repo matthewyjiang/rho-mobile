@@ -1504,6 +1504,68 @@ fn a_prompt_cut_mid_send_is_resent_once() {
     });
 }
 
+/// `suspend_now` closes without waiting for a prompt's answer, as when
+/// iOS ends the background time. The cut prompt goes again after resume.
+#[test]
+fn suspend_now_cuts_an_in_flight_prompt() {
+    let machine = Machine1::start(Script::default());
+    let client = Arc::new(Client::new());
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        replaced(&client, "old").await;
+
+        machine.fake.hold(Answers::Prompts);
+        let sending = {
+            let client = Arc::clone(&client);
+            std::thread::spawn(move || {
+                block_on(client.prompt(
+                    "devbox",
+                    "old",
+                    "list files",
+                    Vec::new(),
+                    &PromptKey::new(),
+                ))
+            })
+        };
+        until_fact("the prompt is held", || {
+            machine.fake.waiting(Answers::Prompts) == 1
+        })
+        .await;
+
+        client.suspend_now();
+        until(
+            &client,
+            "suspended without the answer",
+            |event| match event {
+                ClientEvent::Connection {
+                    state: ConnectionState::Suspended,
+                    ..
+                } => Some(()),
+                _ => None,
+            },
+        )
+        .await;
+        machine.fake.release(Answers::Prompts);
+
+        client.resume_now();
+        connected(&client).await;
+        until_fact("the resend answers", || sending.is_finished()).await;
+        sending
+            .join()
+            .expect("the prompt thread")
+            .expect("the resent prompt answers");
+        assert_eq!(
+            machine.fake.prompts("old"),
+            1,
+            "the resend's key started no second turn"
+        );
+    });
+}
+
 /// `suspend` waits while a prompt's answer is on its way: the connection
 /// stays up until the prompt is acked, then closes.
 #[test]

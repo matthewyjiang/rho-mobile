@@ -386,6 +386,16 @@ impl Client {
         futures::future::join_all(machines.iter().map(MachineLink::suspend)).await;
     }
 
+    /// Closes every connection now, rather than waiting for what is on its
+    /// way, as when iOS ends the app's background time. What a cut send was
+    /// carrying goes again after [`Self::resume_now`], as after any other
+    /// cut.
+    pub fn suspend_now(&self) {
+        for machine in self.inner.machines() {
+            machine.suspend_now();
+        }
+    }
+
     /// Follows session `session` of `machine`: its timeline comes as
     /// [`ClientEvent::TimelineReplaced`] once the daemon has replayed it,
     /// then changes as [`ClientEvent::TimelineChanged`] and the like. It stays
@@ -1377,18 +1387,34 @@ impl MachineLink {
         let _ = self.commands.send(Command::ResumeNow);
     }
 
+    /// Stops new sends for a suspend. Returns false when the machine is
+    /// gone.
+    fn begin_suspend(&self) -> bool {
+        let mut state = self.state();
+        if state.gone {
+            return false;
+        }
+        state.suspending = true;
+        drop(state);
+        self.touch();
+        true
+    }
+
+    /// Closes the connection now, with whatever is on its way. Its sends go
+    /// again once the app resumes.
+    fn suspend_now(&self) {
+        if self.begin_suspend() {
+            let _ = self.commands.send(Command::Suspend);
+        }
+    }
+
     /// Stops new sends, waits for those on their way to be acked, then
     /// closes the connection and returns once it is closed. Returns early
     /// when the app resumes first.
     async fn suspend(self: &Arc<Self>) {
-        {
-            let mut state = self.state();
-            if state.gone {
-                return;
-            }
-            state.suspending = true;
+        if !self.begin_suspend() {
+            return;
         }
-        self.touch();
         let mut changes = self.changes.subscribe();
         loop {
             {
