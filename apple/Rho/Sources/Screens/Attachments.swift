@@ -306,17 +306,51 @@ final class ComposerAttachments {
         loadImages([image], named: "Photo")
     }
 
-    /// Attaches what the pasteboard holds: files first, then images, as
-    /// rho-ui's paste does. Copied text stays ordinary text field paste.
-    func paste() {
-        let pasteboard = UIPasteboard.general
-        let files = (pasteboard.urls ?? []).filter(\.isFileURL)
-        if !files.isEmpty {
-            loadFiles(files)
-        } else if let images = pasteboard.images, !images.isEmpty {
-            loadImages(images, named: "Pasted image")
-        } else {
-            problem = "Nothing copied can be attached"
+    /// Attaches what the system's paste control hands over: files first,
+    /// then images, as rho-ui's paste does. Copied text stays ordinary text
+    /// field paste.
+    func loadPasted(_ providers: [NSItemProvider]) {
+        loading += 1
+        let generation = self.generation
+        Task {
+            var files: [URL] = []
+            var images: [UIImage] = []
+            for provider in providers {
+                if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier),
+                   let url = await Self.pastedURL(from: provider)
+                {
+                    files.append(url)
+                } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier),
+                          let image = await Self.pastedImage(from: provider)
+                {
+                    images.append(image)
+                }
+            }
+            loading -= 1
+            guard generation == self.generation else { return }
+            if !files.isEmpty {
+                loadFiles(files)
+            } else if !images.isEmpty {
+                loadImages(images, named: "Pasted image")
+            } else {
+                problem = "Nothing copied can be attached"
+            }
+        }
+    }
+
+    private static func pastedURL(from provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { continuation in
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                continuation.resume(returning: url)
+            }
+        }
+    }
+
+    private static func pastedImage(from provider: NSItemProvider) async -> UIImage? {
+        await withCheckedContinuation { continuation in
+            _ = provider.loadObject(ofClass: UIImage.self) { image, _ in
+                continuation.resume(returning: image as? UIImage)
+            }
         }
     }
 

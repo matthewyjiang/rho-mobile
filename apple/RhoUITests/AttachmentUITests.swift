@@ -8,7 +8,7 @@ import XCTest
 final class AttachmentUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
-        executionTimeAllowance = 240
+        executionTimeAllowance = 180
     }
 
     func testPastedAttachmentsCanBeRemovedAndSent() {
@@ -30,16 +30,8 @@ final class AttachmentUITests: XCTestCase {
             XCTAssertTrue(paste.waitForExistence(timeout: wait), "Paste in the menu")
             keep(app, "attachment-menu")
             paste.tap()
-            // XCTest can return from the menu tap before Springboard's
-            // paste alert is in its hierarchy. Answer it whenever
-            // it appears while the attachments load.
-            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-            let allowPaste = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Allow'")).firstMatch
             let removals = app.buttons.matching(NSPredicate(format: "label == 'Remove Pasted image'"))
-            eventually("both pasted images are attached") {
-                if allowPaste.exists { allowPaste.tap() }
-                return removals.count == 2
-            }
+            eventually("both pasted images are attached") { removals.count == 2 }
             let firstRemove = removals.element(boundBy: 0)
             XCTAssertGreaterThanOrEqual(firstRemove.frame.width, hitArea, "the remove target is wide enough")
             XCTAssertGreaterThanOrEqual(firstRemove.frame.height, hitArea, "the remove target is tall enough")

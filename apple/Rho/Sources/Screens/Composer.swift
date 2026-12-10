@@ -1,6 +1,7 @@
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// The field a prompt is written in, with its attachments and buttons:
 /// the session screen's, and the start sheet's for a session's first
@@ -116,7 +117,7 @@ struct Composer: View {
             Button("Take Photo", systemImage: "camera") { attachments.takingPhoto = true }
                 .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
             Button("Files", systemImage: "folder") { attachments.pickingFiles = true }
-            Button("Paste", systemImage: "doc.on.clipboard") { attachments.paste() }
+            PasteButton(supportedContentTypes: [.fileURL, .image]) { attachments.loadPasted($0) }
         } label: {
             Label("Attach", systemImage: "paperclip")
                 .labelStyle(.iconOnly)
