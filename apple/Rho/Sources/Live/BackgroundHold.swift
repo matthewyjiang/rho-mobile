@@ -34,8 +34,11 @@ final class BackgroundHold {
             }
             state = .suspending(task)
             Task { [client, weak self] in
+                // Active may already have run: this task starts only once
+                // the main actor takes it.
+                guard let self, self.isSuspending(task) else { return }
                 await client.suspend()
-                await MainActor.run { self?.suspendEnded(task) }
+                self.suspendEnded(task)
             }
         case let (.active, .suspending(task)):
             UIApplication.shared.endBackgroundTask(task)
@@ -49,8 +52,13 @@ final class BackgroundHold {
         }
     }
 
+    private func isSuspending(_ task: UIBackgroundTaskIdentifier) -> Bool {
+        guard case let .suspending(current) = state else { return false }
+        return current == task
+    }
+
     private func suspendEnded(_ task: UIBackgroundTaskIdentifier) {
-        guard case let .suspending(current) = state, current == task else { return }
+        guard isSuspending(task) else { return }
         UIApplication.shared.endBackgroundTask(task)
         state = .away
     }
