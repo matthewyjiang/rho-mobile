@@ -33,7 +33,7 @@ final class ClientTests: XCTestCase {
         }
         XCTAssertEqual(resume, .reset)
 
-        try await client.prompt(machine: "devbox", session: "s1", text: "list files", key: PromptKey())
+        try await client.prompt(machine: "devbox", session: "s1", text: "list files", attachments: [], key: PromptKey())
         XCTAssertEqual(fake.prompts(session: "s1"), 1)
 
         let input = await until(client, "the approval") { event -> InputPrompt? in

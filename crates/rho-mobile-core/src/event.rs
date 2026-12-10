@@ -358,6 +358,19 @@ pub enum ClientError {
         /// What doesn't fit.
         message: String,
     },
+    /// An attachment can't go to the daemon as picked.
+    #[error("{message}")]
+    InvalidAttachment {
+        /// Why it can't go.
+        message: String,
+    },
+    /// The daemon doesn't take what the message needs, such as attachments
+    /// in a steer.
+    #[error("{message}")]
+    Unsupported {
+        /// What it doesn't take.
+        message: String,
+    },
     /// The session's turn can't take it now: a prompt found a turn under
     /// way, or a steer found none.
     #[error("{message}")]

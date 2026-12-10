@@ -10,6 +10,8 @@ struct SessionView: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var draft: String
+    /// The draft's attachments, until sent or removed.
+    @State private var attachments = ComposerAttachments()
     @FocusState private var composing: Bool
     @State private var folds: Folds
     @State private var position: ScrollPosition
@@ -40,6 +42,7 @@ struct SessionView: View {
     init(key: SessionKey, seed: Seed = Seed()) {
         self.key = key
         _draft = State(initialValue: seed.draft)
+        _attachments = State(initialValue: ComposerAttachments(items: seed.attachments, problem: seed.attachmentProblem))
         _folds = State(initialValue: seed.folds)
         _sending = State(initialValue: seed.sending)
         _problem = State(initialValue: seed.problem)
@@ -58,6 +61,8 @@ struct SessionView: View {
     /// The request the card shows: the first waiting on a person.
     private var asking: InputPrompt? { timeline?.inputs.first(where: \.forPerson) }
     private var connected: Bool { machine?.state.isConnected ?? false }
+    /// Why the session's runtime takes no attachments, once it has said.
+    private var attachRefused: String? { store.attachmentsRefused(for: key) }
     /// Whether the session was deleted while it showed: nothing goes to it.
     private var deleted: Bool { store.detached[key] == .deleted }
 
@@ -191,6 +196,9 @@ struct SessionView: View {
             if focusComposer { composing = true }
         }
         .onChange(of: draft) { problem = nil }
+        .onChange(of: attachRefused) { _, refused in
+            if let refused { attachments.refuseAll(because: refused) }
+        }
         .onChange(of: asking) { putKeyboardAway() }
         // A closed request's state goes with it, a typed secret's too.
         .onChange(of: timeline?.inputs) { _, open in
@@ -221,13 +229,23 @@ struct SessionView: View {
         let running = timeline?.state.runningTurn != nil
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let open = connected && !deleted
+        let attaching = attachments.loading > 0
+        let content = !text.isEmpty || !attachments.items.isEmpty || attaching
+        let steerTakesThem = attachments.items.isEmpty || machine?.steersWithAttachments == true
         return Composer(
             hint: running ? "Steer" : "Ask Rho to do something",
             text: $draft,
             focus: $composing,
+            attachments: attachments,
+            attachRefused: attachRefused,
+            attachDisabled: running && machine?.steersWithAttachments == false,
             stop: running ? .init(title: "Stop", enabled: open, run: stop) : nil,
-            send: !draft.isEmpty || !running
-                ? .init(title: running ? "Steer" : "Send", enabled: !text.isEmpty && open, run: send) : nil,
+            send: content || !running
+                ? .init(
+                    title: running ? "Steer" : "Send",
+                    enabled: content && open && !attaching && (!running || steerTakesThem),
+                    run: send
+                ) : nil,
             busy: sending ? "Sending" : nil
         )
     }
@@ -256,17 +274,23 @@ struct SessionView: View {
     /// (`Store.send`).
     private func send() {
         let sent = draft
+        let sentAttachments = attachments.items
         sending = true
         problem = nil
         Task {
             defer { sending = false }
             do {
-                try await store.send(sent.trimmingCharacters(in: .whitespacesAndNewlines), to: key)
-                // Unless it was changed meanwhile.
+                try await store.send(
+                    sent.trimmingCharacters(in: .whitespacesAndNewlines),
+                    attachments: sentAttachments.map(\.outgoing),
+                    to: key
+                )
+                // Unless either was changed meanwhile.
                 if draft == sent {
                     draft = ""
                     putKeyboardAway()
                 }
+                attachments.removeSent(sentAttachments)
             } catch {
                 problem = store.words(of: error)
             }

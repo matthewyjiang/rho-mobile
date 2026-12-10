@@ -39,6 +39,7 @@
 		7BBD03312735B082614C2835 /* MachinesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34E84FDAEA3A2DDE5FDA13C5 /* MachinesView.swift */; };
 		7CD4AFFA1F2E33CC6E9E8721 /* SessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCC809285CB951995E071A50 /* SessionView.swift */; };
 		7F0AB5FBA3A99215D006E062 /* RhoMobileCore in Frameworks */ = {isa = PBXBuildFile; productRef = 74266200AAE69F2E02EBBB6B /* RhoMobileCore */; };
+		822149A9FD8FE8CBBE27BCA0 /* AttachmentUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A05B9D9EEA97CFB434F18C2 /* AttachmentUITests.swift */; };
 		825AC1C20E89CB17CCEB6999 /* RhoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD9ED0623743A0E6F24E0E2A /* RhoApp.swift */; };
 		8568A1BE570101A1F48F4E3E /* QuestionsForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBFA39E56DC4B16AE8F3F67E /* QuestionsForm.swift */; };
 		87CF02A8BC3E43AB25ABD46F /* NotificationMockups.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EA136B76CEA113E989209A1 /* NotificationMockups.swift */; };
@@ -52,6 +53,7 @@
 		A00CF3D40FBE29409BFD808F /* Pictures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B13F5400DEC0D830877DCD6 /* Pictures.swift */; };
 		A047CDF6A8CAB8AC7A1C20C7 /* PictureUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2148DCD49C26361897FE9E0F /* PictureUITests.swift */; };
 		A3D54610151470F848D6743C /* StartFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68CB6DE9D124E58AF9C2C294 /* StartFixtures.swift */; };
+		A616B8AC42BC890BAD66211B /* Attachments.swift in Sources */ = {isa = PBXBuildFile; fileRef = F375EAFFE608CCDEA52F5C06 /* Attachments.swift */; };
 		A6542F7557440EF8426B70B7 /* MachineBook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 390C960E763679950A215DDA /* MachineBook.swift */; };
 		AC9E4E4E585ECB3EB4C4231D /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 4E844701D3C9BEEC360F02CA /* AppIcon.icon */; };
 		B77EF892713AECCA16F78ECA /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE3C1A83B2E7CF783062A4EC /* DevicesView.swift */; };
@@ -87,6 +89,7 @@
 		219041F53682C2DC1FB18D01 /* Fixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fixtures.swift; sourceTree = "<group>"; };
 		27479A70AC26979A0E28C713 /* ClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientTests.swift; sourceTree = "<group>"; };
 		29198F6BCABAC31E0AC85D35 /* AppRoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRoot.swift; sourceTree = "<group>"; };
+		2A05B9D9EEA97CFB434F18C2 /* AttachmentUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentUITests.swift; sourceTree = "<group>"; };
 		2A5FED8F2EDCCB5ECA15A08A /* PairDeviceSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairDeviceSheet.swift; sourceTree = "<group>"; };
 		2E29AD03D9EEAA963BAA9BFD /* AgentsFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentsFixtures.swift; sourceTree = "<group>"; };
 		2EA136B76CEA113E989209A1 /* NotificationMockups.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationMockups.swift; sourceTree = "<group>"; };
@@ -137,6 +140,7 @@
 		E18F317B6B951B104DD87DAA /* SessionListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionListView.swift; sourceTree = "<group>"; };
 		E24735717030FDF936B4A624 /* FixturePictures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FixturePictures.swift; sourceTree = "<group>"; };
 		E2E7E58DC523F65631A52A1A /* Seed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Seed.swift; sourceTree = "<group>"; };
+		F375EAFFE608CCDEA52F5C06 /* Attachments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Attachments.swift; sourceTree = "<group>"; };
 		F8EEB06622F230B7AA3CED53 /* Design.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Design.swift; sourceTree = "<group>"; };
 		FBFA39E56DC4B16AE8F3F67E /* QuestionsForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionsForm.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -190,6 +194,7 @@
 			children = (
 				E0912AE6DAE1B003D4FFB933 /* AgentsView.swift */,
 				29198F6BCABAC31E0AC85D35 /* AppRoot.swift */,
+				F375EAFFE608CCDEA52F5C06 /* Attachments.swift */,
 				CAF0C7743508D42555B1FA69 /* Composer.swift */,
 				DE3C1A83B2E7CF783062A4EC /* DevicesView.swift */,
 				9BC5FF8EFF5BF433B5623E89 /* Fold.swift */,
@@ -253,6 +258,7 @@
 			isa = PBXGroup;
 			children = (
 				8EE6F2AC00440B3E0F483558 /* AgentsUITests.swift */,
+				2A05B9D9EEA97CFB434F18C2 /* AttachmentUITests.swift */,
 				7D2FC47A2F5F0729E1A3F7B4 /* DevicesUITests.swift */,
 				9BF9429A54941AD00B83745F /* Harness.swift */,
 				5EA91275AF7AAAD89385D434 /* InputUITests.swift */,
@@ -483,6 +489,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				102C5DF3447A23556ABDC95E /* AgentsUITests.swift in Sources */,
+				822149A9FD8FE8CBBE27BCA0 /* AttachmentUITests.swift in Sources */,
 				195714C8B46C5FB40B4391B3 /* DevicesUITests.swift in Sources */,
 				584B1DA604A1A024B5CDE416 /* Harness.swift in Sources */,
 				178CF4FC258DC68E88DBCE1E /* InputUITests.swift in Sources */,
@@ -502,6 +509,7 @@
 				9341B1AEE19B74FF5153B302 /* AgentsFixtures.swift in Sources */,
 				484CAAAFC5B192B708E591C6 /* AgentsView.swift in Sources */,
 				5146C79730666AB0AD587A3B /* AppRoot.swift in Sources */,
+				A616B8AC42BC890BAD66211B /* Attachments.swift in Sources */,
 				1DB7CBCF8CF2575C8863AAF3 /* BackgroundHold.swift in Sources */,
 				572C36D6FA4DC17F321EB9D4 /* Composer.swift in Sources */,
 				23CA752490E7AF339B1008B5 /* Design.swift in Sources */,
@@ -657,8 +665,9 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = rho;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Scan a machine's pairing code.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Scan pairing codes and take photos to send.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Reach the rho bridges on your machines.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Choose photos to send.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -749,8 +758,9 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = rho;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Scan a machine's pairing code.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Scan pairing codes and take photos to send.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Reach the rho bridges on your machines.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Choose photos to send.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				LD_RUNPATH_SEARCH_PATHS = (

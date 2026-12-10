@@ -201,15 +201,14 @@ enum ComposerLayout {
     /// The composer's end corner as a share of its end square: half makes
     /// the end a semicircle concentric with the circular button inside it.
     static let endCornerRatio: CGFloat = 0.5
-    /// From the field's leading edge to the prompt text: the visual match
-    /// of the trailing button's inset once the field is rounded. Fixed with
-    /// the control's own geometry.
-    static let textLeading = LayoutLength(18, scalesWithText: false)
     /// Above and below the prompt text, centering one line in the composer
     /// while leaving room for the field to grow with more lines. Fixed
     /// because the text's own line height already grows; scaling this too
     /// would make one line taller than the composer's end.
     static let textVertical = LayoutLength(14, scalesWithText: false)
+    /// A file attachment chip's widest width: enough for its icon and a
+    /// useful part of the file's name before the row scrolls sideways.
+    static let attachmentFileWidth = LayoutLength(144)
 }
 
 /// Transcript-specific relationships.

@@ -113,6 +113,22 @@ struct Mockup: Identifiable {
     static let jsonFlag = "Now add a --json flag"
     /// A draft of three lines: the composer grows, Send at its foot.
     static let threeLines = "Now add a --json flag\nwith one object per tally\nand say so in the README"
+    /// The screenshot attached to a draft, as pasted or picked.
+    static let pendingScreenshot = PendingAttachment(
+        name: "Screenshot.png",
+        payload: .image(bytes: Fixtures.screenshot, mimeType: "image/png"),
+        preview: Fixtures.screenshot
+    )
+    /// A text file attached to a draft, as Files picks one.
+    static let pendingNotes = PendingAttachment(
+        name: "notes.md",
+        payload: .resource(uri: "file:///tmp/notes.md", text: "# Notes\n"),
+        preview: nil
+    )
+    static let attachmentsDraft = Seed(
+        draft: "What do you see?",
+        attachments: [pendingScreenshot, pendingNotes]
+    )
 
     static let session = [
         Mockup(id: "04-session-streaming", path: [tally]),
@@ -137,6 +153,14 @@ struct Mockup: Identifiable {
             draft: jsonFlag, focusComposer: true, transcriptY: 420
         )) { $0.timelines[Fixtures.tally] = Fixtures.tallyLong },
         Mockup(id: "04-session-lines", path: [tally], seed: Seed(draft: threeLines, focusComposer: true), change: done),
+        // An image and a text file attached to the draft.
+        Mockup(id: "04-session-attachments", path: [tally], seed: attachmentsDraft, change: done),
+        // A picked attachment that would carry the message over the daemon's line limit.
+        Mockup(id: "04-session-attachment-over-limit", path: [tally], seed: Seed(
+            draft: "What do you see?",
+            attachments: [pendingScreenshot],
+            attachmentProblem: "The message is 16.1 MiB encoded, over the 16.0 MiB the daemon reads in one message; send fewer or smaller attachments"
+        ), change: done),
         // The keyboard up for nothing typed yet: Send greyed.
         Mockup(id: "04-session-composing", path: [tally], seed: Seed(focusComposer: true), change: done),
         // Opened, before the attach's replay is in.

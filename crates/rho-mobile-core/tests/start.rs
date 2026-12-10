@@ -141,7 +141,7 @@ async fn until<T>(
 async fn run(client: &Client, id: &str, text: &str) -> String {
     client.attach("devbox", id).await.expect("it attaches");
     client
-        .prompt("devbox", id, text, &PromptKey::new())
+        .prompt("devbox", id, text, Vec::new(), &PromptKey::new())
         .await
         .expect("the prompt starts its first turn");
     until(client, "the turn's end", |event| match event {

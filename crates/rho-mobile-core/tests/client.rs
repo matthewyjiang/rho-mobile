@@ -20,9 +20,9 @@ use rho_mobile_core::{
     AgentItem, AgentPart, AgentsListing, BridgeRefusal, ChildRole, Client, ClientError,
     ClientEvent, ConnectionFailure, ConnectionState, DetachReason, Focus, ImageError, ImageRef,
     InputForm, InputReply, Lead, ListFold, ListItem, ListState, ListToggle, Machine, MarkKind,
-    NoticeLine, NoticeTone, OptionKind, PromptKey, Resume, RowSpan, SearchLine, SectionHeader,
-    SessionListing, SessionMove, SessionTimeline, Shelf, Snooze, StreamKind, TimelineRow, ToolBody,
-    ToolFact, ToolKind, Turn, TurnState, Urgency, WorkStep,
+    NoticeLine, NoticeTone, OptionKind, OutgoingAttachment, PromptKey, Resume, RowSpan, SearchLine,
+    SectionHeader, SessionListing, SessionMove, SessionTimeline, Shelf, Snooze, StreamKind,
+    TimelineRow, ToolBody, ToolFact, ToolKind, Turn, TurnState, Urgency, WorkStep,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -30,9 +30,10 @@ use rho_ui_core::{
         Answers, Delivered, FakeDaemon, JobLists, NextHandoff, Pose, Script, SessionLists, Started,
         TuiJob, COMPACTED, LEAD_CARDS, TUI_SESSION,
     },
-    Attachment, BranchLookup, BridgeTarget, Daemon, DaemonId, DaemonIdentity, DaemonTarget, Image,
-    ImageFormat, LinkedPullRequest, ModelRef, NewSessionMark, OptionChange, Prompt,
-    PullRequestLinkOrigin, PullRequestRollup, PullRequestState, SessionId, SessionMark,
+    Attachment, BranchLookup, BridgeTarget, Daemon, DaemonEvent, DaemonId, DaemonIdentity,
+    DaemonTarget, Image, ImageFormat, LinkedPullRequest, ModelRef, NewSessionMark, OptionChange,
+    Prompt, PullRequestLinkOrigin, PullRequestRollup, PullRequestState, SessionId, SessionMark,
+    MAX_PROMPT_ATTACHMENT_BYTES,
 };
 use smol::block_on;
 
@@ -436,7 +437,7 @@ fn connects_and_lists_sessions_as_the_desktop_does() {
         connected(&client).await;
         client.attach("devbox", "s1").await.expect("s1 attaches");
         client
-            .prompt("devbox", "s1", "list files", &PromptKey::new())
+            .prompt("devbox", "s1", "list files", Vec::new(), &PromptKey::new())
             .await
             .expect("the prompt starts a turn");
         let list = listed(&client, "s1 needs you", |list| {
@@ -578,6 +579,218 @@ fn replays_a_saved_session_as_rows_and_turns() {
     });
 }
 
+/// A prompt with an image and a text file reaches the daemon with both,
+/// and its echo reads them back as attachments.
+#[test]
+fn a_prompt_carries_an_image_and_a_text_resource() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "s1").await.expect("s1 attaches");
+        let attachments = vec![
+            OutgoingAttachment::Image {
+                bytes: PLOT.to_vec(),
+                mime_type: "image/png".to_owned(),
+            },
+            OutgoingAttachment::Resource {
+                uri: "file:///tmp/notes.md".to_owned(),
+                text: "# Notes\n".to_owned(),
+            },
+        ];
+        client
+            .prompt("devbox", "s1", "report", attachments, &PromptKey::new())
+            .await
+            .expect("the prompt starts a turn");
+        idle_reply(&client, "s1").await;
+
+        // Attaching afresh replays what the daemon received. The replay
+        // comes as events after the attach answers.
+        let target =
+            BridgeTarget::with_token(machine.bridge.address(), TOKEN.parse().expect("a token"));
+        let (other, mut events) = Daemon::connect_running(DaemonTarget::Bridge(target))
+            .await
+            .expect("the other client connects");
+        let id = SessionId::from("s1");
+        let mut replayed = rho_ui_core::Session::new(id.clone());
+        replayed.attached(other.attach(&id, None).await.expect("the replay attaches"));
+        let echoed = |replayed: &rho_ui_core::Session| {
+            replayed.entries().iter().any(|entry| {
+                matches!(entry, rho_ui_core::Entry::User(message) if message.text() == "report")
+            })
+        };
+        let received = smol::future::or(
+            async {
+                loop {
+                    match events.recv().await {
+                        Some(DaemonEvent::Update { session, update }) if session == id => {
+                            replayed.apply(update);
+                            if echoed(&replayed) {
+                                break true;
+                            }
+                        }
+                        Some(_) => {}
+                        None => break false,
+                    }
+                }
+            },
+            async {
+                smol::Timer::after(WAIT).await;
+                false
+            },
+        )
+        .await;
+        assert!(received, "the prompt echoed: {:?}", replayed.entries());
+        let entries = replayed.entries();
+        let message = entries
+            .iter()
+            .rev()
+            .find_map(|entry| match entry {
+                rho_ui_core::Entry::User(message) if message.text() == "report" => Some(message),
+                _ => None,
+            })
+            .expect("the echo found above");
+        let [Attachment::Image(image), Attachment::File(file)] = message.attachments() else {
+            panic!("an image and a file: {:?}", message.attachments());
+        };
+        assert_eq!(image.bytes(), PLOT);
+        assert_eq!(image.format(), ImageFormat::Png);
+        assert_eq!(file.uri(), "file:///tmp/notes.md");
+        assert_eq!(file.text(), Some("# Notes\n"));
+    });
+}
+
+/// A steer carries attachments to a daemon whose feature says it reads
+/// them. One from before the feature refuses them in the client, before a
+/// byte goes on the wire.
+#[test]
+fn a_steer_carries_attachments_where_the_daemon_takes_them() {
+    for text_alone in [false, true] {
+        let machine = Machine1::start(Script {
+            tui_job: TuiJob::Running,
+            ..Script::default()
+        });
+        if text_alone {
+            machine.fake.steer_with_text_alone();
+        }
+        let client = Client::new();
+        client
+            .connect(&machine.machine(TOKEN))
+            .expect("a valid machine");
+        block_on(async {
+            connected(&client).await;
+            assert_eq!(
+                client.steers_with_attachments("devbox"),
+                !text_alone,
+                "the daemon's feature"
+            );
+            client
+                .attach("devbox", TUI_SESSION)
+                .await
+                .expect("the running session attaches");
+            let attachments = vec![OutgoingAttachment::Image {
+                bytes: PLOT.to_vec(),
+                mime_type: "image/png".to_owned(),
+            }];
+            let result = client
+                .steer("devbox", TUI_SESSION, "wait", attachments)
+                .await;
+            if text_alone {
+                assert!(
+                    matches!(result, Err(ClientError::Unsupported { .. })),
+                    "refused before the wire: {result:?}"
+                );
+                assert!(
+                    machine.fake.steers(TUI_SESSION).is_empty(),
+                    "nothing reached the daemon"
+                );
+            } else {
+                result.expect("the steer lands");
+                let steers = machine.fake.steers(TUI_SESSION);
+                let [received] = steers.as_slice() else {
+                    panic!("one steer: {steers:?}");
+                };
+                assert_eq!(received.text(), "wait");
+                let [Attachment::Image(image)] = received.attachments() else {
+                    panic!("the image: {:?}", received.attachments());
+                };
+                assert_eq!(image.bytes(), PLOT);
+            }
+        });
+    }
+}
+
+/// A runtime that takes text prompts only refuses attachments in the
+/// client, before a byte goes on the wire.
+#[test]
+fn attachments_are_refused_where_the_runtime_takes_text_alone() {
+    let machine = Machine1::start(Script::default());
+    machine.fake.run_on_claude("s1");
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "s1").await.expect("s1 attaches");
+        replaced(&client, "s1").await;
+        assert_eq!(
+            client.attachments_refused("devbox", "s1").as_deref(),
+            Some("Claude Code takes text prompts only.")
+        );
+        let result = client
+            .prompt(
+                "devbox",
+                "s1",
+                "look",
+                vec![OutgoingAttachment::Image {
+                    bytes: PLOT.to_vec(),
+                    mime_type: "image/png".to_owned(),
+                }],
+                &PromptKey::new(),
+            )
+            .await;
+        assert!(
+            matches!(result, Err(ClientError::Unsupported { .. })),
+            "refused before the wire: {result:?}"
+        );
+        assert_eq!(machine.fake.prompts("s1"), 0, "nothing reached the daemon");
+    });
+}
+
+/// Attachments one message can't carry are refused before the prompt is
+/// written, with the daemon's own advice.
+#[test]
+fn over_limit_attachments_are_refused_before_anything_is_sent() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "s1").await.expect("s1 attaches");
+        let attachments = vec![OutgoingAttachment::Image {
+            bytes: vec![0; MAX_PROMPT_ATTACHMENT_BYTES / 4 * 3 + 1],
+            mime_type: "image/png".to_owned(),
+        }];
+        let result = client
+            .prompt("devbox", "s1", "look", attachments, &PromptKey::new())
+            .await;
+        let Err(ClientError::InvalidAttachment { message }) = result else {
+            panic!("refused before the wire: {result:?}");
+        };
+        assert!(
+            message.contains("send fewer or smaller attachments"),
+            "{message}"
+        );
+        assert_eq!(machine.fake.prompts("s1"), 0, "nothing reached the daemon");
+    });
+}
+
 /// A prompt runs a turn through an approval: the request comes with Allow
 /// once first, the answer lets the tool run, the request resolves, and the
 /// reply streams in. The turn runs, then needs you, as its prompt's turn,
@@ -594,12 +807,12 @@ fn prompts_and_answers_an_approval() {
         client.attach("devbox", "s1").await.expect("s1 attaches");
         let key = PromptKey::new();
         client
-            .prompt("devbox", "s1", "list files", &key)
+            .prompt("devbox", "s1", "list files", Vec::new(), &key)
             .await
             .expect("the prompt starts a turn");
         // Sent again with its key, as after a dropped socket: no second turn.
         client
-            .prompt("devbox", "s1", "list files", &key)
+            .prompt("devbox", "s1", "list files", Vec::new(), &key)
             .await
             .expect("the same turn");
         assert_eq!(machine.fake.prompts("s1"), 1, "one turn for one key");
@@ -680,7 +893,13 @@ async fn run_a_turn(client: &Client, machine: &Machine1, session: &str) -> Sessi
     client.attach("devbox", session).await.expect("it attaches");
     replaced(client, session).await;
     client
-        .prompt("devbox", session, "list files", &PromptKey::new())
+        .prompt(
+            "devbox",
+            session,
+            "list files",
+            Vec::new(),
+            &PromptKey::new(),
+        )
         .await
         .expect("the prompt starts a turn");
     let request = asked(client).await;
@@ -969,7 +1188,7 @@ fn a_requests_id_is_the_daemons_in_every_client() {
             client.attach("devbox", "s1").await.expect("s1 attaches");
         }
         first
-            .prompt("devbox", "s1", "list files", &PromptKey::new())
+            .prompt("devbox", "s1", "list files", Vec::new(), &PromptKey::new())
             .await
             .expect("the prompt starts a turn");
         let (seen, also) = (asked(&first).await, asked(&second).await);
@@ -1003,7 +1222,7 @@ async fn ask(client: &Client, machine: &Machine1, prompt: &str) -> rho_mobile_co
     connected(client).await;
     client.attach("devbox", "s1").await.expect("s1 attaches");
     client
-        .prompt("devbox", "s1", prompt, &PromptKey::new())
+        .prompt("devbox", "s1", prompt, Vec::new(), &PromptKey::new())
         .await
         .expect("the prompt starts a turn");
     asked(client).await
@@ -1119,7 +1338,7 @@ fn answers_a_questions_form() {
         connected(&client).await;
         client.attach("devbox", "s1").await.expect("s1 attaches");
         client
-            .prompt("devbox", "s1", "questions", &PromptKey::new())
+            .prompt("devbox", "s1", "questions", Vec::new(), &PromptKey::new())
             .await
             .expect("the prompt starts a turn");
         let request = asked(&client).await;
@@ -1217,7 +1436,7 @@ fn a_stalled_socket_redials_and_resumes_with_tail() {
         assert_eq!(machine.fake.attaches("old"), 2);
 
         client
-            .prompt("devbox", "old", "list files", &PromptKey::new())
+            .prompt("devbox", "old", "list files", Vec::new(), &PromptKey::new())
             .await
             .expect("the session carries on over the fresh socket");
         let request = asked(&client).await;
@@ -1507,7 +1726,7 @@ fn a_session_started_from_another_machine_folds_under_its_starter() {
         assert_eq!(lines(&list, "sessions")[2], "child-mac/worker");
 
         client
-            .steer("mac", "worker", "that's enough")
+            .steer("mac", "worker", "that's enough", Vec::new())
             .await
             .expect("the steer ends the worker's turn");
         let family_move = |list: &SessionListing| {
@@ -1612,7 +1831,7 @@ fn a_daemon_that_pushes_nothing_is_listed_again() {
         .await;
         client.attach("devbox", "s1").await.expect("s1 attaches");
         client
-            .prompt("devbox", "s1", "list files", &PromptKey::new())
+            .prompt("devbox", "s1", "list files", Vec::new(), &PromptKey::new())
             .await
             .expect("the prompt starts a turn");
         listed(&client, "s1 needs you", |list| {
@@ -1819,7 +2038,7 @@ fn a_discarded_response_marks_its_entries_truncated() {
         client.attach("devbox", "s1").await.expect("s1 attaches");
         replaced(&client, "s1").await;
         client
-            .prompt("devbox", "s1", "flaky", &PromptKey::new())
+            .prompt("devbox", "s1", "flaky", Vec::new(), &PromptKey::new())
             .await
             .expect("the prompt starts a turn");
         let truncated = until(&client, "the discarded entries", |event| match event {
@@ -2251,7 +2470,7 @@ fn a_leads_done_workstreams_and_subagents_finish() {
         );
 
         client
-            .prompt("devbox", "lead", "subagent", &PromptKey::new())
+            .prompt("devbox", "lead", "subagent", Vec::new(), &PromptKey::new())
             .await
             .expect("the lead's turn begins");
         let working = agents_when(

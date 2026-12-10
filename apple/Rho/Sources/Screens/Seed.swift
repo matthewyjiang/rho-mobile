@@ -19,6 +19,9 @@ struct Seed {
     /// The session composer's text, and whether the keyboard is up.
     var draft = ""
     var focusComposer = false
+    /// The session composer's attachments, and why one was refused.
+    var attachments: [PendingAttachment] = []
+    var attachmentProblem: String?
     /// The state each request's card opens in.
     var cards: [InputPrompt: CardState] = [:]
     /// The device whose Revoke is being confirmed.
