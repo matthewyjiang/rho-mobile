@@ -91,8 +91,10 @@ jobs:
             developer-dir: /Applications/Xcode_26.6.app/Contents/Developer
             ios-version: "26.5"
             runtime-identifier: com.apple.CoreSimulator.SimRuntime.iOS-26-5
-    # A slow runner's build, first launch and UI tests use most of 45 minutes.
-    timeout-minutes: 60
+    # The current xcode-27 image can spend half an hour before XCTest and
+    # then reach the last long test just after the hour; its test timeouts
+    # still bound a hang.
+    timeout-minutes: 75
     env:
       DEVELOPER_DIR: ${{ matrix.developer-dir }}
     steps:
