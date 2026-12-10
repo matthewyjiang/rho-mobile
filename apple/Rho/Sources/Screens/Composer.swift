@@ -157,50 +157,58 @@ struct Composer: View {
     }
 }
 
-/// One attachment above the field. The whole chip is its remove control:
-/// there is no other action on it, and the control keeps a full touch
-/// target.
+/// One attachment above the field, with a remove control of the platform's
+/// minimum hit area. The picture itself has no action.
 private struct AttachmentChip: View {
     let attachment: PendingAttachment
     let remove: @MainActor () -> Void
     @ScaledLayout(relativeTo: .body) private var layout
 
+    private var width: LayoutLength {
+        attachment.preview == nil ? ComposerLayout.attachmentFileWidth : ComposerLayout.attachmentHeight
+    }
+
     var body: some View {
-        Button(action: remove) {
-            ZStack(alignment: .topTrailing) {
-                content
-                if attachment.preview != nil {
-                    removeMark.padding(layout[Space.part])
-                }
-            }
-            .frame(
-                width: attachment.preview == nil ? nil : Control.hitArea.points,
-                height: Control.hitArea.points
-            )
-            .frame(maxWidth: layout[ComposerLayout.attachmentFileWidth], alignment: .leading)
+        content
+            .frame(minHeight: layout[ComposerLayout.attachmentHeight])
+            .frame(maxWidth: layout[width], alignment: .leading)
             .background(.fill.secondary, in: .rect(cornerRadius: Radius.content.points))
             .clipShape(.rect(cornerRadius: Radius.content.points))
+    }
+
+    private func removeButton(alignment: Alignment) -> some View {
+        Button(action: remove) {
+            removeMark
+                .padding(layout[ComposerLayout.attachmentRemoveInset])
+                .frame(width: Control.hitArea.points, height: Control.hitArea.points, alignment: alignment)
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Remove \(attachment.name)")
     }
 
-    /// The remove affordance: the whole chip is the control, so this only
-    /// says what tapping it does.
+    /// The remove affordance. Its size is fixed while its hit area is the
+    /// control's, so it does not cover more of the picture as text grows.
     private var removeMark: some View {
         Image(systemName: "xmark.circle.fill")
-            .font(.callout)
+            .font(.system(size: layout[ComposerLayout.attachmentRemoveGlyph]))
             .symbolRenderingMode(.palette)
             .foregroundStyle(.white, Color(uiColor: .systemGray))
     }
 
     @ViewBuilder private var content: some View {
         if let preview = attachment.preview, let image = UIImage(data: preview) {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFill()
-                .frame(width: Control.hitArea.points, height: Control.hitArea.points)
-                .clipped()
+            ZStack(alignment: .topTrailing) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(
+                        width: layout[ComposerLayout.attachmentHeight],
+                        height: layout[ComposerLayout.attachmentHeight]
+                    )
+                    .clipped()
+                removeButton(alignment: .topTrailing)
+            }
         } else {
             HStack(spacing: layout[Space.sibling]) {
                 Image(systemName: "doc.text")
@@ -208,7 +216,7 @@ private struct AttachmentChip: View {
                 Text(attachment.name)
                     .font(.caption)
                     .lineLimit(1)
-                removeMark
+                removeButton(alignment: .trailing)
             }
             .padding(.horizontal, layout[Space.paneInset])
         }

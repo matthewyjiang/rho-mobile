@@ -206,9 +206,18 @@ enum ComposerLayout {
     /// because the text's own line height already grows; scaling this too
     /// would make one line taller than the composer's end.
     static let textVertical = LayoutLength(14, scalesWithText: false)
+    /// An attachment chip's height: the thumbnail's side too, as rho-ui's
+    /// large cards, scaling so the picture stays visible at accessibility sizes.
+    static let attachmentHeight = LayoutLength(64)
     /// A file attachment chip's widest width: enough for its icon and a
     /// useful part of the file's name before the row scrolls sideways.
-    static let attachmentFileWidth = LayoutLength(144)
+    static let attachmentFileWidth = LayoutLength(192)
+    /// The visible remove mark. Fixed because its control already has the
+    /// platform's hit area; growing the mark would cover the picture it removes.
+    static let attachmentRemoveGlyph = LayoutLength(18, scalesWithText: false)
+    /// From an image attachment's corner to its remove mark. Fixed for the
+    /// same reason as the mark.
+    static let attachmentRemoveInset = LayoutLength(4, scalesWithText: false)
 }
 
 /// Transcript-specific relationships.

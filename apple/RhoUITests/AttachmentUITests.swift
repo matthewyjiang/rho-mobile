@@ -20,8 +20,11 @@ final class AttachmentUITests: XCTestCase {
             }
             UIPasteboard.general.images = [image, image]
 
+            let hitArea: CGFloat = 44
             let attach = app.buttons["Attach"]
             XCTAssertTrue(attach.waitForExistence(timeout: wait), "the attachment menu: \(app.debugDescription)")
+            XCTAssertGreaterThanOrEqual(attach.frame.width, hitArea, "the paperclip target is wide enough")
+            XCTAssertGreaterThanOrEqual(attach.frame.height, hitArea, "the paperclip target is tall enough")
             attach.tap()
             let paste = app.buttons["Paste"]
             XCTAssertTrue(paste.waitForExistence(timeout: wait), "Paste in the menu")
@@ -35,8 +38,11 @@ final class AttachmentUITests: XCTestCase {
 
             let removals = app.buttons.matching(NSPredicate(format: "label == 'Remove Pasted image'"))
             eventually("both pasted images are attached") { removals.count == 2 }
+            let firstRemove = removals.element(boundBy: 0)
+            XCTAssertGreaterThanOrEqual(firstRemove.frame.width, hitArea, "the remove target is wide enough")
+            XCTAssertGreaterThanOrEqual(firstRemove.frame.height, hitArea, "the remove target is tall enough")
             keep(app, "attachment-thumbnails")
-            removals.element(boundBy: 0).tap()
+            firstRemove.tap()
             eventually("one attachment is removed") { removals.count == 1 }
 
             compose(app, "with attachment")
