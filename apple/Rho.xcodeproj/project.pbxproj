@@ -58,7 +58,6 @@
 		AC9E4E4E585ECB3EB4C4231D /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 4E844701D3C9BEEC360F02CA /* AppIcon.icon */; };
 		B77EF892713AECCA16F78ECA /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE3C1A83B2E7CF783062A4EC /* DevicesView.swift */; };
 		C3FF44DF9F511D5B65CA0F40 /* SessionMoves.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E3492FA574824C54646A74 /* SessionMoves.swift */; };
-		D68596C93E7E855FE2AD3103 /* Reconnects.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C9A910D4E6699B44234A636 /* Reconnects.swift */; };
 		D7D2B0876CE4AAA9DACE4566 /* Timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67BFCBAFFC1BA6AB2B3AFB4B /* Timeline.swift */; };
 		E089F5FDA7099105E20D7B6A /* SessionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35DEED5828E958D14949E056 /* SessionUITests.swift */; };
 		E36602B4055949ED4AB28711 /* FixturePictures.swift in Sources */ = {isa = PBXBuildFile; fileRef = E24735717030FDF936B4A624 /* FixturePictures.swift */; };
@@ -96,7 +95,6 @@
 		34E84FDAEA3A2DDE5FDA13C5 /* MachinesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MachinesView.swift; sourceTree = "<group>"; };
 		35DEED5828E958D14949E056 /* SessionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionUITests.swift; sourceTree = "<group>"; };
 		390C960E763679950A215DDA /* MachineBook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MachineBook.swift; sourceTree = "<group>"; };
-		3C9A910D4E6699B44234A636 /* Reconnects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Reconnects.swift; sourceTree = "<group>"; };
 		4445C10C53BC0CA45AA95ABB /* StepDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StepDetails.swift; sourceTree = "<group>"; };
 		47548686C35CD20C1C9B7608 /* RhoMobileCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RhoMobileCore; path = RhoMobileCore; sourceTree = SOURCE_ROOT; };
 		47A82F04528712ACFAC60DDA /* MarksUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarksUITests.swift; sourceTree = "<group>"; };
@@ -290,7 +288,6 @@
 				B4B8C0FB0168E6B703639830 /* BackgroundHold.swift */,
 				B36C31BB77C1B820FF197762 /* Keychain.swift */,
 				390C960E763679950A215DDA /* MachineBook.swift */,
-				3C9A910D4E6699B44234A636 /* Reconnects.swift */,
 			);
 			path = Live;
 			sourceTree = "<group>";
@@ -532,7 +529,6 @@
 				EBC11BF7155A3326620385B9 /* PlanSheet.swift in Sources */,
 				0E5B46A7E6037B005F815FF5 /* ProjectPicker.swift in Sources */,
 				8568A1BE570101A1F48F4E3E /* QuestionsForm.swift in Sources */,
-				D68596C93E7E855FE2AD3103 /* Reconnects.swift in Sources */,
 				825AC1C20E89CB17CCEB6999 /* RhoApp.swift in Sources */,
 				31DBF9311DE91E0DAD7FD2E4 /* Route.swift in Sources */,
 				059D95020D6BEE1464CDB4A3 /* Seed.swift in Sources */,

@@ -16,6 +16,7 @@ use std::{
     time::Duration,
 };
 
+use futures::FutureExt as _;
 use rho_mobile_core::{
     AgentItem, AgentPart, AgentsListing, BridgeRefusal, ChildRole, Client, ClientError,
     ClientEvent, ConnectionFailure, ConnectionState, DetachReason, Focus, ImageError, ImageRef,
@@ -142,6 +143,17 @@ async fn within<T>(what: &str, future: impl std::future::Future<Output = T>) -> 
     smol::future::or(async { Some(future.await) }, timeout)
         .await
         .unwrap_or_else(|| panic!("{what} took over {WAIT:?}"))
+}
+
+/// Waits until `fact` holds, yielding rather than sleeping: the fake
+/// daemon and bridge run on threads of their own.
+async fn until_fact(what: &str, mut fact: impl FnMut() -> bool) {
+    within(what, async {
+        while !fact() {
+            smol::future::yield_now().await;
+        }
+    })
+    .await;
 }
 
 async fn connected(client: &Client) {
@@ -1387,6 +1399,283 @@ fn answers_a_questions_form() {
     });
 }
 
+/// A session the app follows while its machine is suspended is wanted
+/// meanwhile, and attaches when the machine connects again.
+#[test]
+fn an_offline_attach_follows_on_connect() {
+    let machine = Machine1::start(Script {
+        replay_turns: 1,
+        ..Script::default()
+    });
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.suspend().await;
+        until(&client, "suspended", |event| match event {
+            ClientEvent::Connection {
+                state: ConnectionState::Suspended,
+                ..
+            } => Some(()),
+            _ => None,
+        })
+        .await;
+
+        client
+            .attach("devbox", "old")
+            .await
+            .expect("an offline session stays wanted");
+        assert_eq!(machine.fake.attaches("old"), 0, "nothing was attached yet");
+
+        client.resume_now();
+        connected(&client).await;
+        let (resume, _) = replaced(&client, "old").await;
+        assert_eq!(resume, Resume::Reset, "the first attach replays whole");
+        assert_eq!(machine.fake.attaches("old"), 1);
+    });
+}
+
+/// A prompt whose connection drops after the daemon took it goes again
+/// with its key once the session is followed again: one turn starts.
+#[test]
+fn a_prompt_cut_mid_send_is_resent_once() {
+    let machine = Machine1::start(Script::default());
+    let client = Arc::new(Client::new());
+    let target =
+        BridgeTarget::with_token(machine.bridge.address(), TOKEN.parse().expect("a token"))
+            .with_stall_after(Duration::from_millis(400));
+    client.connect_bridge("devbox", target);
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        replaced(&client, "old").await;
+
+        machine.fake.hold(Answers::Prompts);
+        machine.fake.hold(Answers::Attaches);
+        let sending = {
+            let client = Arc::clone(&client);
+            std::thread::spawn(move || {
+                block_on(client.prompt(
+                    "devbox",
+                    "old",
+                    "list files",
+                    Vec::new(),
+                    &PromptKey::new(),
+                ))
+            })
+        };
+        until_fact("the prompt is held", || {
+            machine.fake.waiting(Answers::Prompts) == 1
+        })
+        .await;
+        machine.bridge.stall();
+        until(&client, "a stall", |event| match event {
+            ClientEvent::Connection {
+                state: ConnectionState::Stalled,
+                ..
+            } => Some(()),
+            _ => None,
+        })
+        .await;
+        machine.fake.release(Answers::Prompts);
+        until_fact("the first prompt starts its turn", || {
+            machine.fake.prompts("old") == 1
+        })
+        .await;
+
+        connected(&client).await;
+        until_fact("the reattach is held", || {
+            machine.fake.waiting(Answers::Attaches) == 1
+        })
+        .await;
+        machine.fake.release(Answers::Attaches);
+        until_fact("the resend answers", || sending.is_finished()).await;
+        sending
+            .join()
+            .expect("the prompt thread")
+            .expect("the resent prompt answers");
+        assert_eq!(
+            machine.fake.prompts("old"),
+            1,
+            "the resend's key started no second turn"
+        );
+    });
+}
+
+/// `suspend` waits while a prompt's answer is on its way: the connection
+/// stays up until the prompt is acked, then closes.
+#[test]
+fn suspend_waits_for_an_in_flight_prompt() {
+    let machine = Machine1::start(Script::default());
+    let client = Arc::new(Client::new());
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        replaced(&client, "old").await;
+
+        machine.fake.hold(Answers::Prompts);
+        let sending = {
+            let client = Arc::clone(&client);
+            std::thread::spawn(move || {
+                block_on(client.prompt(
+                    "devbox",
+                    "old",
+                    "list files",
+                    Vec::new(),
+                    &PromptKey::new(),
+                ))
+            })
+        };
+        until_fact("the prompt is held", || {
+            machine.fake.waiting(Answers::Prompts) == 1
+        })
+        .await;
+
+        let mut suspend = Box::pin(client.suspend());
+        assert!(
+            suspend.as_mut().now_or_never().is_none(),
+            "suspend returned before the prompt was acked"
+        );
+        assert_eq!(
+            machine.fake.followers("old"),
+            1,
+            "the connection stayed up for the send"
+        );
+
+        machine.fake.release(Answers::Prompts);
+        until_fact("the prompt answers", || sending.is_finished()).await;
+        sending
+            .join()
+            .expect("the prompt thread")
+            .expect("the prompt answers");
+        within("the suspend", suspend).await;
+        until(&client, "suspended", |event| match event {
+            ClientEvent::Connection {
+                state: ConnectionState::Suspended,
+                ..
+            } => Some(()),
+            _ => None,
+        })
+        .await;
+        until_fact("the follower closes", || machine.fake.followers("old") == 0).await;
+    });
+}
+
+/// Letting a session go ends a send still waiting for its daemon, rather
+/// than leaving it to resend after a reconnect.
+#[test]
+fn letting_a_session_go_cancels_its_pending_send() {
+    let machine = Machine1::start(Script::default());
+    let client = Arc::new(Client::new());
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        replaced(&client, "old").await;
+
+        machine.fake.hold(Answers::Prompts);
+        let sending = {
+            let client = Arc::clone(&client);
+            std::thread::spawn(move || {
+                block_on(client.prompt(
+                    "devbox",
+                    "old",
+                    "list files",
+                    Vec::new(),
+                    &PromptKey::new(),
+                ))
+            })
+        };
+        until_fact("the prompt is held", || {
+            machine.fake.waiting(Answers::Prompts) == 1
+        })
+        .await;
+
+        client.detach("devbox", "old").await.expect("old detaches");
+        until_fact("the send ends", || sending.is_finished()).await;
+        let result = sending.join().expect("the prompt thread");
+        assert!(
+            matches!(result, Err(ClientError::NotAttached { ref session }) if session == "old"),
+            "the send ended because the session was let go: {result:?}"
+        );
+        machine.fake.release(Answers::Prompts);
+    });
+}
+
+/// Letting a session go while its resend waits for the reattach ends that
+/// resend: nothing waits for the connection's attach answer anymore.
+#[test]
+fn letting_a_session_go_cancels_its_resend() {
+    let machine = Machine1::start(Script::default());
+    let client = Arc::new(Client::new());
+    let target =
+        BridgeTarget::with_token(machine.bridge.address(), TOKEN.parse().expect("a token"))
+            .with_stall_after(Duration::from_millis(400));
+    client.connect_bridge("devbox", target);
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        replaced(&client, "old").await;
+
+        machine.fake.hold(Answers::Prompts);
+        machine.fake.hold(Answers::Attaches);
+        let sending = {
+            let client = Arc::clone(&client);
+            std::thread::spawn(move || {
+                block_on(client.prompt(
+                    "devbox",
+                    "old",
+                    "list files",
+                    Vec::new(),
+                    &PromptKey::new(),
+                ))
+            })
+        };
+        until_fact("the prompt is held", || {
+            machine.fake.waiting(Answers::Prompts) == 1
+        })
+        .await;
+        machine.bridge.stall();
+        until(&client, "a stall", |event| match event {
+            ClientEvent::Connection {
+                state: ConnectionState::Stalled,
+                ..
+            } => Some(()),
+            _ => None,
+        })
+        .await;
+        machine.fake.release(Answers::Prompts);
+        until_fact("the first prompt starts its turn", || {
+            machine.fake.prompts("old") == 1
+        })
+        .await;
+
+        connected(&client).await;
+        until_fact("the reattach is held", || {
+            machine.fake.waiting(Answers::Attaches) == 1
+        })
+        .await;
+        client.detach("devbox", "old").await.expect("old detaches");
+        until_fact("the resend ends before the attach answers", || {
+            sending.is_finished()
+        })
+        .await;
+        let result = sending.join().expect("the prompt thread");
+        assert!(
+            matches!(result, Err(ClientError::NotAttached { ref session }) if session == "old"),
+            "the resend ended because the session was let go: {result:?}"
+        );
+        machine.fake.release(Answers::Attaches);
+    });
+}
+
 /// A WebSocket that goes dark stalls on the heartbeat: the client cuts it,
 /// dials again, and attaches the open session from its cursor, so the
 /// daemon sends only what it missed (`Tail`): its rows stand, and grow as
@@ -1484,7 +1773,7 @@ fn resume_now_redials_and_reattaches() {
         replaced(&client, "old").await;
         let lists = machine.fake.job_lists();
 
-        client.suspend();
+        client.suspend().await;
         until(&client, "suspended", |event| match event {
             ClientEvent::Connection {
                 state: ConnectionState::Suspended,
@@ -2967,7 +3256,7 @@ fn a_worktree_session_is_named_by_its_project() {
         // Each connection asks again, as the desktop does.
         let origin = "git@github.com:owner/renamed.git";
         git(&project, &["remote", "add", "origin", origin]);
-        client.suspend();
+        client.suspend().await;
         client.resume_now();
         listed(&client, "named by its origin now", named("renamed")).await;
     });

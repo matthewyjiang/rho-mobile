@@ -76,12 +76,6 @@ final class Store {
     /// The sessions `start` follows on their way to the screen that will
     /// show them, which no screen of the stack names yet.
     @ObservationIgnored private var starting: Set<SessionKey> = []
-    /// The sessions the client follows, or is attaching.
-    @ObservationIgnored private var following: Set<SessionKey> = []
-    @ObservationIgnored private let reconnects = Reconnects()
-    /// The prompts each session followed is sending, which leaving it, or
-    /// removing its machine, gives up.
-    @ObservationIgnored private var sends: [SessionKey: [UUID: Task<Void, any Error>]] = [:]
     /// Going to the background and back; none for the mockups.
     @ObservationIgnored private var hold: BackgroundHold?
 
@@ -120,9 +114,7 @@ final class Store {
         }
         let store = Store(pictures: pictures)
         store.client = client
-        store.hold = BackgroundHold(client: client) { [weak store] in
-            store?.machines.allSatisfy { $0.state.isSuspended || $0.state.isFailed } ?? true
-        }
+        store.hold = BackgroundHold(client: client)
         for (saved, token) in MachineBook.load() {
             switch token {
             case let .kept(token):
@@ -195,11 +187,8 @@ final class Store {
             timelines[SessionKey(machine: machine, id: session)]?.inputs.removeAll { $0.id == input }
         case let .sessionDetached(machine, session, reason):
             let key = SessionKey(machine: machine, id: session)
-            following.remove(key)
             guard watched.contains(key) else { return }
             detached[key] = reason
-            // A reattach that failed may go once more (`Client.attach`).
-            if case .failed = reason { attach(key) }
         }
     }
 
@@ -210,15 +199,7 @@ final class Store {
             // A capability, not a connection state: a cut keeps the last
             // hello's answer until the next one.
             machines[index].steersWithAttachments = client?.steersWithAttachments(machine: machine) == true
-            reconnects.connected(machine)
-            // The client follows its sessions again itself; these it
-            // couldn't attach before.
-            for key in watched where key.machine == machine { attach(key) }
-        } else if state.isFailed {
-            // Nothing dials it again until the app comes back.
-            reconnects.gaveUp(machine)
         }
-        hold?.connectionsChanged()
     }
 
     private func connect(_ machine: Machine, with client: Client) {
@@ -290,11 +271,6 @@ final class Store {
         attach(key)
     }
 
-    /// Gives up the prompts session `key` is sending.
-    private func cancelSends(_ key: SessionKey) {
-        sends.removeValue(forKey: key)?.values.forEach { $0.cancel() }
-    }
-
     /// Reads session `key`'s agents, which change only as a list comes.
     private func readAgents(_ key: SessionKey) {
         guard let client else { return }
@@ -308,30 +284,21 @@ final class Store {
         watched.remove(key)
         timelines[key] = nil
         agents[key] = nil
-        cancelSends(key)
         detached[key] = nil
         pictures.forget(key)
-        if following.remove(key) != nil { detach(key) }
+        detach(key)
     }
 
-    /// Attaches `key` if a screen shows it and its machine is connected,
-    /// unless the client follows it already or it was deleted.
-    // core: follow-up after M6, `Client.attach` remembers a session while its machine is offline.
+    /// Asks the client to follow `key` while a screen shows it. The client
+    /// keeps it wanted while its machine is offline and attaches it when it
+    /// connects.
     private func attach(_ key: SessionKey) {
-        guard let client, watched.contains(key), !following.contains(key), detached[key] != .deleted,
-              machine(key.machine)?.state.isConnected == true
-        else { return }
-        following.insert(key)
-        let connection = reconnects.count(key.machine)
+        guard let client, watched.contains(key), detached[key] != .deleted else { return }
         Task {
             do {
                 try await client.attach(machine: key.machine, session: key.id)
             } catch {
-                following.remove(key)
-                if (error as? ClientError)?.cutOff == true {
-                    // The next connection attaches it, unless it came already.
-                    if reconnects.count(key.machine) > connection { attach(key) }
-                } else if watched.contains(key) {
+                if watched.contains(key) {
                     detached[key] = .failed(message: words(of: error))
                 }
                 return
@@ -409,9 +376,6 @@ final class Store {
         timelines = timelines.filter { $0.key.machine != machine }
         detached = detached.filter { $0.key.machine != machine }
         agents = agents.filter { $0.key.machine != machine }
-        for key in sends.keys where key.machine == machine { cancelSends(key) }
-        following = following.filter { $0.machine != machine }
-        reconnects.gaveUp(machine)
         guard let client else { return }
         client.remove(id: machine)
         MachineBook.forget(machine)
@@ -437,10 +401,10 @@ final class Store {
     /// Moves session `key` as `step` says: the list shows it at once, and
     /// its daemon keeps it, or says why not in `moveProblem`.
     func move(_ key: SessionKey, to step: SessionMove) {
-        guard let client, let hold else { return }
+        guard let client else { return }
         Task {
             do {
-                try await hold.onWire { try await client.moveSession(machine: key.machine, session: key.id, to: step) }
+                try await client.moveSession(machine: key.machine, session: key.id, to: step)
             } catch {
                 moveProblem = words(of: error)
             }
@@ -477,9 +441,9 @@ final class Store {
     // that token), so the user revokes it here.
     func revoke(_ device: PairedDevice, on machine: String) async {
         updateDevices(of: machine) { $0.problem = nil }
-        if let client, let hold {
+        if let client {
             do {
-                try await hold.onWire { try await client.revokeDevice(machine: machine, name: device.name) }
+                try await client.revokeDevice(machine: machine, name: device.name)
             } catch {
                 updateDevices(of: machine) { $0.problem = words(of: error) }
                 return
@@ -503,75 +467,36 @@ final class Store {
     // MARK: Sessions
 
     /// Sends `text` and its attachments to session `key`: a steer while
-    /// its turn runs, else a prompt, which returns once its turn began. A
-    /// prompt the connection cut off goes again under the same `PromptKey`
-    /// once the machine is back, so it starts one turn at most, unless the
-    /// machine fails meanwhile or the session leaves the stack (`unwatch`);
-    /// a steer has no key, so it isn't sent again.
+    /// its turn runs, else a prompt, which returns once its turn began. The
+    /// client sends one again after a cut, until the daemon acks it or the
+    /// session leaves the stack.
     func send(_ text: String, attachments: [OutgoingAttachment] = [], to key: SessionKey) async throws {
-        guard let client, let hold else { return }
+        guard let client else { return }
         if timelines[key]?.state.runningTurn != nil {
-            try await hold.onWire {
-                try await client.steer(machine: key.machine, session: key.id, text: text, attachments: attachments)
-            }
-            return
-        }
-        let id = UUID()
-        let sending = Task { try await prompt(text, attachments: attachments, to: key, client: client, hold: hold) }
-        sends[key, default: [:]][id] = sending
-        defer { sends[key]?[id] = nil }
-        try await sending.value
-    }
-
-    /// Sends `text` as a prompt to session `key` until a connection takes
-    /// it: see `send`.
-    private func prompt(
-        _ text: String,
-        attachments: [OutgoingAttachment],
-        to key: SessionKey,
-        client: Client,
-        hold: BackgroundHold
-    ) async throws {
-        let prompt = PromptKey()
-        // core: follow-up after M6, `Client.prompt` resends after a cut itself.
-        while true {
-            let connection = reconnects.count(key.machine)
-            do {
-                return try await hold.onWire {
-                    try await client.prompt(machine: key.machine, session: key.id, text: text, attachments: attachments, key: prompt)
-                }
-            } catch let error as ClientError where error.cutOff {
-                // Cancelled as the session left the stack, even once the
-                // wait is over.
-                guard machine(key.machine)?.state.isFailed == false,
-                      await reconnects.wait(key.machine, after: connection),
-                      !Task.isCancelled
-                else { throw error }
-            }
+            try await client.steer(machine: key.machine, session: key.id, text: text, attachments: attachments)
+        } else {
+            try await client.prompt(machine: key.machine, session: key.id, text: text, attachments: attachments, key: PromptKey())
         }
     }
 
     /// Stops session `key`'s running turn.
     func stop(_ key: SessionKey) async throws {
-        guard let client, let hold else { return }
-        try await hold.onWire { try await client.stop(machine: key.machine, session: key.id) }
+        guard let client else { return }
+        try await client.stop(machine: key.machine, session: key.id)
     }
 
     /// Answers request `input` of session `key` with `reply`, returning
     /// once the daemon took it, or found it closed already; the request
     /// then closes, as the client's `inputResolved` says. Going to the
-    /// background waits for it. An answer the connection cut off isn't
-    /// sent again: the request may have closed meanwhile, and its card
-    /// says why it stayed. The mockups' request closes at once, as if the
-    /// daemon took it.
+    /// background waits for it; one a connection cuts off goes again, as
+    /// the daemon treats answering one already closed as done. The
+    /// mockups' request closes at once, as if the daemon took it.
     func answer(_ key: SessionKey, input: UInt64, _ reply: InputReply) async throws {
-        guard let client, let hold else {
+        guard let client else {
             timelines[key]?.inputs.removeAll { $0.id == input }
             return
         }
-        try await hold.onWire {
-            try await client.answer(machine: key.machine, session: key.id, input: input, reply: reply)
-        }
+        try await client.answer(machine: key.machine, session: key.id, input: input, reply: reply)
     }
 
     // MARK: Starting a session
@@ -609,37 +534,40 @@ final class Store {
         prompt: String,
         attachments: [OutgoingAttachment] = []
     ) async throws -> SessionKey {
-        guard let client, let hold else { return SessionKey(machine: machine, id: "new") }
-        return try await hold.onWire {
-            let opened = switch opening {
-            case let .session(new): try await client.openSession(machine: machine, new: new)
-            case let .lead(projects): try await client.openLead(machine: machine, projects: projects, firstPrompt: prompt)
-            }
-            let key = SessionKey(machine: machine, id: opened.session)
-            // Followed before its first prompt, so its turn streams in live
-            // and the session's screen finds it followed.
-            starting.insert(key)
-            defer { starting.remove(key) }
-            watched.insert(key)
-            following.insert(key)
-            var sent = false
-            do {
-                try Task.checkCancellation()
-                try await client.attach(machine: machine, session: opened.session)
-                try Task.checkCancellation()
-                sent = true
-                try await client.prompt(machine: machine, session: opened.session, text: prompt, attachments: attachments, key: PromptKey())
-            } catch {
-                let refused = switch error as? ClientError {
-                case .Daemon?, .Unsupported?, .InvalidAttachment?: true
-                default: false
-                }
-                unwatch(key)
-                if !sent || refused { await client.letGo(machine: machine, opened: opened) }
-                throw error
-            }
-            return key
+        guard let client else { return SessionKey(machine: machine, id: "new") }
+        let opened = switch opening {
+        case let .session(new): try await client.openSession(machine: machine, new: new)
+        case let .lead(projects): try await client.openLead(machine: machine, projects: projects, firstPrompt: prompt)
         }
+        let key = SessionKey(machine: machine, id: opened.session)
+        // Followed before its first prompt, so its turn streams in live
+        // and the session's screen finds it followed.
+        starting.insert(key)
+        defer { starting.remove(key) }
+        watched.insert(key)
+        var sent = false
+        do {
+            try Task.checkCancellation()
+            try await client.attach(machine: machine, session: opened.session)
+            try Task.checkCancellation()
+            sent = true
+            // UniFFI doesn't cancel the core's future, so cancelling the
+            // start lets the session go; that ends the core's resend.
+            try await withTaskCancellationHandler {
+                try await client.prompt(machine: machine, session: opened.session, text: prompt, attachments: attachments, key: PromptKey())
+            } onCancel: {
+                Task { _ = try? await client.detach(machine: machine, session: opened.session) }
+            }
+        } catch {
+            let refused = switch error as? ClientError {
+            case .Daemon?, .Unsupported?, .InvalidAttachment?: true
+            default: false
+            }
+            unwatch(key)
+            if !sent || refused { await client.letGo(machine: machine, opened: opened) }
+            throw error
+        }
+        return key
     }
 
     /// Stops following session `key`, which `start` followed for a screen

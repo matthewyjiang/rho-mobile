@@ -200,7 +200,7 @@ impl Client {
         machine: &str,
         new: NewSession,
     ) -> Result<Opened, ClientError> {
-        let daemon = self.daemon(machine)?;
+        let (daemon, _write) = self.daemon_for_write(machine)?;
         let setup = daemon
             .new_session(Path::new(&new.folder), new.checkout, new.runtime)
             .await?;
@@ -243,7 +243,7 @@ impl Client {
         projects: Vec<String>,
         first_prompt: &str,
     ) -> Result<Opened, ClientError> {
-        let daemon = self.daemon(machine)?;
+        let (daemon, _write) = self.daemon_for_write(machine)?;
         let host = daemon.host().ok_or_else(too_old)?;
         let info = host.info().await.map_err(host_error)?;
         let leads = Path::new(info.rho_home.as_str()).join("leads");

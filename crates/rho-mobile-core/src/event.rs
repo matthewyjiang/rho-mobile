@@ -378,8 +378,8 @@ pub enum ClientError {
         /// The daemon's message.
         message: String,
     },
-    /// The connection closed before the daemon answered: send it again
-    /// once connected, with the same key for a prompt.
+    /// The connection closed before the daemon answered, and no later
+    /// connection could take the send again.
     #[error("the connection closed")]
     Closed,
     /// The daemon refused it.

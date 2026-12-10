@@ -193,13 +193,14 @@ async fn run(
     mut events: DaemonEvents,
     commands: &mut mpsc::UnboundedReceiver<Command>,
 ) -> Ended {
-    let open = machine.connected(daemon.clone());
+    let (open, generation) = machine.connected(daemon.clone());
     // Ends with the connection, or with this task when the machine goes.
     let sync = Aborting(inner.spawn(MachineLink::resync(
         Arc::clone(inner),
         Arc::clone(machine),
         daemon.clone(),
         open,
+        generation,
     )));
     let ended = loop {
         tokio::select! {
