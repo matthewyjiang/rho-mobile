@@ -6,8 +6,8 @@ import SwiftUI
 extension Color {
     /// The desktop's selection and active-row blue, the app's tint.
     static let rhoAccent = Color(light: 0x4A6FD0, dark: 0x6B8FE0)
-    /// What the desktop marks "Needs you" with.
-    static let rhoNeedsYou = Color(light: 0xA8700F, dark: 0xDDA552)
+    /// The desktop's warning color, for what needs you and for Steer.
+    static let rhoWarning = Color(light: 0xA8700F, dark: 0xDDA552)
     static let rhoSuccess = Color(light: 0x2B8659, dark: 0x5CB88A)
     static let rhoDanger = Color(light: 0xCC4436, dark: 0xEC6B5E)
     /// What the desktop marks work under way with.

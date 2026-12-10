@@ -206,8 +206,10 @@ final class Store {
     private func set(_ state: ConnectionState, of machine: String) {
         guard let index = machines.firstIndex(where: { $0.id == machine }) else { return }
         machines[index].state = state
-        machines[index].steersWithAttachments = state.isConnected && client?.steersWithAttachments(machine: machine) == true
         if state.isConnected {
+            // A capability, not a connection state: a cut keeps the last
+            // hello's answer until the next one.
+            machines[index].steersWithAttachments = client?.steersWithAttachments(machine: machine) == true
             reconnects.connected(machine)
             // The client follows its sessions again itself; these it
             // couldn't attach before.

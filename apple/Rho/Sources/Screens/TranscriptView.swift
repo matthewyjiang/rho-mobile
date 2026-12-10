@@ -239,7 +239,7 @@ extension NoticeLine {
         case (.needsYou, .error): ("circle.fill", .rhoDanger)
         case (.needsYou, _): ("circle.fill", .rhoBlue)
         case (.notable, .success): ("circle", .rhoSuccess)
-        case (.notable, .warning): ("circle", .rhoNeedsYou)
+        case (.notable, .warning): ("circle", .rhoWarning)
         case (.notable, .error): ("circle", .rhoDanger)
         case (.notable, .accent): ("circle", .rhoBlue)
         case (.notable, .neutral), (.routine, _): ("circle", Color(uiColor: .tertiaryLabel))
@@ -257,7 +257,7 @@ private struct TurnLine: View {
         case .needsYou:
             Label("Needs you", systemImage: "exclamationmark.circle")
                 .font(.subheadline)
-                .foregroundStyle(Color.rhoNeedsYou)
+                .foregroundStyle(Color.rhoWarning)
         case .cancelled:
             Label("Stopped", systemImage: "stop.circle")
                 .font(.subheadline)

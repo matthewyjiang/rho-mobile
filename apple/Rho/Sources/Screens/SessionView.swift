@@ -184,7 +184,7 @@ struct SessionView: View {
                             Image(systemName: "exclamationmark.circle.fill")
                             Text("\(others)").monospacedDigit()
                         }
-                        .foregroundStyle(Color.rhoNeedsYou)
+                        .foregroundStyle(Color.rhoWarning)
                         .fontWeight(.semibold)
                     }
                     .accessibilityLabel("\(others) other sessions need you")
@@ -227,27 +227,34 @@ struct SessionView: View {
 
     private var composer: some View {
         let running = timeline?.state.runningTurn != nil
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let open = connected && !deleted
-        let attaching = attachments.loading > 0
-        let content = !text.isEmpty || !attachments.items.isEmpty || attaching
-        let steerTakesThem = attachments.items.isEmpty || machine?.steersWithAttachments == true
         return Composer(
             hint: running ? "Steer" : "Ask Rho to do something",
             text: $draft,
             focus: $composing,
             attachments: attachments,
             attachRefused: attachRefused,
-            attachDisabled: running && machine?.steersWithAttachments == false,
-            stop: running ? .init(title: "Stop", enabled: open, run: stop) : nil,
-            send: content || !running
-                ? .init(
-                    title: running ? "Steer" : "Send",
-                    enabled: content && open && !attaching && (!running || steerTakesThem),
-                    run: send
-                ) : nil,
-            busy: sending ? "Sending" : nil
+            attachDisabled: running && (!connected || machine?.steersWithAttachments == false),
+            action: composerAction
         )
+    }
+
+    /// The composer's one action: Send before a turn, Stop while one runs
+    /// and the draft is empty or can't steer, Steer once the draft can.
+    private var composerAction: ComposerAction {
+        let running = timeline?.state.runningTurn != nil
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let open = connected && !deleted
+        let attaching = attachments.loading > 0
+        let content = !text.isEmpty || !attachments.items.isEmpty
+        let steerTakesThem = attachments.items.isEmpty || machine?.steersWithAttachments == true
+        if sending { return .busy("Sending") }
+        if running {
+            if attaching || (content && steerTakesThem) {
+                return .steer(.init(enabled: open && !attaching, run: send))
+            }
+            return .stop(.init(enabled: open, run: stop))
+        }
+        return .send(.init(enabled: content && open && !attaching, run: send))
     }
 
     /// The card of `input`, while it is open: an answer that fails after
