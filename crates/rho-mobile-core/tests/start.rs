@@ -6,6 +6,7 @@
 use std::{
     path::{Path, PathBuf},
     process::Command,
+    sync::Arc,
     time::Duration,
 };
 
@@ -139,6 +140,17 @@ async fn within<T>(what: &str, future: impl std::future::Future<Output = T>) -> 
     smol::future::or(async { Some(future.await) }, timeout)
         .await
         .unwrap_or_else(|| panic!("{what} took over {WAIT:?}"))
+}
+
+/// Waits until `fact` holds, yielding rather than sleeping: the fake
+/// daemon and bridge run on threads of their own.
+async fn until_fact(what: &str, mut fact: impl FnMut() -> bool) {
+    within(what, async {
+        while !fact() {
+            smol::future::yield_now().await;
+        }
+    })
+    .await;
 }
 
 /// Follows session `id`, and sends `text` as its first prompt, as the app
@@ -410,6 +422,69 @@ fn a_suspend_during_a_start_waits_for_its_first_prompt() {
             _ => None,
         })
         .await;
+    });
+}
+
+/// A start cut after its attach, before its first prompt is answered,
+/// ends that prompt once the restarted daemon no longer has the unsaved
+/// session, rather than waiting on every later attach.
+#[test]
+fn a_start_cut_before_its_first_prompt_ends_it() {
+    let machine = Machine::start();
+    block_on(async {
+        let client = Arc::new(machine.client().await);
+        let write = client.hold_write("devbox").expect("the start's write");
+        let id = client
+            .open_session(
+                "devbox",
+                NewSession {
+                    folder: path(&machine.project()),
+                    checkout: Checkout::Local,
+                    runtime: Runtime::Rho,
+                    model: None,
+                },
+            )
+            .await
+            .expect("the session opens")
+            .session;
+        client.attach("devbox", &id).await.expect("it attaches");
+
+        machine.fake.hold(Answers::Prompts);
+        let key = PromptKey::new();
+        let prompting = {
+            let client = Arc::clone(&client);
+            let id = id.clone();
+            std::thread::spawn(move || {
+                block_on(client.prompt("devbox", &id, "move", Vec::new(), &key))
+            })
+        };
+        until_fact("the first prompt is held", || {
+            machine.fake.waiting(Answers::Prompts) == 1
+        })
+        .await;
+        machine.fake.restart();
+        assert!(
+            !machine.fake.has_session(&id),
+            "the restart discarded the unsaved session"
+        );
+
+        within("the cut first prompt", async {
+            while !prompting.is_finished() {
+                smol::future::yield_now().await;
+            }
+        })
+        .await;
+        let refused = prompting.join().expect("the prompt thread");
+        assert!(
+            matches!(refused, Err(ClientError::NotAttached { .. })),
+            "{refused:?}"
+        );
+        assert_eq!(machine.fake.prompts(&id), 0, "no turn started");
+        assert!(
+            client.timeline("devbox", &id).is_ok(),
+            "the session stays wanted for the next connection"
+        );
+        drop(write);
     });
 }
 

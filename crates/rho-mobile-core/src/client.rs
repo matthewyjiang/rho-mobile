@@ -175,6 +175,7 @@ const _: () = {
     assert_send_sync::<Machine>();
     assert_send_sync::<PromptKey>();
     assert_send_sync::<InputReply>();
+    assert_send_sync::<WriteLease>();
 };
 
 #[uniffi::export]
@@ -1372,6 +1373,13 @@ impl MachineLink {
                 // attach on this connection answered, so its daemon has it
                 // loaded.
                 let attached = open.is_some_and(|open| open.attached_on == Some(state.generation));
+                let attach_failed =
+                    open.is_some_and(|open| open.attach_failed_on == Some(state.generation));
+                if followed == SendSession::Followed && attach_failed {
+                    return Err(ClientError::NotAttached {
+                        session: session.to_owned(),
+                    });
+                }
                 let waiting_for_attach = followed == SendSession::Followed && !attached;
                 if !state.suspend_close_sent {
                     if let Some(daemon) = state.daemon.clone() {
@@ -1794,6 +1802,7 @@ impl MachineLink {
             if state.generation == generation && state.daemon.is_some() {
                 if let Some(open) = state.sessions.get_mut(session) {
                     open.attached_on = Some(generation);
+                    open.attach_failed_on = None;
                 }
                 drop(state);
                 self.touch();
@@ -1857,6 +1866,14 @@ impl MachineLink {
             return;
         };
         if error != ClientError::Closed {
+            {
+                let mut state = self.state();
+                if state.generation == generation {
+                    if let Some(open) = state.sessions.get_mut(session) {
+                        open.attach_failed_on = Some(generation);
+                    }
+                }
+            }
             self.report_detach(
                 session,
                 DetachReason::Failed {
@@ -1869,13 +1886,21 @@ impl MachineLink {
     /// Tells the app `session` couldn't attach, while keeping it wanted for
     /// the next connection.
     fn report_detach(&self, session: &str, reason: DetachReason) {
-        let state = self.state();
-        if state.sessions.contains_key(session) {
-            state.events.send(ClientEvent::SessionDetached {
-                machine: self.id.clone(),
-                session: session.to_owned(),
-                reason,
-            });
+        let reported = {
+            let state = self.state();
+            if state.sessions.contains_key(session) {
+                state.events.send(ClientEvent::SessionDetached {
+                    machine: self.id.clone(),
+                    session: session.to_owned(),
+                    reason,
+                });
+                true
+            } else {
+                false
+            }
+        };
+        if reported {
+            self.touch();
         }
     }
 
@@ -2030,6 +2055,10 @@ struct Open {
     /// The connection its attach answered on, if it is this one. A send
     /// cut off goes again once it has, as rho-ui's desktop sends then.
     attached_on: Option<u64>,
+    /// The connection its reattach refused, if it is this one. The
+    /// session stays wanted for the next connection, but a send waiting
+    /// here fails rather than waiting on an attach that already failed.
+    attach_failed_on: Option<u64>,
 }
 
 impl Open {
@@ -2045,6 +2074,7 @@ impl Open {
             reported: None,
             workspace: None,
             attached_on: None,
+            attach_failed_on: None,
         }
     }
 

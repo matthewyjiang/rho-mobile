@@ -2387,8 +2387,8 @@ fn a_daemon_that_pushes_nothing_is_listed_again() {
 }
 
 /// A session that fell behind is attached again; when the daemon refuses
-/// that, as for a session deleted meanwhile, the app is told, and the
-/// session is no longer attached.
+/// that, as for a session deleted meanwhile, the app is told, the session
+/// stays wanted for the next connection, and a send on this one fails.
 #[test]
 fn a_failed_reattach_says_so() {
     let machine = Machine1::start(Script {
@@ -2434,6 +2434,16 @@ fn a_failed_reattach_says_so() {
             client.timeline("devbox", "old").is_ok(),
             "old stays wanted for the next connection"
         );
+        let refused = within(
+            "a prompt whose reattach failed",
+            client.prompt("devbox", "old", "list files", Vec::new(), &PromptKey::new()),
+        )
+        .await;
+        assert!(
+            matches!(refused, Err(ClientError::NotAttached { .. })),
+            "{refused:?}"
+        );
+        assert_eq!(machine.fake.prompts("old"), 0, "no turn started");
     });
 }
 
