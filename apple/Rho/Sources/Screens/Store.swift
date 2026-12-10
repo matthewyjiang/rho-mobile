@@ -523,11 +523,11 @@ final class Store {
     /// Starts `opening` on `machine` with `prompt` as its first, as rho-ui's
     /// desktop starts a draft: opens the session, follows it, and sends the
     /// prompt, returning once its turn began. Going to the background waits
-    /// for all of it, as for one call. The prompt goes once: a session saved
-    /// nowhere yet doesn't outlive its connection, so a cut fails the start.
-    /// One whose prompt never went, or that its daemon refused, is let go
-    /// (`Client.letGo`), with the folder made for it; one whose prompt was
-    /// cut may have started, so it only stops being followed.
+    /// for the daemon writes under way. The client sends a cut prompt again
+    /// under the same key while the session still is; a start cancelled
+    /// meanwhile lets it go. One whose prompt never went, or that its daemon
+    /// refused, is let go (`Client.letGo`), with the folder made for it; one
+    /// whose prompt was cut may have started, so it only stops being followed.
     func start(
         _ opening: Opening,
         on machine: String,
