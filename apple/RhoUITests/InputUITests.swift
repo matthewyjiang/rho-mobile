@@ -114,6 +114,29 @@ final class InputUITests: XCTestCase {
         }
     }
 
+    /// A plan's preview ends on a whole line at accessibility text sizes:
+    /// its line limit, not the header's pixel height, decides how many
+    /// lines fit, so nothing clips it mid-line.
+    func testAPlanPreviewEndsOnAWholeLineAtAccessibilitySizes() {
+        executionTimeAllowance = 300 * 2
+        for size in [UIContentSizeCategory.accessibilityLarge, .accessibilityExtraExtraExtraLarge] {
+            withFakeMachine { fake in
+                let app = follow(fake, textSize: size)
+                ask(app, "plan")
+                let review = app.buttons["Review plan"]
+                XCTAssertTrue(review.waitForExistence(timeout: wait), "the plan card: \(app.debugDescription)")
+                let preview = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Read the parser'")).firstMatch
+                XCTAssertTrue(preview.waitForExistence(timeout: wait), "the preview: \(app.debugDescription)")
+                // Clipped mid-line, the text's frame runs past its visible
+                // region into the answers under it.
+                XCTAssertLessThanOrEqual(
+                    preview.frame.maxY, review.frame.minY + 1,
+                    "the preview ends on a whole line above the answers at \(size.rawValue): \(app.debugDescription)"
+                )
+            }
+        }
+    }
+
     /// A request answered elsewhere, as on the desktop, goes from the
     /// phone.
     func testARequestAnsweredElsewhereGoes() {

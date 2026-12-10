@@ -20,6 +20,7 @@ struct SessionListView: View {
     @State var starting: StartView.Setup?
     /// Opens a screen on the stack, as the session a start started.
     var open: (Route) -> Void = { _ in }
+    @ScaledLayout private var layout
 
     var body: some View {
         Group {
@@ -147,19 +148,19 @@ struct SessionListView: View {
             let row = listing.row(ix)
             rowLink(row) {
                 LineRowView(row: row, clock: store.clock, muted: row.away)
-                    .padding(.leading, nestedIndent)
+                    .padding(.leading, layout[Row.nestedIndent])
             }
             .sessionMoves(row)
         case let .shelved(ix, nested):
             let row = listing.row(ix)
             rowLink(row) {
                 LineRowView(row: row, clock: store.clock, muted: false)
-                    .padding(.leading, nested ? nestedIndent : 0)
+                    .padding(.leading, nested ? layout[Row.nestedIndent] : Space.joined.points)
             }
             .sessionMoves(row)
         case let .more(count, toggle):
             Button("Show \(count) more") { store.toggle(toggle) }
-                .frame(minHeight: touchTarget)
+                .frame(minHeight: Control.hitArea.points)
         }
     }
 
@@ -234,9 +235,10 @@ struct MachineStateLine: View {
     /// Whether it stays so until something changes, rather than being on
     /// its way back: a warning rather than a spinner.
     let failed: Bool
+    @ScaledLayout private var layout
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: layout[Row.glyphText]) {
             if failed {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(Color.rhoDanger)
@@ -246,7 +248,7 @@ struct MachineStateLine: View {
             Text("\(Text(label).fontWeight(.medium))  \(Text(line ?? "").foregroundStyle(.secondary))")
         }
         .font(.subheadline)
-        .frame(minHeight: touchTarget)
+        .frame(minHeight: Control.hitArea.points)
     }
 }
 

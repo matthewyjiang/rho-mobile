@@ -19,11 +19,12 @@ struct PlanSheet: View {
     let problem: String?
     let pick: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @ScaledLayout private var layout
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: layout[Space.group]) {
                     // As is, as the card shows it.
                     Text(title).font(.headline)
                     Markdown(text: plan)
@@ -38,7 +39,7 @@ struct PlanSheet: View {
             // tapped in one never sets its focus state (`SessionView`), but
             // nothing here reads it.
             .safeAreaBar(edge: .bottom) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading) {
                     if let problem { ProblemLabel(problem) }
                     Choices(
                         choices: choices, textBox: feedback, text: $text,
@@ -47,7 +48,7 @@ struct PlanSheet: View {
                     .disabled(sending)
                 }
                 .padding(.horizontal)
-                .padding(.bottom, 8)
+                .padding(.bottom, layout[Space.sibling])
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

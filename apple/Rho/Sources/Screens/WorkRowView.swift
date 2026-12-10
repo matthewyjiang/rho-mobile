@@ -11,7 +11,7 @@ struct WorkRowView: View {
     /// Whether it is the newest row of a running turn.
     let live: Bool
     @Binding var folds: Folds
-    @ScaledMetric(relativeTo: .subheadline) private var iconColumn = WorkLayout.iconColumn
+    @ScaledLayout private var layout
 
     var body: some View {
         if row.steps.count == 1, let only = row.steps.first {
@@ -20,7 +20,7 @@ struct WorkRowView: View {
             let listed = folds[.row(row.entry)]
             DisclosureGroup(isExpanded: $folds[.row(row.entry)]) {
                 ForEach(row.steps, id: \.entry) { step($0) }
-                    .padding(.leading, iconColumn + WorkLayout.gap)
+                    .padding(.leading, layout[Row.iconColumn] + layout[Space.sibling])
             } label: {
                 WorkLine(open: listed) {
                     if live { ProgressView().controlSize(.small) } else { summaryIcon }
@@ -52,18 +52,21 @@ struct WorkRowView: View {
 private struct StepView: View {
     let step: WorkStep
     @Binding var open: Bool
-    @ScaledMetric(relativeTo: .subheadline) private var iconColumn = WorkLayout.iconColumn
+    @ScaledLayout private var layout
 
     var body: some View {
         if step.hasDetails {
             DisclosureGroup(isExpanded: $open) {
                 StepDetails(step: step)
-                    .padding(.leading, iconColumn / 2 + WorkLayout.gap)
+                    .padding(.leading, layout[Row.iconColumn] * Row.iconCenterRatio + layout[Space.sibling])
                     .overlay(alignment: .leading) {
                         // A rule hanging under the icon.
-                        Rectangle().fill(.separator).frame(width: 1).padding(.leading, iconColumn / 2)
+                        Rectangle()
+                            .fill(.separator)
+                            .frame(width: Stroke.hairline.points)
+                            .padding(.leading, layout[Row.iconColumn] * Row.iconCenterRatio)
                     }
-                    .padding(.bottom, 8)
+                    .padding(.bottom, layout[Space.sibling])
             } label: {
                 line(open: open)
             }
@@ -102,7 +105,7 @@ private struct StepView: View {
 /// it holds below it.
 private struct WorkLineDisclosure: DisclosureGroupStyle {
     func makeBody(configuration: Configuration) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: Space.joined.points) {
             FoldButton(open: configuration.$isExpanded) { configuration.label }
             if configuration.isExpanded {
                 configuration.content
@@ -123,24 +126,24 @@ private struct WorkLine<Icon: View, Label: View, Facts: View>: View {
     @ViewBuilder let icon: Icon
     @ViewBuilder let label: Label
     @ViewBuilder var facts: Facts
-    @ScaledMetric(relativeTo: .subheadline) private var iconColumn = WorkLayout.iconColumn
+    @ScaledLayout private var layout
 
     var body: some View {
-        HStack(spacing: WorkLayout.gap) {
+        HStack(spacing: layout[Space.sibling]) {
             icon
-                .frame(width: iconColumn)
+                .frame(width: layout[Row.iconColumn])
             label
                 .lineLimit(1)
                 .truncationMode(.tail)
             facts
                 .fixedSize()
             if let open { Chevron(open: open) }
-            Spacer(minLength: 0)
+            Spacer(minLength: Space.joined.points)
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)
         // As tall as a fold's target, whether or not it opens.
-        .frame(minHeight: touchTarget)
+        .frame(minHeight: Control.hitArea.points)
         .accessibilityElement(children: .combine)
     }
 }
@@ -151,25 +154,18 @@ extension WorkLine where Facts == EmptyView {
     }
 }
 
-/// Where a work line's parts go, which the steps and details under it
-/// line up with.
-private enum WorkLayout {
-    /// The icon column at the default text size; it grows with the text.
-    static let iconColumn: CGFloat = 22
-    static let gap: CGFloat = 8
-}
-
 /// The facts short enough for a step's line: lines added and removed, and
 /// a short result such as `78 lines`.
 private struct LineFacts: View {
     let facts: [ToolFact]
+    @ScaledLayout private var layout
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: layout[Space.compact]) {
             ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
                 switch fact {
                 case let .changed(added, removed):
-                    HStack(spacing: 4) {
+                    HStack(spacing: layout[Space.part]) {
                         Text("+\(added)").foregroundStyle(Color.rhoSuccess)
                         Text("−\(removed)").foregroundStyle(Color.rhoDanger)
                     }

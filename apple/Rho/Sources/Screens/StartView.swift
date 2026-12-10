@@ -104,6 +104,7 @@ struct StartView: View {
     /// The start on its way.
     @State private var startTask: Task<Void, Never>?
     @FocusState private var composing: Bool
+    @ScaledLayout private var layout
     private let focusPrompt: Bool
     /// Whether the last session started in a new worktree: rho-ui offers
     /// the same for the next, across runs too.
@@ -187,7 +188,7 @@ struct StartView: View {
             .safeAreaInset(edge: .bottom) {
                 composer
                     .padding([.horizontal, .bottom])
-                    .padding(.top, 8)
+                    .padding(.top, layout[Space.paneInset])
             }
             .navigationDestination(for: StartPage.self) { page($0) }
         }

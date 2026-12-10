@@ -10,10 +10,11 @@ struct SessionRowView: View {
     let machine: String?
     /// The time the mockups' clock stands at; nil follows the real one.
     let clock: Date?
+    @ScaledLayout private var layout
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: layout[Space.part]) {
+            HStack {
                 // Each part shows whole or not at all, never cut mid-word:
                 // the machine gives way first, then the projects' names,
                 // down to the first one's, which the badges still show.
@@ -25,7 +26,7 @@ struct SessionRowView: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(projectsLabel)
-                Spacer(minLength: 8)
+                Spacer(minLength: layout[Space.sibling])
                 RowStatus(row: row, clock: clock)
                     .fixedSize()
             }
@@ -35,14 +36,14 @@ struct SessionRowView: View {
                 .fontWeight(row.status?.kind == .needsYou ? .semibold : .regular)
                 .lineLimit(2)
         }
-        .padding(.vertical, 4)
-        .frame(minHeight: touchTarget)
+        .padding(.vertical, layout[Row.verticalInset])
+        .frame(minHeight: Control.hitArea.points)
         .accessibilityElement(children: .combine)
     }
 
     /// The line with `names` beside the badges, and `machine` if any.
     private func projectLine(names: String?, machine: String?) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: layout[Space.sibling]) {
             if !row.projects.isEmpty {
                 ProjectStack(projects: row.projects)
             }
@@ -77,28 +78,29 @@ struct LineRowView: View {
     /// Settled or snoozed apart from its family.
     let muted: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledLayout private var layout
 
     var body: some View {
         // At an accessibility size the status goes on its own line, rather
         // than squeeze the title to nothing beside it.
         let large = typeSize.isAccessibilitySize
-        let layout = large
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout(spacing: 8))
-        layout {
+        let arrangement = large
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: layout[Row.detail]))
+            : AnyLayout(HStackLayout())
+        arrangement {
             Text(row.plainTitle)
                 .foregroundStyle(muted ? .secondary : .primary)
                 .lineLimit(large ? 2 : 1)
             if !large {
-                Spacer(minLength: 8)
+                Spacer(minLength: layout[Space.sibling])
             }
             RowStatus(row: row, clock: clock)
                 .font(.subheadline)
                 // Whole beside the title; free to wrap under it.
                 .fixedSize(horizontal: !large, vertical: false)
         }
-        .padding(.vertical, large ? 4 : 0)
-        .frame(minHeight: touchTarget)
+        .padding(.vertical, large ? layout[Row.verticalInset] : Space.joined.points)
+        .frame(minHeight: Control.hitArea.points)
         .accessibilityElement(children: .combine)
     }
 }
@@ -109,9 +111,10 @@ struct LineRowView: View {
 struct RowStatus: View {
     let row: ListRow
     let clock: Date?
+    @ScaledLayout private var layout
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: layout[Space.part]) {
             if row.pinned {
                 Image(systemName: "pin")
                     .foregroundStyle(.secondary)
@@ -142,9 +145,10 @@ struct RowStatus: View {
 /// before it, muted, as rho-ui draws a rollup.
 struct MarkLabel: View {
     let mark: Mark
+    @ScaledLayout private var layout
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: layout[Space.part]) {
             if let progress = mark.progress {
                 Text(progress)
                     .foregroundStyle(.secondary)
@@ -163,12 +167,13 @@ struct MarkLabel: View {
 struct AskRowView: View {
     let question: String
     let asker: ListRow
+    @ScaledLayout private var layout
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline) {
             Image(systemName: MarkKind.needsYou.symbol)
                 .foregroundStyle(MarkKind.needsYou.color)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: layout[Row.detail]) {
                 Text(question)
                     .lineLimit(2)
                 Text(asker.plainTitle)
@@ -177,8 +182,8 @@ struct AskRowView: View {
                     .lineLimit(1)
             }
         }
-        .padding(.vertical, 4)
-        .frame(minHeight: touchTarget)
+        .padding(.vertical, layout[Row.verticalInset])
+        .frame(minHeight: Control.hitArea.points)
         .accessibilityElement(children: .combine)
     }
 }
@@ -204,13 +209,14 @@ struct TreeRowView: View {
     let glyph: String
     let row: ListRow
     let mark: Mark
+    @ScaledLayout private var layout
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline) {
             Image(systemName: symbol)
                 .foregroundStyle(.secondary)
                 .accessibilityLabel(glyph)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: layout[Row.detail]) {
                 Text(row.plainTitle)
                     .foregroundStyle(row.finished ? .secondary : .primary)
                     .lineLimit(2)
@@ -218,8 +224,8 @@ struct TreeRowView: View {
                     .font(.subheadline)
             }
         }
-        .padding(.vertical, 4)
-        .frame(minHeight: touchTarget)
+        .padding(.vertical, layout[Row.verticalInset])
+        .frame(minHeight: Control.hitArea.points)
         .accessibilityElement(children: .combine)
     }
 }
@@ -231,12 +237,13 @@ struct FoldHeader<Title: View>: View {
     let count: UInt32
     let toggle: () -> Void
     @ViewBuilder let title: Title
+    @ScaledLayout private var layout
 
     var body: some View {
         Button(action: toggle) {
-            HStack(spacing: 6) {
+            HStack(spacing: layout[Space.compact]) {
                 title
-                Spacer(minLength: 8)
+                Spacer(minLength: layout[Space.sibling])
                 Text("\(count)")
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -245,7 +252,7 @@ struct FoldHeader<Title: View>: View {
                 }
             }
             .contentShape(.rect)
-            .frame(minHeight: touchTarget)
+            .frame(minHeight: Control.hitArea.points)
         }
         .buttonStyle(.plain)
         .disabled(fold == .held)
@@ -262,20 +269,21 @@ struct FoldLine<Title: View>: View {
     let fold: ListFold
     let toggle: () -> Void
     @ViewBuilder let title: Title
+    @ScaledLayout private var layout
 
     var body: some View {
         Button(action: toggle) {
-            HStack(spacing: 6) {
+            HStack(spacing: layout[Space.compact]) {
                 if fold != .held {
                     Chevron(open: fold == .open)
                 }
                 title
-                Spacer(minLength: 0)
+                Spacer(minLength: Space.joined.points)
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .contentShape(.rect)
-            .frame(minHeight: touchTarget)
+            .frame(minHeight: Control.hitArea.points)
         }
         .buttonStyle(.plain)
         .disabled(fold == .held)

@@ -8,7 +8,7 @@ struct StepDetails: View {
     let step: WorkStep
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading) {
             switch step {
             case let .thought(_, _, text):
                 Markdown(text: text)
@@ -43,6 +43,7 @@ struct StepDetails: View {
 
 private struct ToolBodyView: View {
     let content: ToolBody
+    @ScaledLayout private var layout
 
     var body: some View {
         switch content {
@@ -51,7 +52,7 @@ private struct ToolBodyView: View {
         case let .markdown(text): Markdown(text: text).font(.subheadline)
         case let .search(lines):
             Output {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: layout[Row.detail]) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                         switch line {
                         case let .file(path): Text(path).fontWeight(.semibold).foregroundStyle(.primary)
@@ -104,7 +105,7 @@ private struct PatchView: View {
 
     var body: some View {
         Output {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: Space.joined.points) {
                 let lines = diff.patch.split(separator: "\n", omittingEmptySubsequences: false)
                 let marks = Mark.of(lines)
                 ForEach(Array(lines.enumerated()), id: \.offset) { n, line in
@@ -159,6 +160,7 @@ private struct PatchView: View {
 /// Monospaced output in a box that scrolls sideways.
 private struct Output<Content: View>: View {
     @ViewBuilder let content: Content
+    @ScaledLayout private var layout
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -166,8 +168,8 @@ private struct Output<Content: View>: View {
                 .font(.footnote.monospaced())
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
-                .padding(10)
+                .padding(layout[BoxLayout.outputInset])
         }
-        .background(.fill.quaternary, in: .rect(cornerRadius: 10))
+        .background(.fill.quaternary, in: .rect(cornerRadius: Radius.content.points))
     }
 }

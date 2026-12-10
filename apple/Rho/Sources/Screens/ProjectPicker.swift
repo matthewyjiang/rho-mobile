@@ -23,6 +23,7 @@ struct ProjectsView: View {
     let choose: (Project) -> Void
     @Environment(Store.self) private var store
     @State private var query = ""
+    @ScaledLayout private var layout
 
     var body: some View {
         let shown = projects.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
@@ -62,9 +63,9 @@ struct ProjectsView: View {
                 if checked { picked.removeAll { $0.path == project.path } } else { picked.append(project) }
             }
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: layout[Space.group]) {
                 ProjectStack(projects: [project.name])
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: layout[Row.detail]) {
                     Text(project.name)
                         .foregroundStyle(.primary)
                     Text(shortPath(project.path, home: home))
@@ -73,7 +74,7 @@ struct ProjectsView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: layout[Space.sibling])
                 if let used = project.used {
                     Text(store.ago(used))
                         .font(.subheadline)
@@ -86,7 +87,7 @@ struct ProjectsView: View {
                     .opacity(checked ? 1 : 0)
                     .accessibilityHidden(true)
             }
-            .frame(minHeight: touchTarget)
+            .frame(minHeight: Control.hitArea.points)
         }
         .accessibilityAddTraits(checked ? .isSelected : [])
     }

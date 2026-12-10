@@ -12,7 +12,7 @@ rho-mobile is the iPhone app for rho: SwiftUI on a shared Rust core, `crates/rho
 - The Xcode project is generated: edit `apple/project.yml`, run `xcodegen generate --spec apple/project.yml`, and commit both. The XCFramework and the generated Swift aren't checked in.
 - `test-support` is for tests alone (Rust's, and the app's XCTest through `scripts/build-xcframework.sh --test-support`); no build the app ships turns it on.
 - Logs and errors never carry a bridge token or a secret an input asks for.
-- UI: show no help copy (no explanatory sentences, tips or empty-state prose). Build a new or changed screen directly in SwiftUI, with fixture states for it in `apple/Rho/Sources/Mockups`, and show it in its pull request through screenshots (`scripts/shoot-mockups.sh`, then `scripts/contact-sheet.py`): the user reviews it there. `gh` can't upload images, so push the contact sheets to a `screenshots/<branch>` branch and link them from the body.
+- UI: show no help copy (no explanatory sentences, tips or empty-state prose). Layout lengths are `apple/Rho/Sources/Design.swift` tokens named by the relationship they express, scaled with text unless they are fixed physical geometry; use SwiftUI's native default first rather than tokenize what it already means. A raw layout number needs `// layout: <why>` on it. Build a new or changed screen directly in SwiftUI, with fixture states for it in `apple/Rho/Sources/Mockups`, and show it in its pull request through screenshots (`scripts/shoot-mockups.sh`, then `scripts/contact-sheet.py`): the user reviews it there. `gh` can't upload images, so push the contact sheets to a `screenshots/<branch>` branch and link them from the body.
 - Don't commit probes: measurement tests, timing scripts, one-off checks. Put the numbers they give in the comment or commit message that needs them.
 
 ## Commits
@@ -27,6 +27,7 @@ cargo fmt --all
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build -p rho-mobile-core --target aarch64-apple-ios   # on a Mac
+scripts/check-layout-literals.py --self-test && scripts/check-layout-literals.py
 scripts/build-xcframework.sh --test-support && xcodebuild test -project apple/Rho.xcodeproj \
   -scheme Rho -destination 'platform=iOS Simulator,name=iPhone 17' -test-timeouts-enabled YES   # after a change the app sees
 ```

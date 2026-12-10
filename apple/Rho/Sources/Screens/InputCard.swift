@@ -32,15 +32,33 @@ struct InputCard: View {
     let headerHeight: CGFloat
     @FocusState private var typingSecret: Bool
     @Environment(Store.self) private var store
+    @ScaledLayout private var layout
+
+    /// The header's most, the screen share scaled with the text as every
+    /// other length in the card is: a fixed pixel cap would clip at
+    /// accessibility sizes what fits whole at the default.
+    private var cap: CGFloat { headerHeight * layout.unit }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: layout[CardLayout.section]) {
             // As tall as it is, up to `headerHeight`, where it scrolls: a
             // long command stays readable, and the answers stay on screen.
-            AtMost(height: headerHeight) {
-                ViewThatFits(in: .vertical) {
-                    header
-                    ScrollView { header }.scrollBounceBehavior(.basedOnSize)
+            // A plan's preview never scrolls: its lineLimit decides how many
+            // whole lines fit, so it ends on a line with an ellipsis rather
+            // than clipped mid-line, and its sheet has the whole of it.
+            AtMost(height: cap) {
+                if plan != nil {
+                    ViewThatFits(in: .vertical) {
+                        header(previewLines: 3)
+                        header(previewLines: 2)
+                        header(previewLines: 1)
+                        ScrollView { header(previewLines: 3) }.scrollBounceBehavior(.basedOnSize)
+                    }
+                } else {
+                    ViewThatFits(in: .vertical) {
+                        header()
+                        ScrollView { header() }.scrollBounceBehavior(.basedOnSize)
+                    }
                 }
             }
             // Not the sheets, presented from the card itself: their Close
@@ -48,14 +66,16 @@ struct InputCard: View {
             form.disabled(state.sending)
             if let problem = state.problem { ProblemLabel(problem) }
         }
-        .padding(14)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .padding(layout[CardLayout.inset])
+        .containerShape(.rect(cornerRadius: Radius.card.points))
+        .glassEffect(.regular, in: .rect(cornerRadius: Radius.card.points))
         .sheet(isPresented: $state.sheetOpen) { sheet }
     }
 
-    /// The title, and the detail.
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    /// The title, and the detail. `previewLines` caps a plan's preview:
+    /// the most lines the card offers that fit whole.
+    private func header(previewLines: Int = 3) -> some View {
+        VStack(alignment: .leading, spacing: layout[CardLayout.section]) {
             Label {
                 // As is, as the desktop shows it: the title quotes the
                 // command or tool to approve, and Markdown in it could hide
@@ -77,7 +97,7 @@ struct InputCard: View {
                         Text(description)
                     } else if plan != nil {
                         // The plan's start; the whole of it is in its sheet.
-                        Text(Markdown.inline(description)).lineLimit(3)
+                        Text(Markdown.inline(description)).lineLimit(previewLines)
                     } else {
                         Markdown(text: description)
                     }
@@ -233,13 +253,13 @@ struct Choices: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack {
             if reasonOpen, let enter {
                 // The field appears with the confirm, so it takes focus then.
                 field.onAppear { typing = true }
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { confirm(enter) }
-                    VStack(spacing: 8) { confirm(enter) }
+                    HStack { confirm(enter) }
+                    VStack { confirm(enter) }
                 }
             } else {
                 if enter == nil { field }
