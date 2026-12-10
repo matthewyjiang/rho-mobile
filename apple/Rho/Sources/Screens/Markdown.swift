@@ -400,37 +400,39 @@ struct RhoCodeBlockStyle: StructuredText.CodeBlockStyle {
     }
 }
 
-/// A table: GitHub's grid, its header row semibold and every other row
-/// shaded, in the platform's separator and fill colors; a wide one scrolls
-/// sideways.
+/// A table as a native grouped-list card: no vertical rules, a semibold
+/// header, rules between rows, tabular digits, and a faded trailing edge
+/// where a wide table continues sideways.
 struct RhoTableStyle: StructuredText.TableStyle {
+    /// One at the default text size, growing with it so a wide table keeps
+    /// columns readable at accessibility sizes by scrolling farther sideways.
+    @ScaledMetric(relativeTo: .subheadline) private var textUnit: CGFloat = 1
     private static let rule = Stroke.hairline.points
 
     func makeBody(configuration: Configuration) -> some View {
         Overflow { state in
-            // Textual's overflow tables take one width and a half before
-            // scrolling; narrower ones wrap as they did.
-            let maxWidth = state.containerWidth.map { $0 * MarkdownScale.tableOverflowWidth }
+            let maxWidth = state.containerWidth.map { $0 * MarkdownScale.tableOverflowWidth * textUnit }
             configuration.label
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: maxWidth, alignment: .leading)
-                .textual.tableCellSpacing(horizontal: Self.rule, vertical: Self.rule)
-                .textual.tableBackground { layout in
-                    Canvas { context, _ in
-                        for row in layout.rowIndices.dropFirst() where row.isMultiple(of: 2) {
-                            context.fill(Path(layout.rowBounds(row).integral), with: .color(Color(uiColor: .quaternarySystemFill)))
-                        }
-                    }
-                }
+                .textual.tableCellSpacing(horizontal: Space.joined.points, vertical: Space.joined.points)
                 .textual.tableOverlay { layout in
                     Canvas { context, _ in
-                        for divider in layout.dividers() {
-                            context.fill(Path(divider), with: .color(Color(uiColor: .separator)))
+                        for row in layout.rowIndices.dropLast() {
+                            let bounds = layout.rowBounds(row)
+                            let rule = CGRect(x: bounds.minX, y: bounds.maxY, width: bounds.width, height: Self.rule)
+                            context.fill(Path(rule), with: .color(Color(uiColor: .separator)))
                         }
                     }
                 }
-                .padding(Self.rule)
-                .overlay(Rectangle().strokeBorder(.separator, lineWidth: Self.rule))
+                .background(.fill.quaternary, in: .rect(cornerRadius: Radius.content.points))
+        }
+        .mask {
+            HStack(spacing: Space.joined.points) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: TableLayout.overflowFadeWidth.points)
+            }
         }
         .textual.blockSpacing(MarkdownLayout.proseBlock)
     }
@@ -440,6 +442,7 @@ struct RhoTableCellStyle: StructuredText.TableCellStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .fontWeight(configuration.row == 0 ? .semibold : .regular)
+            .monospacedDigit()
             .scaledPadding(TableLayout.cellVerticalInset, edges: .vertical)
             .scaledPadding(TableLayout.cellHorizontalInset, edges: .horizontal)
             .textual.lineSpacing(MarkdownLayout.proseLine)

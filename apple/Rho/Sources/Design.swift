@@ -333,12 +333,15 @@ enum BoxLayout {
     static let outputInset = LayoutLength(10)
 }
 
-/// Table cells in Markdown.
+/// Tables in Markdown, drawn as grouped-list cards.
 enum TableLayout {
     /// Above and below a cell's text.
-    static let cellVerticalInset = LayoutLength(6)
+    static let cellVerticalInset = LayoutLength(8)
     /// From a cell's side to its text.
-    static let cellHorizontalInset = LayoutLength(10)
+    static let cellHorizontalInset = LayoutLength(12)
+    /// The faded edge that says a wide table continues sideways. Fixed
+    /// because it is a scroll affordance at the screen's edge, not a text length.
+    static let overflowFadeWidth = LayoutLength(28, scalesWithText: false)
 }
 
 /// Textual's font-relative Markdown lengths. These are already in units of
@@ -373,8 +376,9 @@ enum MarkdownScale {
     static let codeBlock: CGFloat = 0.88
     /// Heading sizes by level, rho-ui's GitHub-like scale.
     static let headings: [CGFloat] = [2, 1.6, 1.3, 1.15, 1, 0.9]
-    /// How much wider than its container a table may grow before it scrolls.
-    static let tableOverflowWidth: CGFloat = 1.5
+    /// How much wider than its container a table may grow before it scrolls,
+    /// wide enough that long cells keep phrases together first.
+    static let tableOverflowWidth: CGFloat = 2.5
 }
 
 /// The notification mockups reproduce surfaces iOS itself draws. Their
