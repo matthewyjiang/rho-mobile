@@ -462,12 +462,12 @@ impl Client {
     /// If the daemon refuses; the session is forgotten here anyway.
     pub async fn detach(&self, machine: &str, session: &str) -> Result<(), ClientError> {
         let link = self.inner.machine(machine)?;
-        if !link.close(&self.inner, session, None) {
-            return Ok(());
-        }
+        link.close(&self.inner, session, None);
         let Ok(daemon) = link.daemon(machine) else {
             return Ok(());
         };
+        // Sent even when the session was already forgotten here: an attach
+        // of it may still be on its way, which this then follows on the wire.
         daemon.detach(&SessionId::from(session)).await?;
         Ok(())
     }
@@ -1533,11 +1533,10 @@ impl MachineLink {
 
     /// Stops following `session`, and tells the app why with `reason` if
     /// it was open: its row shows what the daemon's jobs say again.
-    /// Returns whether it was open.
-    fn close(self: &Arc<Self>, inner: &Inner, session: &str, reason: Option<DetachReason>) -> bool {
+    fn close(self: &Arc<Self>, inner: &Inner, session: &str, reason: Option<DetachReason>) {
         let mut state = self.state();
         if state.sessions.remove(session).is_none() {
-            return false;
+            return;
         }
         if let Some(reason) = reason {
             state.events.send(ClientEvent::SessionDetached {
@@ -1549,7 +1548,6 @@ impl MachineLink {
         drop(state);
         self.touch();
         inner.unfeed(self, [session]);
-        true
     }
 
     /// Has the machine, once removed, tell the app nothing more: a
