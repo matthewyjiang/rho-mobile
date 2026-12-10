@@ -2,51 +2,48 @@ import RhoMobileCore
 import SwiftUI
 import UIKit
 
-/// The app going to the background and coming back (plan §1.7). Going, it
-/// finishes sending what is on its way to a daemon, under a background
-/// task, then closes every connection (`Client.suspend`), rather than leave
-/// iOS to cut them, and lets go of the task once each machine says so.
-/// Back, it dials every machine at once (`Client.resumeNow`), and each
-/// attaches its sessions again from where they left off.
-// core: follow-up after M6, an async `Client.suspend` finishes sends before it closes.
+/// The app going to the background and coming back. Going, it holds an
+/// iOS background task for as long as the core's `suspend` runs: the core
+/// finishes the sends on their way, then closes every connection rather
+/// than leave iOS to cut them. Back, it dials every machine at once
+/// (`Client.resumeNow`), and each attaches its sessions again from where
+/// they left off.
 @MainActor
 final class BackgroundHold {
     private enum State {
         /// In the foreground: the client keeps every machine connected.
         case here
-        /// In the background, holding the task until nothing is on its way.
-        case leaving(UIBackgroundTaskIdentifier)
-        /// The connections are closing: holding the task until each machine
-        /// says it is suspended.
-        case closing(UIBackgroundTaskIdentifier)
+        /// In the background, holding the task while the core suspends.
+        case suspending(UIBackgroundTaskIdentifier)
         /// The connections are closed, and the task let go.
         case away
     }
 
     private let client: Client
-    /// Whether every machine's connection is closed: suspended, or failed.
-    private let allClosed: () -> Bool
     private var state = State.here
-    /// How many requests are on their way to a daemon. A prompt waiting for
-    /// its machine to connect again isn't on its way.
-    private var inFlight = 0
 
-    init(client: Client, allClosed: @escaping () -> Bool) {
+    init(client: Client) {
         self.client = client
-        self.allClosed = allClosed
     }
 
     func sceneMoved(to phase: ScenePhase) {
         switch (phase, state) {
         case (.background, .here):
-            state = .leaving(UIApplication.shared.beginBackgroundTask(withName: "Finish sending") { [weak self] in
+            let task = UIApplication.shared.beginBackgroundTask(withName: "Finish sending") { [weak self] in
                 MainActor.assumeIsolated { self?.outOfTime() }
-            })
-            leaveIfSent()
-        case let (.active, .leaving(task)):
-            UIApplication.shared.endBackgroundTask(task)
-            state = .here
-        case let (.active, .closing(task)):
+            }
+            state = .suspending(task)
+            // Synchronous, before any later active can resume: the suspend
+            // future itself may first run after that resume.
+            client.beginSuspend()
+            Task { [client, weak self] in
+                // Active may already have run: don't end its task again or
+                // move the state away after it.
+                guard let self, self.isSuspending(task) else { return }
+                await client.suspend()
+                self.suspendEnded(task)
+            }
+        case let (.active, .suspending(task)):
             UIApplication.shared.endBackgroundTask(task)
             state = .here
             client.resumeNow()
@@ -58,44 +55,23 @@ final class BackgroundHold {
         }
     }
 
-    /// A machine's connection changed: closing, the task goes once every
-    /// one is closed.
-    func connectionsChanged() {
-        guard case let .closing(task) = state, allClosed() else { return }
+    private func isSuspending(_ task: UIBackgroundTaskIdentifier) -> Bool {
+        guard case let .suspending(current) = state else { return false }
+        return current == task
+    }
+
+    private func suspendEnded(_ task: UIBackgroundTaskIdentifier) {
+        guard isSuspending(task) else { return }
         UIApplication.shared.endBackgroundTask(task)
         state = .away
     }
 
-    /// Runs `request`, a call that sends something to a daemon, counted
-    /// while it is on its way, so going to the background waits for it.
-    func onWire<T>(_ request: () async throws -> T) async throws -> T {
-        inFlight += 1
-        defer {
-            inFlight -= 1
-            leaveIfSent()
-        }
-        return try await request()
-    }
-
-    private func leaveIfSent() {
-        guard case let .leaving(task) = state, inFlight == 0 else { return }
-        client.suspend()
-        state = .closing(task)
-        connectionsChanged()
-    }
-
     /// iOS ends the background time: whatever is still on its way is cut,
-    /// and a prompt goes again, under its same key, once the app is back.
+    /// and goes again once the app is back.
     private func outOfTime() {
-        switch state {
-        case let .leaving(task):
-            client.suspend()
-            UIApplication.shared.endBackgroundTask(task)
-        case let .closing(task):
-            UIApplication.shared.endBackgroundTask(task)
-        case .here, .away:
-            return
-        }
+        guard case let .suspending(task) = state else { return }
+        client.suspendNow()
+        UIApplication.shared.endBackgroundTask(task)
         state = .away
     }
 }

@@ -122,7 +122,7 @@ pub enum DetachReason {
     /// It was deleted, as from rho's terminal UI.
     Deleted,
     /// Attaching it again, after it fell behind or a reconnect, failed;
-    /// [`crate::Client::attach`] may try once more.
+    /// the next connection tries it once more.
     Failed {
         /// Why, in rho's words.
         message: String,
@@ -378,8 +378,8 @@ pub enum ClientError {
         /// The daemon's message.
         message: String,
     },
-    /// The connection closed before the daemon answered: send it again
-    /// once connected, with the same key for a prompt.
+    /// The connection closed before the daemon answered, and no later
+    /// connection could take the send again.
     #[error("the connection closed")]
     Closed,
     /// The daemon refused it.

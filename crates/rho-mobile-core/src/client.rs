@@ -17,11 +17,11 @@ use std::{
 
 use rho_ui_core::{
     session_list::Activity, Answer, BridgeAddress, BridgeTarget, Capability, Continuity, Cursor,
-    Daemon, DaemonEvent, DaemonTarget, Delay, Detached, Form, Kind, NewSessionMark, RunState,
-    Session, SessionId, SessionKey, TurnInstant,
+    Daemon, DaemonError, DaemonEvent, DaemonTarget, Delay, Detached, Form, Kind, NewSessionMark,
+    RunState, Session, SessionId, SessionKey, TurnInstant,
 };
 use tokio::{
-    sync::{mpsc, Mutex as AsyncMutex, Notify},
+    sync::{mpsc, watch, Mutex as AsyncMutex, Notify},
     task::JoinHandle,
 };
 
@@ -175,6 +175,7 @@ const _: () = {
     assert_send_sync::<Machine>();
     assert_send_sync::<PromptKey>();
     assert_send_sync::<InputReply>();
+    assert_send_sync::<WriteLease>();
 };
 
 #[uniffi::export]
@@ -311,23 +312,43 @@ impl Client {
         session: &str,
         to: SessionMove,
     ) -> Result<(), ClientError> {
-        // Its own machine is connected, before the list shows the move.
-        self.inner.machine(machine)?.daemon(machine)?;
-        let marks = {
+        // Every machine's write is counted before the first begins, so a
+        // suspend can't fall between one family's marks.
+        let writes = {
             let mut machines = lock(&self.inner.machines);
-            let connected: Vec<String> = (machines.entries.iter())
-                .filter(|(id, entry)| entry.link.daemon(id).is_ok())
-                .map(|(id, _)| id.clone())
-                .collect();
+            let mut available = HashMap::new();
+            for (id, entry) in &machines.entries {
+                if let Ok((daemon, write)) = entry.link.daemon_for_write(id) {
+                    available.insert(id.clone(), (Arc::clone(&entry.link), daemon, write));
+                }
+            }
+            if !machines.entries.contains_key(machine) {
+                return Err(ClientError::UnknownMachine {
+                    machine: machine.to_owned(),
+                });
+            }
+            if !available.contains_key(machine) {
+                return Err(ClientError::NotConnected {
+                    machine: machine.to_owned(),
+                });
+            }
             let marks = machines.sessions.mark(machine, session, to, |machine| {
-                connected.iter().any(|id| id == machine)
+                available.contains_key(machine)
             });
             machines.emit_list();
             marks
+                .into_iter()
+                .filter_map(|(machine, marks)| {
+                    available
+                        .remove(&machine)
+                        .map(|(link, daemon, write)| (link, daemon, write, marks))
+                })
+                .collect::<Vec<_>>()
         };
         let mut marked = Ok(());
-        for (machine, marks) in marks {
-            let on = self.inner.mark_on(&machine, marks).await;
+        for (link, daemon, write, marks) in writes {
+            let on = self.inner.mark_on(&link, &daemon, marks).await;
+            drop(write);
             marked = marked.and(on);
         }
         marked
@@ -367,44 +388,99 @@ impl Client {
         self.inner.emit_seen(machines, seen);
     }
 
-    /// Dials every machine again at once, as the app does when it comes to
-    /// the foreground: each connection that gets through attaches the open
-    /// sessions again from their cursors, then reads the session list
-    /// afresh. A machine whose connecting failed is tried again too.
+    /// Dials every machine whose connection closed or failed, as the app
+    /// does when it comes to the foreground: each connection that gets
+    /// through attaches the open sessions again from their cursors, then
+    /// reads the session list afresh. One a suspend had yet to close stays
+    /// up, its sends going on.
     pub fn resume_now(&self) {
         for machine in self.inner.machines() {
-            let _ = machine.commands.send(Command::ResumeNow);
+            machine.resume_now();
         }
     }
 
-    /// Closes every connection, as the app does when it goes to the
-    /// background, and dials nothing until [`Self::resume_now`].
-    pub fn suspend(&self) {
+    /// Counts one logical write of `machine` as on its way until the lease
+    /// drops. A start holds one across its open, attach and first prompt,
+    /// so a suspend doesn't close the connection between them.
+    ///
+    /// # Errors
+    ///
+    /// If the machine is gone, or a suspend already ordered its connection
+    /// closed.
+    pub fn hold_write(&self, machine: &str) -> Result<WriteLease, ClientError> {
+        let link = self.inner.machine(machine)?;
+        let (_daemon, write) = link.daemon_for_write(machine)?;
+        Ok(write)
+    }
+
+    /// Marks every machine as suspending, synchronously, as the app does on
+    /// its way to the background. Call it before [`Self::suspend`]: the
+    /// suspend future may first run after the app has come back, and this
+    /// ordering is what keeps such a resume from being overwritten. Writes
+    /// already due may finish until the close is ordered.
+    pub fn begin_suspend(&self) {
         for machine in self.inner.machines() {
-            let _ = machine.commands.send(Command::Suspend);
+            machine.begin_suspend();
+        }
+    }
+
+    /// Waits for what is on its way to a daemon to be acked, then closes
+    /// every connection, as the app does when it goes to the background,
+    /// and dials nothing until [`Self::resume_now`]. Returns once they are
+    /// closed. A resume before the sends are acked keeps the connections up.
+    ///
+    /// [`Self::begin_suspend`] starts the hold synchronously; without it this
+    /// only observes a hold already begun.
+    pub async fn suspend(&self) {
+        let machines = self.inner.machines();
+        futures::future::join_all(machines.iter().map(MachineLink::suspend)).await;
+    }
+
+    /// Closes every connection now, rather than waiting for what is on its
+    /// way, as when iOS ends the app's background time. What a cut send was
+    /// carrying goes again after [`Self::resume_now`], as after any other
+    /// cut.
+    pub fn suspend_now(&self) {
+        for machine in self.inner.machines() {
+            machine.suspend_now();
         }
     }
 
     /// Follows session `session` of `machine`: its timeline comes as
     /// [`ClientEvent::TimelineReplaced`] once the daemon has replayed it,
     /// then changes as [`ClientEvent::TimelineChanged`] and the like. It stays
-    /// followed across reconnects until [`Self::detach`].
+    /// followed across reconnects until [`Self::detach`]. While the machine
+    /// is offline the session is remembered, and attaches when it connects.
     ///
     /// # Errors
     ///
-    /// If the machine isn't connected, or the daemon refuses: the session
-    /// isn't followed then.
+    /// If the machine is gone, or the daemon refuses an attach it answers:
+    /// the session isn't followed then. One the connection cuts off stays
+    /// followed, and goes again on the next connection.
     pub async fn attach(&self, machine: &str, session: &str) -> Result<(), ClientError> {
         let link = self.inner.machine(machine)?;
-        let daemon = link.state().follow(machine, session)?;
+        let daemon = {
+            let mut state = link.state();
+            let daemon = state.follow(machine, session)?;
+            link.touch();
+            daemon
+        };
         // A change since the app read its agents, before this follow,
         // comes now.
         lock(&self.inner.machines).emit_list();
-        let attached = link.attach(&self.inner, &daemon, session, None).await;
-        if attached.is_err() {
-            link.close(&self.inner, session, None);
+        let Some((daemon, generation)) = daemon else {
+            return Ok(());
+        };
+        match link
+            .attach(&self.inner, &daemon, generation, session, None)
+            .await
+        {
+            Ok(()) | Err(ClientError::Closed) => Ok(()),
+            Err(error) => {
+                link.close(&self.inner, session, None);
+                Err(error)
+            }
         }
-        attached
     }
 
     /// Stops following `session`. The session, and any turn it runs, stay
@@ -419,6 +495,8 @@ impl Client {
         let Ok(daemon) = link.daemon(machine) else {
             return Ok(());
         };
+        // Sent even when the session was already forgotten here: an attach
+        // of it may still be on its way, which this then follows on the wire.
         daemon.detach(&SessionId::from(session)).await?;
         Ok(())
     }
@@ -455,9 +533,10 @@ impl Client {
     }
 
     /// Sends `text` and `attachments` as a prompt to `session`, named
-    /// `key`. Returns once its turn began; the turn streams as events.
-    /// Send it again with the same key after [`ClientError::Closed`], once
-    /// connected again.
+    /// `key`. Returns once its turn began; the turn streams as events. One
+    /// the connection cuts off goes again with `key` once the session is
+    /// followed again, until the daemon answers or the session is let go.
+    /// One to a session not followed isn't retried.
     ///
     /// # Errors
     ///
@@ -475,15 +554,30 @@ impl Client {
         key: &PromptKey,
     ) -> Result<(), ClientError> {
         let link = self.inner.machine(machine)?;
-        let daemon = link.daemon(machine)?;
-        if !attachments.is_empty() {
-            if let Some(message) = self.attachments_refused(machine, session) {
-                return Err(ClientError::Unsupported { message });
-            }
-        }
+        let with_attachments = !attachments.is_empty();
         let id = SessionId::from(session);
         let prompt = prompt_for(text, attachments)?;
-        let turn = daemon.prompt(&id, &prompt, &key.0).await?;
+        let key = key.0.clone();
+        let turn = link
+            .send_with_retry(machine, session, |daemon| {
+                let (id, prompt, key) = (id.clone(), prompt.clone(), key.clone());
+                async move {
+                    if with_attachments {
+                        if let Some(message) = self.attachments_refused(machine, session) {
+                            return Ok(SendOutcome::Refused(ClientError::Unsupported { message }));
+                        }
+                    }
+                    daemon
+                        .prompt(&id, &prompt, &key)
+                        .await
+                        .map(SendOutcome::Sent)
+                }
+            })
+            .await?;
+        let turn = match turn {
+            SendOutcome::Sent(turn) => turn,
+            SendOutcome::Refused(error) => return Err(error),
+        };
         link.change_open(&self.inner, session, |open| open.session.turn_began(&turn));
         // A session's first prompt saves it, and a turn that starts and
         // ends between two job reads changes no work under way: listed
@@ -500,7 +594,11 @@ impl Client {
     }
 
     /// Adds `text` and `attachments` to the running turn of `session`,
-    /// which reads it at its next model request.
+    /// which reads it at its next model request. One the connection cuts
+    /// off goes again once the session is followed again, until the daemon
+    /// answers or the session is let go; one whose first answer was lost can
+    /// then steer twice, as a steer has no key. One to a session not followed
+    /// isn't retried.
     ///
     /// # Errors
     ///
@@ -517,21 +615,35 @@ impl Client {
         attachments: Vec<OutgoingAttachment>,
     ) -> Result<(), ClientError> {
         let link = self.inner.machine(machine)?;
-        let daemon = link.daemon(machine)?;
-        if !attachments.is_empty() {
-            if !daemon.info().steers_with_attachments() {
-                return Err(ClientError::Unsupported {
-                    message: "this daemon steers with text alone".to_owned(),
-                });
-            }
-            if let Some(message) = self.attachments_refused(machine, session) {
-                return Err(ClientError::Unsupported { message });
-            }
-        }
+        let with_attachments = !attachments.is_empty();
+        let id = SessionId::from(session);
         let prompt = prompt_for(text, attachments)?;
-        let steer = daemon.steer(&SessionId::from(session), &prompt).await?;
+        // rho-ui-core: a steer idempotency key, as `PromptKey` is for a
+        // prompt. A resend whose first answer was lost can steer twice.
+        let sent = link
+            .send_with_retry(machine, session, |daemon| {
+                let (id, prompt) = (id.clone(), prompt.clone());
+                async move {
+                    if with_attachments {
+                        if let Some(message) = self.attachments_refused(machine, session) {
+                            return Ok(SendOutcome::Refused(ClientError::Unsupported { message }));
+                        }
+                        if !daemon.info().steers_with_attachments() {
+                            return Ok(SendOutcome::Refused(ClientError::Unsupported {
+                                message: "this daemon steers with text alone".to_owned(),
+                            }));
+                        }
+                    }
+                    daemon.steer(&id, &prompt).await.map(SendOutcome::Sent)
+                }
+            })
+            .await?;
+        let sent = match sent {
+            SendOutcome::Sent(sent) => sent,
+            SendOutcome::Refused(error) => return Err(error),
+        };
         if let Some(open) = link.state().sessions.get_mut(session) {
-            open.session.steer_sent(steer, prompt);
+            open.session.steer_sent(sent, prompt);
         }
         Ok(())
     }
@@ -542,13 +654,16 @@ impl Client {
     ///
     /// As the daemon refuses.
     pub async fn stop(&self, machine: &str, session: &str) -> Result<(), ClientError> {
-        let daemon = self.daemon(machine)?;
+        let (daemon, _write) = self.daemon_for_write(machine)?;
         daemon.cancel(&SessionId::from(session)).await?;
         Ok(())
     }
 
     /// Answers request `input` of attached `session` with `reply`. A
-    /// request another client answered first counts as answered.
+    /// request another client answered first counts as answered. One the
+    /// connection cuts off goes again once the session is followed again,
+    /// until the daemon answers or the session is let go. One to a session
+    /// not followed isn't retried.
     ///
     /// # Errors
     ///
@@ -563,7 +678,6 @@ impl Client {
         reply: InputReply,
     ) -> Result<(), ClientError> {
         let link = self.inner.machine(machine)?;
-        let daemon = link.daemon(machine)?;
         let (id, answer) = {
             let mut state = link.state();
             let open = state.open(session)?;
@@ -572,9 +686,12 @@ impl Client {
                 .ok_or(ClientError::UnknownInput { input })?;
             (request.id(), answer_for(request.form(), reply)?)
         };
-        daemon
-            .answer(&SessionId::from(session), id, &answer)
-            .await?;
+        let session_id = SessionId::from(session);
+        link.send_with_retry(machine, session, |daemon| {
+            let (session_id, answer) = (session_id.clone(), answer.clone());
+            async move { daemon.answer(&session_id, id, &answer).await }
+        })
+        .await?;
         link.change_open(&self.inner, session, |open| {
             open.session.close_input(id);
         });
@@ -662,11 +779,16 @@ impl Client {
         self.inner.machine(id)?.daemon(id)
     }
 
+    pub(crate) fn daemon_for_write(&self, id: &str) -> Result<(Daemon, WriteLease), ClientError> {
+        self.inner.machine(id)?.daemon_for_write(id)
+    }
+
     fn connect_target(&self, id: &str, target: BridgeTarget) {
         let (commands, received) = mpsc::unbounded_channel();
         let mut machines = lock(&self.inner.machines);
         // One step, so two connects of one ID can't both keep a machine.
         let replaced = machines.remove(id);
+        let (changes, _) = watch::channel(0);
         let machine = Arc::new(MachineLink {
             id: id.to_owned(),
             target: DaemonTarget::Bridge(target),
@@ -675,6 +797,7 @@ impl Client {
             relist: Notify::new(),
             pull_request_events: Mutex::new(HashMap::new()),
             state: Mutex::new(LinkState::new(machines.link_events())),
+            changes,
             reads: AsyncMutex::new(()),
         });
         let task = self.inner.spawn(link::drive(
@@ -923,13 +1046,11 @@ impl Inner {
     /// rho-ui's desktop does whatever the marks came to.
     async fn mark_on(
         &self,
-        machine: &str,
+        link: &Arc<MachineLink>,
+        daemon: &Daemon,
         marks: Vec<(SessionId, NewSessionMark)>,
     ) -> Result<(), ClientError> {
-        let link = self.machine(machine)?;
-        let daemon = link.daemon(machine);
         let marked = async {
-            let daemon = daemon?;
             for (id, mark) in marks {
                 daemon.mark_session(&id, mark).await?;
             }
@@ -1069,6 +1190,54 @@ impl Inner {
     }
 }
 
+/// Whether a send is its first try or one after the connection cut off.
+/// A retry waits for the session's attach on the new connection first.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SendAttempt {
+    First,
+    Retry,
+}
+
+/// What one try of a prompt or steer came to: sent to its daemon, or
+/// refused before it went, which a reconnect doesn't change.
+enum SendOutcome<T> {
+    Sent(T),
+    Refused(ClientError),
+}
+
+/// Whether the session is followed, so letting it go ends the send and a
+/// retry waits for its attach. One not followed is only tried once, as a
+/// steer of a session no screen shows is: nothing local owns it whose end
+/// could cancel a retry.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SendSession {
+    Followed,
+    Loose,
+}
+
+/// One logical daemon write held across the requests that make it, as a
+/// session start's open, attach and first prompt. While it is held,
+/// [`Client::suspend`] counts it as on its way, so that operation can finish
+/// before the connection closes. Dropping it ends it.
+#[derive(uniffi::Object)]
+pub struct WriteLease {
+    link: Arc<MachineLink>,
+}
+
+impl fmt::Debug for WriteLease {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WriteLease").finish_non_exhaustive()
+    }
+}
+
+impl Drop for WriteLease {
+    fn drop(&mut self) {
+        let mut state = self.link.state();
+        state.in_flight = state.in_flight.saturating_sub(1);
+        self.link.touch();
+    }
+}
+
 /// One machine: how to reach it, and what its connection knows.
 pub(crate) struct MachineLink {
     id: String,
@@ -1082,6 +1251,8 @@ pub(crate) struct MachineLink {
     /// so a list answer asked before one doesn't replace it.
     pull_request_events: Mutex<HashMap<SessionId, u64>>,
     state: Mutex<LinkState>,
+    /// Bumped whenever what a send or a suspend waits on changes.
+    changes: watch::Sender<u64>,
     /// Held by the file read under way ([`Client::image`]).
     reads: AsyncMutex<()>,
 }
@@ -1093,8 +1264,22 @@ struct LinkState {
     /// last step tells the app nothing, and keeps no daemon.
     gone: bool,
     connection: Option<ConnectionState>,
+    /// Counts the connections that got through, so an attach answered as
+    /// one ended doesn't pass for the next.
+    generation: u64,
     daemon: Option<Daemon>,
     sessions: BTreeMap<String, Open>,
+    /// A suspend is waiting for the writes under way before closing. Until
+    /// that close is ordered, a write already due may still start, so one
+    /// logical operation spanning requests can finish.
+    suspending: bool,
+    /// The close a suspend ordered is on its way to the connection's loop.
+    /// A resume before then leaves a connection still up alone.
+    suspend_close_sent: bool,
+    /// How many logical daemon writes a suspend still lets finish. One
+    /// network write counts until its answer; a lease can count one logical
+    /// write across the requests that make it.
+    in_flight: usize,
 }
 
 impl LinkState {
@@ -1103,28 +1288,35 @@ impl LinkState {
             events,
             gone: false,
             connection: None,
+            generation: 0,
             daemon: None,
             sessions: BTreeMap::new(),
+            suspending: false,
+            suspend_close_sent: false,
+            in_flight: 0,
         }
     }
 
-    /// Opens `session` to follow on the connection, which it returns. Not
-    /// on a machine removed meanwhile, which tells the app nothing more.
-    fn follow(&mut self, machine: &str, session: &str) -> Result<Daemon, ClientError> {
+    /// Opens `session` to follow whenever the machine connects, and returns
+    /// the connection open now, if one is. One already followed stays as it
+    /// is: its attach, or its next connection's, follows it. Not on a
+    /// machine removed meanwhile, which tells the app nothing more.
+    fn follow(
+        &mut self,
+        machine: &str,
+        session: &str,
+    ) -> Result<Option<(Daemon, u64)>, ClientError> {
         if self.gone {
             return Err(ClientError::UnknownMachine {
                 machine: machine.to_owned(),
             });
         }
-        let daemon = self
-            .daemon
-            .clone()
-            .ok_or_else(|| ClientError::NotConnected {
-                machine: machine.to_owned(),
-            })?;
+        if self.sessions.contains_key(session) {
+            return Ok(None);
+        }
         let open = Open::new(session);
         self.sessions.insert(session.to_owned(), open);
-        Ok(daemon)
+        Ok(self.daemon.clone().map(|daemon| (daemon, self.generation)))
     }
 
     /// Open `session`, with where its events go, which may be sent only
@@ -1146,6 +1338,251 @@ impl LinkState {
 impl MachineLink {
     fn state(&self) -> MutexGuard<'_, LinkState> {
         lock(&self.state)
+    }
+
+    /// Wakes what waits on this machine's connection, sessions, or sends.
+    fn touch(&self) {
+        self.changes.send_modify(|change| *change += 1);
+    }
+
+    /// Takes the connection up now for a send to `session`, and counts the
+    /// send until its guard drops. Waits while the machine connects or the
+    /// app is suspended.
+    async fn send_ready(
+        self: &Arc<Self>,
+        machine: &str,
+        session: &str,
+        followed: SendSession,
+        changes: &mut watch::Receiver<u64>,
+    ) -> Result<(Daemon, WriteLease), ClientError> {
+        loop {
+            {
+                let mut state = self.state();
+                if state.gone {
+                    return Err(ClientError::UnknownMachine {
+                        machine: machine.to_owned(),
+                    });
+                }
+                let open = state.sessions.get(session);
+                if followed == SendSession::Followed && open.is_none() {
+                    return Err(ClientError::NotAttached {
+                        session: session.to_owned(),
+                    });
+                }
+                // As rho-ui's desktop: a send goes once the session's
+                // attach on this connection answered, so its daemon has it
+                // loaded.
+                let attached = open.is_some_and(|open| open.attached_on == Some(state.generation));
+                let attach_failed =
+                    open.is_some_and(|open| open.attach_failed_on == Some(state.generation));
+                if followed == SendSession::Followed && attach_failed {
+                    return Err(ClientError::NotAttached {
+                        session: session.to_owned(),
+                    });
+                }
+                let waiting_for_attach = followed == SendSession::Followed && !attached;
+                if !state.suspend_close_sent {
+                    if let Some(daemon) = state.daemon.clone() {
+                        if !waiting_for_attach {
+                            state.in_flight += 1;
+                            self.touch();
+                            return Ok((
+                                daemon,
+                                WriteLease {
+                                    link: Arc::clone(self),
+                                },
+                            ));
+                        }
+                    } else if matches!(state.connection, Some(ConnectionState::Failed { .. })) {
+                        return Err(ClientError::NotConnected {
+                            machine: machine.to_owned(),
+                        });
+                    }
+                }
+            }
+            if changes.changed().await.is_err() {
+                return Err(ClientError::Closed);
+            }
+        }
+    }
+
+    /// Returns once `session` is no longer followed, as after
+    /// [`Client::detach`].
+    async fn session_gone(&self, session: &str, changes: &mut watch::Receiver<u64>) {
+        loop {
+            if !self.state().sessions.contains_key(session) {
+                return;
+            }
+            if changes.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+
+    /// Sends one request until its daemon answers, it fails, or a followed
+    /// `session` is let go. A followed try the connection cuts off goes again
+    /// on the next one, once the session's attach there has answered. A loose
+    /// send, to a session nothing here follows, isn't retried: nothing local
+    /// owns it whose end could cancel it.
+    async fn send_with_retry<T, F, Fut>(
+        self: &Arc<Self>,
+        machine: &str,
+        session: &str,
+        mut request: F,
+    ) -> Result<T, ClientError>
+    where
+        F: FnMut(Daemon) -> Fut,
+        Fut: Future<Output = Result<T, DaemonError>>,
+    {
+        let followed = if self.state().sessions.contains_key(session) {
+            SendSession::Followed
+        } else {
+            SendSession::Loose
+        };
+        let mut changes = self.changes.subscribe();
+        let mut attempt = SendAttempt::First;
+        loop {
+            let (daemon, guard) = match self
+                .send_ready(machine, session, followed, &mut changes)
+                .await
+            {
+                Ok(ready) => ready,
+                Err(ClientError::NotConnected { .. }) if attempt == SendAttempt::Retry => {
+                    return Err(ClientError::Closed);
+                }
+                Err(error) => return Err(error),
+            };
+            let result = if followed == SendSession::Followed {
+                let gone = self.session_gone(session, &mut changes);
+                tokio::select! {
+                    result = request(daemon) => result,
+                    () = gone => {
+                        drop(guard);
+                        return Err(ClientError::NotAttached {
+                            session: session.to_owned(),
+                        });
+                    }
+                }
+            } else {
+                request(daemon).await
+            };
+            drop(guard);
+            match result {
+                Ok(done) => return Ok(done),
+                Err(DaemonError::Closed | DaemonError::Stopping(_)) => {
+                    if followed == SendSession::Loose {
+                        return Err(ClientError::Closed);
+                    }
+                    attempt = SendAttempt::Retry;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+
+    /// Lets sends start again, and dials the machine now if its connection
+    /// is closed or closing. One a suspend had yet to close stays up.
+    fn resume_now(&self) {
+        let dial = {
+            let mut state = self.state();
+            state.suspending = false;
+            let close_sent = state.suspend_close_sent;
+            state.suspend_close_sent = false;
+            close_sent
+                || matches!(
+                    state.connection,
+                    Some(ConnectionState::Suspended | ConnectionState::Failed { .. })
+                )
+        };
+        self.touch();
+        if dial {
+            let _ = self.commands.send(Command::ResumeNow);
+        }
+    }
+
+    /// Stops new sends for a suspend. Returns false when the machine is
+    /// gone.
+    fn begin_suspend(&self) -> bool {
+        let mut state = self.state();
+        if state.gone {
+            return false;
+        }
+        state.suspending = true;
+        drop(state);
+        self.touch();
+        true
+    }
+
+    /// Orders the connection closed while the state lock orders it against
+    /// a resume. Sending once is enough: more closes change nothing.
+    fn close_locked(&self, state: &mut LinkState) {
+        if state.suspend_close_sent {
+            return;
+        }
+        state.suspend_close_sent = true;
+        let _ = self.commands.send(Command::Suspend);
+    }
+
+    /// Orders the connection closed for a suspend, unless a resume already
+    /// cancelled it. The order and a resume agree under the state lock.
+    fn close_for_suspend(&self) {
+        let mut state = self.state();
+        if state.gone || !state.suspending {
+            return;
+        }
+        self.close_locked(&mut state);
+    }
+
+    /// Closes the connection now, with whatever is on its way. Its sends go
+    /// again once the app resumes.
+    fn suspend_now(&self) {
+        if self.begin_suspend() {
+            self.close_for_suspend();
+        }
+    }
+
+    /// Waits for the sends on their way to be acked, then closes the
+    /// connection and returns once it is closed. Returns early when the app
+    /// resumes first. `begin_suspend` has already marked the hold; this
+    /// future may first run only after a quick resume, so it doesn't start
+    /// one itself.
+    async fn suspend(self: &Arc<Self>) {
+        let mut changes = self.changes.subscribe();
+        loop {
+            let closing = {
+                let mut state = self.state();
+                if state.gone || !state.suspending {
+                    return;
+                }
+                if state.in_flight == 0 {
+                    self.close_locked(&mut state);
+                }
+                state.suspend_close_sent
+            };
+            if closing {
+                break;
+            }
+            if changes.changed().await.is_err() {
+                return;
+            }
+        }
+        loop {
+            {
+                let state = self.state();
+                if state.gone
+                    || !state.suspending
+                    || matches!(
+                        state.connection,
+                        Some(ConnectionState::Suspended | ConnectionState::Failed { .. })
+                    )
+                {
+                    return;
+                }
+            }
+            if changes.changed().await.is_err() {
+                return;
+            }
+        }
     }
 
     /// Changes open `session` with `change`, tells the app what that
@@ -1180,6 +1617,7 @@ impl MachineLink {
             });
         }
         drop(state);
+        self.touch();
         inner.unfeed(self, [session]);
     }
 
@@ -1190,6 +1628,8 @@ impl MachineLink {
         let mut state = self.state();
         state.gone = true;
         state.sessions.clear();
+        drop(state);
+        self.touch();
     }
 
     /// Ends a silenced machine's connection task and closes its connection.
@@ -1212,6 +1652,40 @@ impl MachineLink {
             })
     }
 
+    /// Takes the connection for one write the core doesn't resend, counted
+    /// until its guard drops so `suspend` waits for it. A suspend whose
+    /// close is already ordered starts no more.
+    pub(crate) fn daemon_for_write(
+        self: &Arc<Self>,
+        id: &str,
+    ) -> Result<(Daemon, WriteLease), ClientError> {
+        let mut state = self.state();
+        if state.gone {
+            return Err(ClientError::UnknownMachine {
+                machine: id.to_owned(),
+            });
+        }
+        if state.suspend_close_sent {
+            return Err(ClientError::NotConnected {
+                machine: id.to_owned(),
+            });
+        }
+        let daemon = state
+            .daemon
+            .clone()
+            .ok_or_else(|| ClientError::NotConnected {
+                machine: id.to_owned(),
+            })?;
+        state.in_flight += 1;
+        self.touch();
+        Ok((
+            daemon,
+            WriteLease {
+                link: Arc::clone(self),
+            },
+        ))
+    }
+
     pub(crate) fn set_state(&self, state: ConnectionState) {
         let mut held = self.state();
         self.set_connection(&mut held, state);
@@ -1226,25 +1700,30 @@ impl MachineLink {
             machine: self.id.clone(),
             state,
         });
+        self.touch();
     }
 
     /// Takes `daemon` as the connection, says it is connected, and returns
     /// the sessions open now, each with its cursor, for [`Self::resync`].
     /// One lock does all, so a session the app attaches meanwhile is
     /// either here or attached by the app on this connection, never both.
-    pub(crate) fn connected(&self, daemon: Daemon) -> Vec<(String, Option<Cursor>)> {
+    pub(crate) fn connected(&self, daemon: Daemon) -> (Vec<(String, Option<Cursor>)>, u64) {
         let mut state = self.state();
         if state.gone {
             daemon.close();
-            return Vec::new();
+            return (Vec::new(), state.generation);
         }
+        state.generation += 1;
+        let generation = state.generation;
         state.daemon = Some(daemon);
         self.set_connection(&mut state, ConnectionState::Connected);
-        state
+        self.touch();
+        let open = state
             .sessions
             .iter()
             .map(|(id, open)| (id.clone(), open.cursor.clone()))
-            .collect()
+            .collect();
+        (open, generation)
     }
 
     /// The connection ended: each open session holds its events until it
@@ -1256,9 +1735,11 @@ impl MachineLink {
             for open in state.sessions.values_mut() {
                 open.cursor = open.session.reattach();
                 open.reported = None;
+                open.attached_on = None;
             }
             state.sessions.keys().cloned().collect()
         };
+        self.touch();
         // What they said is stale until they are followed again, and what
         // the connection read of pull requests went with it.
         inner.change_list(|sessions| sessions.disconnected(&self.id));
@@ -1274,6 +1755,7 @@ impl MachineLink {
         machine: Arc<Self>,
         daemon: Daemon,
         open: Vec<(String, Option<Cursor>)>,
+        generation: u64,
     ) {
         // As rho-ui's desktop does on each connection: which daemon it is,
         // as its hello names it, and its folders asked about again, as an
@@ -1282,7 +1764,11 @@ impl MachineLink {
         inner.change_list(|sessions| sessions.connected(&machine.id, identity));
         let attaches = open.into_iter().map(|(id, cursor)| {
             let (inner, machine, daemon) = (&inner, &machine, &daemon);
-            async move { machine.reattach(inner, daemon, &id, cursor).await }
+            async move {
+                machine
+                    .reattach(inner, daemon, generation, &id, cursor)
+                    .await;
+            }
         });
         futures::future::join(
             futures::future::join_all(attaches),
@@ -1303,6 +1789,7 @@ impl MachineLink {
         self: &Arc<Self>,
         inner: &Inner,
         daemon: &Daemon,
+        generation: u64,
         session: &str,
         cursor: Option<Cursor>,
     ) -> Result<(), ClientError> {
@@ -1310,6 +1797,17 @@ impl MachineLink {
             .attach(&SessionId::from(session), cursor.as_ref())
             .await?;
         let elapsed = attached.turn_elapsed();
+        {
+            let mut state = self.state();
+            if state.generation == generation && state.daemon.is_some() {
+                if let Some(open) = state.sessions.get_mut(session) {
+                    open.attached_on = Some(generation);
+                    open.attach_failed_on = None;
+                }
+                drop(state);
+                self.touch();
+            }
+        }
         self.change_open(inner, session, |open| {
             open.workspace = Some(attached.workspace().to_path_buf());
             let continuity = open.session.attached(attached);
@@ -1321,26 +1819,88 @@ impl MachineLink {
             open.transcript
                 .attached(elapsed, TurnInstant::now(), continuity);
         });
+        self.touch();
         Ok(())
     }
 
+    /// Follows `session`, trying a refusal once more, as the app did
+    /// before the core followed sessions itself.
+    async fn attach_retried(
+        self: &Arc<Self>,
+        inner: &Inner,
+        daemon: &Daemon,
+        generation: u64,
+        session: &str,
+        cursor: Option<Cursor>,
+    ) -> Result<(), ClientError> {
+        let mut first = self
+            .attach(inner, daemon, generation, session, cursor.clone())
+            .await;
+        if matches!(
+            first,
+            Err(ClientError::Daemon { .. } | ClientError::Busy { .. })
+        ) {
+            first = self
+                .attach(inner, daemon, generation, session, cursor)
+                .await;
+        }
+        first
+    }
+
     /// Follows an open `session` again, from `cursor`, as the app asked
-    /// before. One the daemon won't follow is forgotten, and the app told
-    /// why; one whose connection closed first is attached again by the
-    /// next.
+    /// before. One that fails stays wanted, as it did in the app, and the
+    /// next connection tries it again; the app is told why. One whose
+    /// connection closed first is attached again by the next.
     async fn reattach(
         self: &Arc<Self>,
         inner: &Inner,
         daemon: &Daemon,
+        generation: u64,
         session: &str,
         cursor: Option<Cursor>,
     ) {
-        let Err(error) = self.attach(inner, daemon, session, cursor).await else {
+        let Err(error) = self
+            .attach_retried(inner, daemon, generation, session, cursor)
+            .await
+        else {
             return;
         };
         if error != ClientError::Closed {
-            let message = error.to_string();
-            self.close(inner, session, Some(DetachReason::Failed { message }));
+            {
+                let mut state = self.state();
+                if state.generation == generation {
+                    if let Some(open) = state.sessions.get_mut(session) {
+                        open.attach_failed_on = Some(generation);
+                    }
+                }
+            }
+            self.report_detach(
+                session,
+                DetachReason::Failed {
+                    message: error.to_string(),
+                },
+            );
+        }
+    }
+
+    /// Tells the app `session` couldn't attach, while keeping it wanted for
+    /// the next connection.
+    fn report_detach(&self, session: &str, reason: DetachReason) {
+        let reported = {
+            let state = self.state();
+            if state.sessions.contains_key(session) {
+                state.events.send(ClientEvent::SessionDetached {
+                    machine: self.id.clone(),
+                    session: session.to_owned(),
+                    reason,
+                });
+                true
+            } else {
+                false
+            }
+        };
+        if reported {
+            self.touch();
         }
     }
 
@@ -1376,17 +1936,18 @@ impl MachineLink {
             }
             DaemonEvent::Detached { session, reason } => match reason {
                 Detached::Behind => {
-                    let cursor = {
+                    let (cursor, generation) = {
                         let mut state = self.state();
                         let Some(open) = state.sessions.get_mut(session.as_str()) else {
                             return;
                         };
-                        open.session.reattach()
+                        (open.session.reattach(), state.generation)
                     };
                     let (machine, daemon) = (Arc::clone(self), daemon.clone());
                     let shared = Arc::clone(inner);
                     inner.spawn(async move {
-                        (machine.reattach(&shared, &daemon, session.as_str(), cursor)).await;
+                        (machine.reattach(&shared, &daemon, generation, session.as_str(), cursor))
+                            .await;
                     });
                 }
                 Detached::Deleted => {
@@ -1491,6 +2052,13 @@ struct Open {
     /// The folder it works in, once attached: a message's pictures are
     /// read from it.
     workspace: Option<PathBuf>,
+    /// The connection its attach answered on, if it is this one. A send
+    /// cut off goes again once it has, as rho-ui's desktop sends then.
+    attached_on: Option<u64>,
+    /// The connection its reattach refused, if it is this one. The
+    /// session stays wanted for the next connection, but a send waiting
+    /// here fails rather than waiting on an attach that already failed.
+    attach_failed_on: Option<u64>,
 }
 
 impl Open {
@@ -1505,6 +2073,8 @@ impl Open {
             waiting_since: None,
             reported: None,
             workspace: None,
+            attached_on: None,
+            attach_failed_on: None,
         }
     }
 

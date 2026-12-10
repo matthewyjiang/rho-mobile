@@ -7,7 +7,8 @@
 //! plain async methods, among them listing, pairing and revoking each
 //! machine's devices ([`Client::devices`]). Every type here is owned and
 //! `Send + Sync`, and binds to Swift through UniFFI's proc macros: the
-//! [`Client`] and [`PromptKey`] as objects, the rest as records and enums.
+//! [`Client`], [`PromptKey`] and [`WriteLease`] as objects, the rest as
+//! records and enums.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -27,7 +28,7 @@ mod timeline;
 mod transcript;
 mod words;
 
-pub use client::{Client, Focus, InputReply, Machine, PromptKey};
+pub use client::{Client, Focus, InputReply, Machine, PromptKey, WriteLease};
 pub use devices::{PairedDevice, PairedDevices, PairingCode};
 pub use event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume};
 pub use image::{ImageError, ImageRef};

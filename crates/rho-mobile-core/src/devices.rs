@@ -168,7 +168,7 @@ impl Client {
     ///
     /// As [`Self::devices`].
     pub async fn revoke_device(&self, machine: &str, name: &str) -> Result<(), ClientError> {
-        let daemon = self.daemon(machine)?;
+        let (daemon, _write) = self.daemon_for_write(machine)?;
         daemon.revoke_device(name).await?;
         Ok(())
     }
