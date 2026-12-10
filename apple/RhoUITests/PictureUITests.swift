@@ -141,8 +141,13 @@ final class PictureUITests: XCTestCase {
                 .press(forDuration: 0.2, thenDragTo: row.withOffset(CGVector(dx: 20, dy: 0)))
 
             let owner = app.staticTexts["Owner"]
-            XCTAssertTrue(owner.wait(for: \.isHittable, toEqual: true, timeout: wait), "the far column scrolls in: \(app.debugDescription)")
+            XCTAssertTrue(owner.waitForExistence(timeout: wait), "the far column exists: \(app.debugDescription)")
             eventually("the table scrolled sideways") { build.frame.minX < before.minX }
+            // As with the link above, iOS 26 reports text inside Textual's
+            // selection overlay as unhittable even when it is visible.
+            eventually("the far column scrolls in") {
+                owner.frame.minX >= app.frame.minX && owner.frame.maxX <= app.frame.maxX
+            }
         }
     }
 
