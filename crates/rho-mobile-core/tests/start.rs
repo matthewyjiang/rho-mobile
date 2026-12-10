@@ -9,13 +9,14 @@ use std::{
     time::Duration,
 };
 
+use futures::FutureExt as _;
 use rho_mobile_core::{
     Checkout, Client, ClientError, ClientEvent, ConnectionState, ListItem, NewSession, PromptKey,
     Runtime, SessionListing, StartChoices, TimelineRow, TurnState,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
-    fake_daemon::{FakeDaemon, Script},
+    fake_daemon::{Answers, FakeDaemon, Script},
     BridgeTarget, Daemon, DaemonTarget, ModelRef, Session, SessionId,
 };
 use smol::block_on;
@@ -120,18 +121,22 @@ async fn until<T>(
     what: &str,
     mut want: impl FnMut(ClientEvent) -> Option<T>,
 ) -> T {
-    let read = async {
+    within(what, async {
         loop {
             if let Some(found) = want(client.next_event().await) {
                 return found;
             }
         }
-    };
+    })
+    .await
+}
+
+async fn within<T>(what: &str, future: impl std::future::Future<Output = T>) -> T {
     let timeout = async {
         smol::Timer::after(WAIT).await;
         None
     };
-    smol::future::or(async { Some(read.await) }, timeout)
+    smol::future::or(async { Some(future.await) }, timeout)
         .await
         .unwrap_or_else(|| panic!("{what} took over {WAIT:?}"))
 }
@@ -347,6 +352,64 @@ fn starts_a_lead_in_a_folder_named_from_its_first_prompt() {
             machine.fake.cwd(&again),
             Some(machine.rho_home().join("leads/ship-the-parser-fix-2"))
         );
+    });
+}
+
+/// A start holds one write across its open, attach and first prompt: a
+/// suspend meanwhile waits for the prompt's answer rather than closing in
+/// the gap before the attach.
+#[test]
+fn a_suspend_during_a_start_waits_for_its_first_prompt() {
+    let machine = Machine::start();
+    block_on(async {
+        let client = machine.client().await;
+        machine.fake.hold(Answers::Prompts);
+        let write = client.hold_write("devbox").expect("the start's write");
+        let id = client
+            .open_session(
+                "devbox",
+                NewSession {
+                    folder: path(&machine.project()),
+                    checkout: Checkout::Local,
+                    runtime: Runtime::Rho,
+                    model: None,
+                },
+            )
+            .await
+            .expect("the session opens")
+            .session;
+        client.begin_suspend();
+        let mut suspend = Box::pin(client.suspend());
+        assert!(
+            suspend.as_mut().now_or_never().is_none(),
+            "the start's write is on its way"
+        );
+
+        client.attach("devbox", &id).await.expect("it attaches");
+        let key = PromptKey::new();
+        let mut prompt = Box::pin(client.prompt("devbox", &id, "move", Vec::new(), &key));
+        assert!(
+            prompt.as_mut().now_or_never().is_none(),
+            "its answer is held"
+        );
+        machine.fake.release(Answers::Prompts);
+        within("the first prompt", prompt)
+            .await
+            .expect("the first prompt starts its turn");
+        assert!(
+            suspend.as_mut().now_or_never().is_none(),
+            "the start itself is still on its way"
+        );
+        drop(write);
+        suspend.await;
+        until(&client, "suspended", |event| match event {
+            ClientEvent::Connection {
+                state: ConnectionState::Suspended,
+                ..
+            } => Some(()),
+            _ => None,
+        })
+        .await;
     });
 }
 

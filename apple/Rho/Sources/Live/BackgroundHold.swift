@@ -33,9 +33,12 @@ final class BackgroundHold {
                 MainActor.assumeIsolated { self?.outOfTime() }
             }
             state = .suspending(task)
+            // Synchronous, before any later active can resume: the suspend
+            // future itself may first run after that resume.
+            client.beginSuspend()
             Task { [client, weak self] in
-                // Active may already have run: this task starts only once
-                // the main actor takes it.
+                // Active may already have run: don't end its task again or
+                // move the state away after it.
                 guard let self, self.isSuspending(task) else { return }
                 await client.suspend()
                 self.suspendEnded(task)

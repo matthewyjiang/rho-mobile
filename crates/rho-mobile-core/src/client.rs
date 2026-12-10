@@ -88,6 +88,21 @@ impl Default for PromptKey {
     }
 }
 
+/// One logical daemon write held across the requests that make it, as a
+/// session start's open, attach and first prompt. While it is held,
+/// [`Client::suspend`] counts it as on its way, so that operation can finish
+/// before the connection closes. Dropping it ends it.
+#[derive(uniffi::Object)]
+pub struct WriteLease {
+    _write: WriteGuard,
+}
+
+impl fmt::Debug for WriteLease {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WriteLease").finish_non_exhaustive()
+    }
+}
+
 /// Whether the app is in front, where the person sees what it shows
 /// ([`Client::set_focus`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -398,10 +413,38 @@ impl Client {
         }
     }
 
+    /// Counts one logical write of `machine` as on its way until the lease
+    /// drops. A start holds one across its open, attach and first prompt,
+    /// so a suspend doesn't close the connection between them.
+    ///
+    /// # Errors
+    ///
+    /// If the machine is gone, or a suspend already ordered its connection
+    /// closed.
+    pub fn hold_write(&self, machine: &str) -> Result<WriteLease, ClientError> {
+        let link = self.inner.machine(machine)?;
+        let (_daemon, write) = link.daemon_for_write(machine)?;
+        Ok(WriteLease { _write: write })
+    }
+
+    /// Marks every machine as suspending, synchronously, as the app does on
+    /// its way to the background. Call it before [`Self::suspend`]: the
+    /// suspend future may first run after the app has come back, and this
+    /// ordering is what keeps such a resume from being overwritten. Writes
+    /// already due may finish until the close is ordered.
+    pub fn begin_suspend(&self) {
+        for machine in self.inner.machines() {
+            machine.begin_suspend();
+        }
+    }
+
     /// Waits for what is on its way to a daemon to be acked, then closes
     /// every connection, as the app does when it goes to the background,
     /// and dials nothing until [`Self::resume_now`]. Returns once they are
     /// closed. A resume before the sends are acked keeps the connections up.
+    ///
+    /// [`Self::begin_suspend`] starts the hold synchronously; without it this
+    /// only observes a hold already begun.
     pub async fn suspend(&self) {
         let machines = self.inner.machines();
         futures::future::join_all(machines.iter().map(MachineLink::suspend)).await;
@@ -507,6 +550,7 @@ impl Client {
     /// `key`. Returns once its turn began; the turn streams as events. One
     /// the connection cuts off goes again with `key` once the session is
     /// followed again, until the daemon answers or the session is let go.
+    /// One to a session not followed isn't retried.
     ///
     /// # Errors
     ///
@@ -567,7 +611,8 @@ impl Client {
     /// which reads it at its next model request. One the connection cuts
     /// off goes again once the session is followed again, until the daemon
     /// answers or the session is let go; one whose first answer was lost can
-    /// then steer twice, as a steer has no key.
+    /// then steer twice, as a steer has no key. One to a session not followed
+    /// isn't retried.
     ///
     /// # Errors
     ///
@@ -631,7 +676,8 @@ impl Client {
     /// Answers request `input` of attached `session` with `reply`. A
     /// request another client answered first counts as answered. One the
     /// connection cuts off goes again once the session is followed again,
-    /// until the daemon answers or the session is let go.
+    /// until the daemon answers or the session is let go. One to a session
+    /// not followed isn't retried.
     ///
     /// # Errors
     ///
@@ -1174,8 +1220,9 @@ enum SendOutcome<T> {
 }
 
 /// Whether the session is followed, so letting it go ends the send and a
-/// retry waits for its attach. One not followed is only sent to its daemon,
-/// as a steer of a session no screen shows is.
+/// retry waits for its attach. One not followed is only tried once, as a
+/// steer of a session no screen shows is: nothing local owns it whose end
+/// could cancel a retry.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SendSession {
     Followed,
@@ -1226,14 +1273,16 @@ struct LinkState {
     generation: u64,
     daemon: Option<Daemon>,
     sessions: BTreeMap<String, Open>,
-    /// A suspend is waiting for the sends under way before closing: none
-    /// starts until the app resumes.
+    /// A suspend is waiting for the writes under way before closing. Until
+    /// that close is ordered, a write already due may still start, so one
+    /// logical operation spanning requests can finish.
     suspending: bool,
     /// The close a suspend ordered is on its way to the connection's loop.
     /// A resume before then leaves a connection still up alone.
     suspend_close_sent: bool,
-    /// How many daemon writes wait on their daemon's answer. One waiting
-    /// for the next connection isn't on its way.
+    /// How many logical daemon writes a suspend still lets finish. One
+    /// network write counts until its answer; a lease can count one logical
+    /// write across the requests that make it.
     in_flight: usize,
 }
 
@@ -1329,7 +1378,7 @@ impl MachineLink {
                 // loaded.
                 let attached = open.is_some_and(|open| open.attached_on == Some(state.generation));
                 let waiting_for_attach = followed == SendSession::Followed && !attached;
-                if !state.suspending {
+                if !state.suspend_close_sent {
                     if let Some(daemon) = state.daemon.clone() {
                         if !waiting_for_attach {
                             state.in_flight += 1;
@@ -1367,9 +1416,11 @@ impl MachineLink {
         }
     }
 
-    /// Sends one request until its daemon answers, it fails, or `session`
-    /// is let go. A try the connection cuts off goes again on the next one,
-    /// once a followed session's attach there has answered.
+    /// Sends one request until its daemon answers, it fails, or a followed
+    /// `session` is let go. A followed try the connection cuts off goes again
+    /// on the next one, once the session's attach there has answered. A loose
+    /// send, to a session nothing here follows, isn't retried: nothing local
+    /// owns it whose end could cancel it.
     async fn send_with_retry<T, F, Fut>(
         self: &Arc<Self>,
         machine: &str,
@@ -1415,7 +1466,12 @@ impl MachineLink {
             drop(guard);
             match result {
                 Ok(done) => return Ok(done),
-                Err(DaemonError::Closed | DaemonError::Stopping(_)) => attempt = SendAttempt::Retry,
+                Err(DaemonError::Closed | DaemonError::Stopping(_)) => {
+                    if followed == SendSession::Loose {
+                        return Err(ClientError::Closed);
+                    }
+                    attempt = SendAttempt::Retry;
+                }
                 Err(error) => return Err(error.into()),
             }
         }
@@ -1475,26 +1531,34 @@ impl MachineLink {
         }
     }
 
-    /// Stops new sends, waits for those on their way to be acked, then
-    /// closes the connection and returns once it is closed. Returns early
-    /// when the app resumes first.
+    /// Waits for the sends on their way to be acked, then closes the
+    /// connection and returns once it is closed. Returns early when the app
+    /// resumes first. `begin_suspend` has already marked the hold; this
+    /// future may first run only after a quick resume, so it doesn't start
+    /// one itself.
     async fn suspend(self: &Arc<Self>) {
-        if !self.begin_suspend() {
-            return;
-        }
         let mut changes = self.changes.subscribe();
         loop {
-            {
-                let state = self.state();
-                if state.gone || !state.suspending || state.in_flight == 0 {
-                    break;
+            let closing = {
+                let mut state = self.state();
+                if state.gone || !state.suspending {
+                    return;
                 }
-            }
-            if changes.changed().await.is_err() {
+                if state.in_flight == 0 && !state.suspend_close_sent {
+                    state.suspend_close_sent = true;
+                    // Under the lock, so its place before or after a resume
+                    // is the order the lock gave them.
+                    let _ = self.commands.send(Command::Suspend);
+                }
+                state.suspend_close_sent
+            };
+            if closing {
                 break;
             }
+            if changes.changed().await.is_err() {
+                return;
+            }
         }
-        self.close_for_suspend();
         loop {
             {
                 let state = self.state();
@@ -1582,8 +1646,8 @@ impl MachineLink {
     }
 
     /// Takes the connection for one write the core doesn't resend, counted
-    /// until its guard drops so `suspend` waits for its answer. A suspend
-    /// already waiting starts no more.
+    /// until its guard drops so `suspend` waits for it. A suspend whose
+    /// close is already ordered starts no more.
     pub(crate) fn daemon_for_write(
         self: &Arc<Self>,
         id: &str,
@@ -1594,7 +1658,7 @@ impl MachineLink {
                 machine: id.to_owned(),
             });
         }
-        if state.suspending {
+        if state.suspend_close_sent {
             return Err(ClientError::NotConnected {
                 machine: id.to_owned(),
             });
@@ -1776,7 +1840,8 @@ impl MachineLink {
     }
 
     /// Follows an open `session` again, from `cursor`, as the app asked
-    /// before. One that fails is forgotten, and the app told why. One whose
+    /// before. One that fails stays wanted, as it did in the app, and the
+    /// next connection tries it again; the app is told why. One whose
     /// connection closed first is attached again by the next.
     async fn reattach(
         self: &Arc<Self>,
@@ -1793,8 +1858,25 @@ impl MachineLink {
             return;
         };
         if error != ClientError::Closed {
-            let message = error.to_string();
-            self.close(inner, session, Some(DetachReason::Failed { message }));
+            self.report_detach(
+                session,
+                DetachReason::Failed {
+                    message: error.to_string(),
+                },
+            );
+        }
+    }
+
+    /// Tells the app `session` couldn't attach, while keeping it wanted for
+    /// the next connection.
+    fn report_detach(&self, session: &str, reason: DetachReason) {
+        let state = self.state();
+        if state.sessions.contains_key(session) {
+            state.events.send(ClientEvent::SessionDetached {
+                machine: self.id.clone(),
+                session: session.to_owned(),
+                reason,
+            });
         }
     }
 

@@ -122,7 +122,7 @@ pub enum DetachReason {
     /// It was deleted, as from rho's terminal UI.
     Deleted,
     /// Attaching it again, after it fell behind or a reconnect, failed;
-    /// [`crate::Client::attach`] may try once more.
+    /// the next connection tries it once more.
     Failed {
         /// Why, in rho's words.
         message: String,

@@ -1413,6 +1413,7 @@ fn an_offline_attach_follows_on_connect() {
         .expect("a valid machine");
     block_on(async {
         connected(&client).await;
+        client.begin_suspend();
         client.suspend().await;
         until(&client, "suspended", |event| match event {
             ClientEvent::Connection {
@@ -1434,6 +1435,65 @@ fn an_offline_attach_follows_on_connect() {
         let (resume, _) = replaced(&client, "old").await;
         assert_eq!(resume, Resume::Reset, "the first attach replays whole");
         assert_eq!(machine.fake.attaches("old"), 1);
+    });
+}
+
+/// A reattach the daemon refuses keeps the session wanted, as the app's
+/// reconnect loop did: the next connection tries it again, and one there
+/// then follows it.
+#[test]
+fn a_failed_reattach_stays_wanted_for_the_next_connection() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.begin_suspend();
+        client.suspend().await;
+        until(&client, "suspended", |event| match event {
+            ClientEvent::Connection {
+                state: ConnectionState::Suspended,
+                ..
+            } => Some(()),
+            _ => None,
+        })
+        .await;
+        client
+            .attach("devbox", "ghost")
+            .await
+            .expect("an offline session stays wanted");
+
+        client.resume_now();
+        connected(&client).await;
+        until(&client, "the failed reattach", |event| match event {
+            ClientEvent::SessionDetached {
+                session,
+                reason: DetachReason::Failed { .. },
+                ..
+            } if session == "ghost" => Some(()),
+            _ => None,
+        })
+        .await;
+        assert!(
+            client.timeline("devbox", "ghost").is_ok(),
+            "the session stayed wanted"
+        );
+
+        machine
+            .fake
+            .save_session("ghost", Path::new("/"), "a ghost");
+        client.begin_suspend();
+        client.suspend().await;
+        client.resume_now();
+        connected(&client).await;
+        replaced(&client, "ghost").await;
+        assert_eq!(
+            machine.fake.attaches("ghost"),
+            1,
+            "the next connection tried it again"
+        );
     });
 }
 
@@ -1566,6 +1626,57 @@ fn suspend_now_cuts_an_in_flight_prompt() {
     });
 }
 
+/// A send to a session nothing follows is tried once only: nothing local
+/// owns it whose end could cancel a retry, so a cut doesn't leave one
+/// running for later connections.
+#[test]
+fn a_loose_send_cut_mid_send_is_not_retried() {
+    let machine = Machine1::start(Script::default());
+    let client = Arc::new(Client::new());
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        machine.fake.hold(Answers::Prompts);
+        let sending = {
+            let client = Arc::clone(&client);
+            std::thread::spawn(move || {
+                block_on(client.prompt(
+                    "devbox",
+                    "old",
+                    "list files",
+                    Vec::new(),
+                    &PromptKey::new(),
+                ))
+            })
+        };
+        until_fact("the prompt is held", || {
+            machine.fake.waiting(Answers::Prompts) == 1
+        })
+        .await;
+
+        client.suspend_now();
+        until(&client, "suspended", |event| match event {
+            ClientEvent::Connection {
+                state: ConnectionState::Suspended,
+                ..
+            } => Some(()),
+            _ => None,
+        })
+        .await;
+        client.resume_now();
+        connected(&client).await;
+        until_fact("the loose send ends", || sending.is_finished()).await;
+        let result = sending.join().expect("the prompt thread");
+        assert!(
+            matches!(result, Err(ClientError::Closed)),
+            "the cut send ended rather than retry: {result:?}"
+        );
+        machine.fake.release(Answers::Prompts);
+    });
+}
+
 /// `suspend` waits while a prompt's answer is on its way: the connection
 /// stays up until the prompt is acked, then closes.
 #[test]
@@ -1598,6 +1709,7 @@ fn suspend_waits_for_an_in_flight_prompt() {
         })
         .await;
 
+        client.begin_suspend();
         let mut suspend = Box::pin(client.suspend());
         assert!(
             suspend.as_mut().now_or_never().is_none(),
@@ -1660,6 +1772,7 @@ fn a_resume_before_suspend_closes_keeps_the_connection() {
         })
         .await;
 
+        client.begin_suspend();
         let mut suspend = Box::pin(client.suspend());
         assert!(
             suspend.as_mut().now_or_never().is_none(),
@@ -1678,6 +1791,33 @@ fn a_resume_before_suspend_closes_keeps_the_connection() {
             1,
             "the connection stayed up rather than dial again"
         );
+    });
+}
+
+/// A resume after `begin_suspend` but before the suspend future first runs
+/// wins: the future only observes the cancelled hold, rather than starting
+/// it again in the foreground.
+#[test]
+fn a_resume_before_suspend_first_runs_cancels_it() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        replaced(&client, "old").await;
+
+        client.begin_suspend();
+        client.resume_now();
+        within("the cancelled suspend", client.suspend()).await;
+        assert_eq!(
+            machine.fake.attaches("old"),
+            1,
+            "the connection stayed up rather than close and dial again"
+        );
+        assert_eq!(machine.fake.followers("old"), 1, "the attach stayed up");
     });
 }
 
@@ -1888,6 +2028,7 @@ fn resume_now_redials_and_reattaches() {
         replaced(&client, "old").await;
         let lists = machine.fake.job_lists();
 
+        client.begin_suspend();
         client.suspend().await;
         until(&client, "suspended", |event| match event {
             ClientEvent::Connection {
@@ -2265,10 +2406,8 @@ fn a_failed_reattach_says_so() {
 
         machine.fake.hold(Answers::Attaches);
         machine.fake.fall_behind(&SessionId::from("old"));
-        within("the reattach", async {
-            while machine.fake.waiting(Answers::Attaches) == 0 {
-                smol::Timer::after(Duration::from_millis(10)).await;
-            }
+        until_fact("the reattach", || {
+            machine.fake.waiting(Answers::Attaches) != 0
         })
         .await;
         let other = machine.other_client().await;
@@ -2291,11 +2430,9 @@ fn a_failed_reattach_says_so() {
             matches!(&reason, DetachReason::Failed { message } if !message.is_empty()),
             "{reason:?}"
         );
-        assert_eq!(
-            client.timeline("devbox", "old"),
-            Err(ClientError::NotAttached {
-                session: "old".to_owned()
-            })
+        assert!(
+            client.timeline("devbox", "old").is_ok(),
+            "old stays wanted for the next connection"
         );
     });
 }
@@ -3371,6 +3508,7 @@ fn a_worktree_session_is_named_by_its_project() {
         // Each connection asks again, as the desktop does.
         let origin = "git@github.com:owner/renamed.git";
         git(&project, &["remote", "add", "origin", origin]);
+        client.begin_suspend();
         client.suspend().await;
         client.resume_now();
         listed(&client, "named by its origin now", named("renamed")).await;

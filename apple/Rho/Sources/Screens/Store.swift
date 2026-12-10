@@ -534,6 +534,10 @@ final class Store {
         attachments: [OutgoingAttachment] = []
     ) async throws -> SessionKey {
         guard let client else { return SessionKey(machine: machine, id: "new") }
+        // One logical write across the open, attach and first prompt: a
+        // suspend holds the connection until the start is on its way.
+        let write = try client.holdWrite(machine: machine)
+        defer { withExtendedLifetime(write) {} }
         let opened = switch opening {
         case let .session(new): try await client.openSession(machine: machine, new: new)
         case let .lead(projects): try await client.openLead(machine: machine, projects: projects, firstPrompt: prompt)
