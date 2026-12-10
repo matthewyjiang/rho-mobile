@@ -69,16 +69,32 @@ jobs:
   # The Swift bindings end to end: the XCFramework with the test hooks, the
   # app's XCTest in the Simulator, where the real Client reaches rho-ui-core's
   # fake daemon and bridge in the test's process, and its UI tests, where
-  # the ordinary app pairs with them in the runner's process. Xcode 27.0,
-  # as on the Mac this was built on; the image's simulators are iOS 27.x,
-  # where the app's iOS 26 deployment target runs.
+  # the ordinary app pairs with them in the runner's process. One leg runs
+  # them on the newest iOS; the deployment target's iOS 26 leg runs on the
+  # macos-26 image, whose Xcode 26.6 carries the iOS 26.5 simulator.
   apple:
-    name: Swift bindings (XCTest)
-    runs-on: xcode-27
+    name: ${{ matrix.check-name }}
+    runs-on: ${{ matrix.runs-on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The first leg keeps the check name this job has had: a ruleset or
+          # branch protection outside the repository may require it.
+          - check-name: Swift bindings (XCTest)
+            runs-on: xcode-27
+            developer-dir: /Applications/Xcode_27.app/Contents/Developer
+            ios-version: "27.0"
+            runtime-identifier: com.apple.CoreSimulator.SimRuntime.iOS-27-0
+          - check-name: Swift bindings (XCTest, iOS 26)
+            runs-on: macos-26
+            developer-dir: /Applications/Xcode_26.6.app/Contents/Developer
+            ios-version: "26.5"
+            runtime-identifier: com.apple.CoreSimulator.SimRuntime.iOS-26-5
     # A slow runner's build, first launch and UI tests use most of 45 minutes.
     timeout-minutes: 60
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+      DEVELOPER_DIR: ${{ matrix.developer-dir }}
     steps:
       - uses: actions/checkout@v7
       # The Simulator runtimes the tests don't use, deleted before any other
@@ -92,7 +108,7 @@ jobs:
         run: |
           xcrun simctl runtime list -j | python3 -c "import json, sys
           for id, r in json.load(sys.stdin).items():
-              if r['state'] == 'Ready' and r['runtimeIdentifier'] != 'com.apple.CoreSimulator.SimRuntime.iOS-27-0':
+              if r['state'] == 'Ready' and r['runtimeIdentifier'] != '${{ matrix.runtime-identifier }}':
                   print(id)" |
             while read -r id; do xcrun simctl runtime delete "$id"; done
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
@@ -107,7 +123,7 @@ jobs:
         run: ./scripts/build-xcframework.sh --test-support
       - name: Find the Simulator
         run: |
-          udid=$(xcrun simctl list devices 'iOS 27.0' -j | python3 -c "import json, sys
+          udid=$(xcrun simctl list devices 'iOS ${{ matrix.ios-version }}' -j | python3 -c "import json, sys
           d = json.load(sys.stdin)['devices']
           print(next(x['udid'] for r in d.values() for x in r if x['name'] == 'iPhone 17' and x.get('isAvailable')))") ||
             { xcrun simctl list devices available; exit 1; }
@@ -149,7 +165,7 @@ jobs:
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: Rho.xcresult-${{ github.run_attempt }}
+          name: Rho.xcresult-ios-${{ matrix.ios-version }}-${{ github.run_attempt }}
           # The bundle's folder, which Xcode opens, not its contents, and
           # CoreSimulator's log, for a failure before the tests began.
           path: |
