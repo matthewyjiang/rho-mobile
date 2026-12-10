@@ -1953,7 +1953,7 @@ dependencies = [
 [[package]]
 name = "rho-ui-core"
 version = "0.14.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#02a51eb4d404c9ae16d79f6dfd544f95f0b115a6"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#671bdd345b271b69783086af37d5af3332808327"
 dependencies = [
  "base64 0.22.1",
  "bytes",
