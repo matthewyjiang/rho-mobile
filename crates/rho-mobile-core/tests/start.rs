@@ -93,14 +93,20 @@ impl Machine {
         client
     }
 
-    /// The model session `id` runs on, as another client attaching to it
-    /// reads it.
-    async fn model(&self, id: &str) -> ModelRef {
+    /// Another client of the daemon, as rho's terminal UI is.
+    async fn other_client(&self) -> Daemon {
         let target =
             BridgeTarget::with_token(self.bridge.address(), TOKEN.parse().expect("a token"));
         let (daemon, _events) = Daemon::connect_running(DaemonTarget::Bridge(target))
             .await
-            .expect("another client connects");
+            .expect("the other client connects");
+        daemon
+    }
+
+    /// The model session `id` runs on, as another client attaching to it
+    /// reads it.
+    async fn model(&self, id: &str) -> ModelRef {
+        let daemon = self.other_client().await;
         let mut session = Session::new(SessionId::from(id));
         let attached = daemon
             .attach(session.id(), None)
@@ -426,8 +432,8 @@ fn a_suspend_during_a_start_waits_for_its_first_prompt() {
 }
 
 /// A start cut after its attach, before its first prompt is answered,
-/// ends that prompt once the restarted daemon no longer has the unsaved
-/// session, rather than waiting on every later attach.
+/// ends that prompt once the unsaved session is gone, rather than waiting
+/// on every later attach.
 #[test]
 fn a_start_cut_before_its_first_prompt_ends_it() {
     let machine = Machine::start();
@@ -462,11 +468,19 @@ fn a_start_cut_before_its_first_prompt_ends_it() {
             machine.fake.waiting(Answers::Prompts) == 1
         })
         .await;
-        machine.fake.restart();
-        assert!(
-            !machine.fake.has_session(&id),
-            "the restart discarded the unsaved session"
-        );
+        client.suspend_now();
+        until_fact("the cut attach is gone", || {
+            machine.fake.followers(&id) == 0
+        })
+        .await;
+        machine
+            .other_client()
+            .await
+            .delete_session(&SessionId::from(id.as_str()))
+            .await
+            .expect("the unsaved session is discarded");
+        assert!(!machine.fake.has_session(&id));
+        client.resume_now();
 
         within("the cut first prompt", async {
             while !prompting.is_finished() {
