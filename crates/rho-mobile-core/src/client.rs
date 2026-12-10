@@ -311,23 +311,43 @@ impl Client {
         session: &str,
         to: SessionMove,
     ) -> Result<(), ClientError> {
-        // Its own machine is connected, before the list shows the move.
-        self.inner.machine(machine)?.daemon(machine)?;
-        let marks = {
+        // Every machine's write is counted before the first begins, so a
+        // suspend can't fall between one family's marks.
+        let writes = {
             let mut machines = lock(&self.inner.machines);
-            let connected: Vec<String> = (machines.entries.iter())
-                .filter(|(id, entry)| entry.link.daemon(id).is_ok())
-                .map(|(id, _)| id.clone())
-                .collect();
+            let mut available = HashMap::new();
+            for (id, entry) in &machines.entries {
+                if let Ok((daemon, write)) = entry.link.daemon_for_write(id) {
+                    available.insert(id.clone(), (Arc::clone(&entry.link), daemon, write));
+                }
+            }
+            if !machines.entries.contains_key(machine) {
+                return Err(ClientError::UnknownMachine {
+                    machine: machine.to_owned(),
+                });
+            }
+            if !available.contains_key(machine) {
+                return Err(ClientError::NotConnected {
+                    machine: machine.to_owned(),
+                });
+            }
             let marks = machines.sessions.mark(machine, session, to, |machine| {
-                connected.iter().any(|id| id == machine)
+                available.contains_key(machine)
             });
             machines.emit_list();
             marks
+                .into_iter()
+                .filter_map(|(machine, marks)| {
+                    available
+                        .remove(&machine)
+                        .map(|(link, daemon, write)| (link, daemon, write, marks))
+                })
+                .collect::<Vec<_>>()
         };
         let mut marked = Ok(());
-        for (machine, marks) in marks {
-            let on = self.inner.mark_on(&machine, marks).await;
+        for (link, daemon, write, marks) in writes {
+            let on = self.inner.mark_on(&link, &daemon, marks).await;
+            drop(write);
             marked = marked.and(on);
         }
         marked
@@ -367,10 +387,11 @@ impl Client {
         self.inner.emit_seen(machines, seen);
     }
 
-    /// Dials every machine again at once, as the app does when it comes to
-    /// the foreground: each connection that gets through attaches the open
-    /// sessions again from their cursors, then reads the session list
-    /// afresh. A machine whose connecting failed is tried again too.
+    /// Dials every machine whose connection closed or failed, as the app
+    /// does when it comes to the foreground: each connection that gets
+    /// through attaches the open sessions again from their cursors, then
+    /// reads the session list afresh. One a suspend had yet to close stays
+    /// up, its sends going on.
     pub fn resume_now(&self) {
         for machine in self.inner.machines() {
             machine.resume_now();
@@ -441,7 +462,9 @@ impl Client {
     /// If the daemon refuses; the session is forgotten here anyway.
     pub async fn detach(&self, machine: &str, session: &str) -> Result<(), ClientError> {
         let link = self.inner.machine(machine)?;
-        link.close(&self.inner, session, None);
+        if !link.close(&self.inner, session, None) {
+            return Ok(());
+        }
         let Ok(daemon) = link.daemon(machine) else {
             return Ok(());
         };
@@ -511,13 +534,20 @@ impl Client {
                 async move {
                     if with_attachments {
                         if let Some(message) = self.attachments_refused(machine, session) {
-                            return Ok(Err(ClientError::Unsupported { message }));
+                            return Ok(SendOutcome::Refused(ClientError::Unsupported { message }));
                         }
                     }
-                    daemon.prompt(&id, &prompt, &key).await.map(Ok)
+                    daemon
+                        .prompt(&id, &prompt, &key)
+                        .await
+                        .map(SendOutcome::Sent)
                 }
             })
-            .await??;
+            .await?;
+        let turn = match turn {
+            SendOutcome::Sent(turn) => turn,
+            SendOutcome::Refused(error) => return Err(error),
+        };
         link.change_open(&self.inner, session, |open| open.session.turn_began(&turn));
         // A session's first prompt saves it, and a turn that starts and
         // ends between two job reads changes no work under way: listed
@@ -565,18 +595,22 @@ impl Client {
                 async move {
                     if with_attachments {
                         if let Some(message) = self.attachments_refused(machine, session) {
-                            return Ok(Err(ClientError::Unsupported { message }));
+                            return Ok(SendOutcome::Refused(ClientError::Unsupported { message }));
                         }
                         if !daemon.info().steers_with_attachments() {
-                            return Ok(Err(ClientError::Unsupported {
+                            return Ok(SendOutcome::Refused(ClientError::Unsupported {
                                 message: "this daemon steers with text alone".to_owned(),
                             }));
                         }
                     }
-                    daemon.steer(&id, &prompt).await.map(Ok)
+                    daemon.steer(&id, &prompt).await.map(SendOutcome::Sent)
                 }
             })
-            .await??;
+            .await?;
+        let sent = match sent {
+            SendOutcome::Sent(sent) => sent,
+            SendOutcome::Refused(error) => return Err(error),
+        };
         if let Some(open) = link.state().sessions.get_mut(session) {
             open.session.steer_sent(sent, prompt);
         }
@@ -980,12 +1014,11 @@ impl Inner {
     /// rho-ui's desktop does whatever the marks came to.
     async fn mark_on(
         &self,
-        machine: &str,
+        link: &Arc<MachineLink>,
+        daemon: &Daemon,
         marks: Vec<(SessionId, NewSessionMark)>,
     ) -> Result<(), ClientError> {
-        let link = self.machine(machine)?;
         let marked = async {
-            let (daemon, _write) = link.daemon_for_write(machine)?;
             for (id, mark) in marks {
                 daemon.mark_session(&id, mark).await?;
             }
@@ -1133,6 +1166,13 @@ enum SendAttempt {
     Retry,
 }
 
+/// What one try of a prompt or steer came to: sent to its daemon, or
+/// refused before it went, which a reconnect doesn't change.
+enum SendOutcome<T> {
+    Sent(T),
+    Refused(ClientError),
+}
+
 /// Whether the session is followed, so letting it go ends the send and a
 /// retry waits for its attach. One not followed is only sent to its daemon,
 /// as a steer of a session no screen shows is.
@@ -1189,6 +1229,9 @@ struct LinkState {
     /// A suspend is waiting for the sends under way before closing: none
     /// starts until the app resumes.
     suspending: bool,
+    /// The close a suspend ordered is on its way to the connection's loop.
+    /// A resume before then leaves a connection still up alone.
+    suspend_close_sent: bool,
     /// How many daemon writes wait on their daemon's answer. One waiting
     /// for the next connection isn't on its way.
     in_flight: usize,
@@ -1204,6 +1247,7 @@ impl LinkState {
             daemon: None,
             sessions: BTreeMap::new(),
             suspending: false,
+            suspend_close_sent: false,
             in_flight: 0,
         }
     }
@@ -1377,14 +1421,24 @@ impl MachineLink {
         }
     }
 
-    /// Lets sends start again, and dials the machine now.
+    /// Lets sends start again, and dials the machine now if its connection
+    /// is closed or closing. One a suspend had yet to close stays up.
     fn resume_now(&self) {
-        {
+        let dial = {
             let mut state = self.state();
             state.suspending = false;
-        }
+            let close_sent = state.suspend_close_sent;
+            state.suspend_close_sent = false;
+            close_sent
+                || matches!(
+                    state.connection,
+                    Some(ConnectionState::Suspended | ConnectionState::Failed { .. })
+                )
+        };
         self.touch();
-        let _ = self.commands.send(Command::ResumeNow);
+        if dial {
+            let _ = self.commands.send(Command::ResumeNow);
+        }
     }
 
     /// Stops new sends for a suspend. Returns false when the machine is
@@ -1400,11 +1454,24 @@ impl MachineLink {
         true
     }
 
+    /// Orders the connection closed for a suspend, unless a resume already
+    /// cancelled it. The order and a resume agree under the state lock.
+    fn close_for_suspend(&self) {
+        let mut state = self.state();
+        if state.gone || !state.suspending {
+            return;
+        }
+        state.suspend_close_sent = true;
+        // Under the lock, so its place before or after a resume is the
+        // order the lock gave them.
+        let _ = self.commands.send(Command::Suspend);
+    }
+
     /// Closes the connection now, with whatever is on its way. Its sends go
     /// again once the app resumes.
     fn suspend_now(&self) {
         if self.begin_suspend() {
-            let _ = self.commands.send(Command::Suspend);
+            self.close_for_suspend();
         }
     }
 
@@ -1427,13 +1494,7 @@ impl MachineLink {
                 break;
             }
         }
-        {
-            let state = self.state();
-            if state.gone || !state.suspending {
-                return;
-            }
-            let _ = self.commands.send(Command::Suspend);
-        }
+        self.close_for_suspend();
         loop {
             {
                 let state = self.state();
@@ -1472,10 +1533,11 @@ impl MachineLink {
 
     /// Stops following `session`, and tells the app why with `reason` if
     /// it was open: its row shows what the daemon's jobs say again.
-    fn close(self: &Arc<Self>, inner: &Inner, session: &str, reason: Option<DetachReason>) {
+    /// Returns whether it was open.
+    fn close(self: &Arc<Self>, inner: &Inner, session: &str, reason: Option<DetachReason>) -> bool {
         let mut state = self.state();
         if state.sessions.remove(session).is_none() {
-            return;
+            return false;
         }
         if let Some(reason) = reason {
             state.events.send(ClientEvent::SessionDetached {
@@ -1487,6 +1549,7 @@ impl MachineLink {
         drop(state);
         self.touch();
         inner.unfeed(self, [session]);
+        true
     }
 
     /// Has the machine, once removed, tell the app nothing more: a

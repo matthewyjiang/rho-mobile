@@ -1628,6 +1628,59 @@ fn suspend_waits_for_an_in_flight_prompt() {
     });
 }
 
+/// Resuming while `suspend` still waits for a send leaves the connection
+/// up: only one already closing is dialed again.
+#[test]
+fn a_resume_before_suspend_closes_keeps_the_connection() {
+    let machine = Machine1::start(Script::default());
+    let client = Arc::new(Client::new());
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        replaced(&client, "old").await;
+
+        machine.fake.hold(Answers::Prompts);
+        let sending = {
+            let client = Arc::clone(&client);
+            std::thread::spawn(move || {
+                block_on(client.prompt(
+                    "devbox",
+                    "old",
+                    "list files",
+                    Vec::new(),
+                    &PromptKey::new(),
+                ))
+            })
+        };
+        until_fact("the prompt is held", || {
+            machine.fake.waiting(Answers::Prompts) == 1
+        })
+        .await;
+
+        let mut suspend = Box::pin(client.suspend());
+        assert!(
+            suspend.as_mut().now_or_never().is_none(),
+            "suspend returned before the prompt was acked"
+        );
+        client.resume_now();
+        within("the cancelled suspend", suspend).await;
+        machine.fake.release(Answers::Prompts);
+        until_fact("the prompt answers", || sending.is_finished()).await;
+        sending
+            .join()
+            .expect("the prompt thread")
+            .expect("the prompt answers");
+        assert_eq!(
+            machine.fake.attaches("old"),
+            1,
+            "the connection stayed up rather than dial again"
+        );
+    });
+}
+
 /// Letting a session go ends a send still waiting for its daemon, rather
 /// than leaving it to resend after a reconnect.
 #[test]

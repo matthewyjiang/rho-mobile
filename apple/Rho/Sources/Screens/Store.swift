@@ -70,8 +70,7 @@ final class Store {
     /// The app's client; none for the mockups, whose fixtures stand still
     /// but for the answers to their requests (`answer`).
     @ObservationIgnored private var client: Client?
-    /// The sessions the screens show, each followed while its machine is
-    /// connected.
+    /// The sessions the screens show, which the client follows.
     @ObservationIgnored private var watched: Set<SessionKey> = []
     /// The sessions `start` follows on their way to the screen that will
     /// show them, which no screen of the stack names yet.
@@ -468,8 +467,8 @@ final class Store {
 
     /// Sends `text` and its attachments to session `key`: a steer while
     /// its turn runs, else a prompt, which returns once its turn began. The
-    /// client sends one again after a cut, until the daemon acks it or the
-    /// session leaves the stack.
+    /// client sends one again after a cut, until the daemon acks it, the
+    /// machine fails, or the session leaves the stack.
     func send(_ text: String, attachments: [OutgoingAttachment] = [], to key: SessionKey) async throws {
         guard let client else { return }
         if timelines[key]?.state.runningTurn != nil {
