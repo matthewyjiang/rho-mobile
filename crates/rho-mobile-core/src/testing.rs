@@ -92,6 +92,15 @@ impl FakeMachine {
         u64::try_from(self.daemon.prompts(session)).unwrap_or(u64::MAX)
     }
 
+    /// The text of each steer session `session` received, oldest first.
+    pub fn steer_texts(&self, session: &str) -> Vec<String> {
+        self.daemon
+            .steers(session)
+            .iter()
+            .map(|steer| steer.text().to_owned())
+            .collect()
+    }
+
     /// The folder session `session` works in, a worktree's for one in a
     /// new worktree; `None` if the daemon has no such session.
     pub fn cwd(&self, session: &str) -> Option<String> {

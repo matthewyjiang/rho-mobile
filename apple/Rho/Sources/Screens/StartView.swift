@@ -259,8 +259,7 @@ struct StartView: View {
             text: $setup.prompt,
             focus: $composing,
             attachments: attachments,
-            send: .init(title: "Send", enabled: ready, run: start),
-            busy: setup.starting ? "Starting" : nil
+            action: setup.starting ? .busy("Starting") : .send(.init(enabled: ready, run: start))
         )
     }
 

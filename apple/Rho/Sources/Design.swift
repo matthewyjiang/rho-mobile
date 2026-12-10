@@ -186,7 +186,7 @@ enum Pill {
     static let padY = LayoutLength(2)
 }
 
-/// The composer's geometry. Send or Stop is the first customer of the
+/// The composer's geometry. Its one action is the first customer of the
 /// token model: the button's circle sits `cornerInset` from the field's
 /// rounded end, so the circle and the field end are concentric.
 enum ComposerLayout {

@@ -340,7 +340,7 @@ extension MarkKind {
 
     var color: Color {
         switch self {
-        case .needsYou, .cantRestore: .rhoNeedsYou
+        case .needsYou, .cantRestore: .rhoWarning
         case .working, .asking: .rhoBlue
         case .done, .ciPassed, .open: .rhoSuccess
         case .failed, .ciFailing, .closed: .rhoDanger

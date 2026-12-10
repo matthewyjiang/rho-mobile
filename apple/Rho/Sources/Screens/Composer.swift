@@ -3,13 +3,12 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The field a prompt is written in, with its attachments and buttons:
+/// The field a prompt is written in, with its attachments and one action:
 /// the session screen's, and the start sheet's for a session's first
 /// prompt.
 struct Composer: View {
-    /// One of the composer's buttons.
+    /// What the composer's action does when tapped.
     struct Action {
-        let title: String
         let enabled: Bool
         let run: @MainActor () -> Void
     }
@@ -21,21 +20,17 @@ struct Composer: View {
     @Bindable var attachments: ComposerAttachments
     /// Why the session's runtime takes no attachments; nil when it does.
     var attachRefused: String? = nil
-    /// Whether picking is off without a line, as while a steer can take
-    /// text alone.
+    /// Whether picking is off without a line, as while disconnected or a
+    /// steer can take text alone.
     var attachDisabled = false
-    /// Stops the running turn; none while no turn runs.
-    var stop: Action?
-    /// Sends the text; none hides it.
-    var send: Action?
-    /// What is under way in place of Send, as "Sending".
-    var busy: String?
+    /// The one control at the composer's trailing end.
+    let action: ComposerAction
 
     @ScaledLayout(relativeTo: .body) private var layout
 
     private var glyph: CGFloat { layout[ComposerLayout.buttonGlyph] }
 
-    /// The square the last button fills: its circle with the corner inset
+    /// The square the action fills: its circle with the corner inset
     /// around it, never under the hit area. The field's end is rounded by
     /// half of it, so that circle shares its corner's centre: inset alike
     /// from the bottom and the trailing edge, and on one line from the top.
@@ -55,27 +50,17 @@ struct Composer: View {
                     .frame(maxWidth: .infinity, minHeight: end, alignment: .leading)
                     .contentShape(.rect)
                     .onTapGesture { focus.wrappedValue = true }
-                if let stop {
-                    // Last, it fills the end as Send does; before Send or the
-                    // spinner, it is as tall but only as wide as its circle, so
-                    // the field keeps its width at AX sizes.
-                    let last = send == nil && busy == nil
-                    GlyphButton(
-                        title: stop.title, symbol: "stop.circle.fill", tint: .rhoDanger, glyph: glyph,
-                        target: CGSize(width: last ? end : max(Control.hitArea.points, glyph), height: end), action: stop.run
-                    )
-                    .disabled(!stop.enabled)
-                }
-                if let busy {
+                switch action {
+                case let .busy(label):
                     ProgressView()
                         .frame(width: end, height: end)
-                        .accessibilityLabel(busy)
-                } else if let send {
-                    GlyphButton(
-                        title: send.title, symbol: "arrow.up.circle.fill", tint: .accentColor, glyph: glyph,
-                        target: CGSize(width: end, height: end), action: send.run
-                    )
-                    .disabled(!send.enabled)
+                        .accessibilityLabel(label)
+                case let .send(control):
+                    button("Send", control: control, symbol: "arrow.up.circle.fill", tint: .accentColor)
+                case let .steer(control):
+                    button("Steer", control: control, symbol: "arrowshape.turn.up.right.circle.fill", tint: .rhoWarning)
+                case let .stop(control):
+                    button("Stop", control: control, symbol: "stop.circle.fill", tint: .rhoDanger)
                 }
             }
         }
@@ -111,6 +96,15 @@ struct Composer: View {
     /// The end corner concentric with the circular button inside it.
     private var cornerRadius: CGFloat { end * ComposerLayout.endCornerRatio }
 
+    /// The trailing control, filling the end it is concentric with.
+    private func button(_ title: String, control: Action, symbol: String, tint: Color) -> some View {
+        GlyphButton(
+            title: title, symbol: symbol, tint: tint, glyph: glyph,
+            target: CGSize(width: end, height: end), action: control.run
+        )
+        .disabled(!control.enabled)
+    }
+
     private var attachMenu: some View {
         Menu {
             Button("Photos", systemImage: "photo.on.rectangle") { attachments.pickingPhotos = true }
@@ -124,7 +118,7 @@ struct Composer: View {
                 .font(.title3)
                 .foregroundStyle(attachRefused == nil && !attachDisabled ? Color.accentColor : Color(uiColor: .systemGray3))
                 // A secondary leading control keeps its fixed touch width:
-                // scaling it with the end would crowd Stop and Steer out at
+                // scaling it with the end would crowd the action out at
                 // accessibility text sizes.
                 .frame(width: Control.hitArea.points, height: end)
                 .contentShape(.rect)
@@ -156,6 +150,14 @@ struct Composer: View {
                 .padding(.top, layout[Space.paneInset])
         }
     }
+}
+
+/// The composer's one trailing control, by what it does.
+enum ComposerAction {
+    case send(Composer.Action)
+    case steer(Composer.Action)
+    case stop(Composer.Action)
+    case busy(String)
 }
 
 /// One attachment above the field, with a remove control of the platform's

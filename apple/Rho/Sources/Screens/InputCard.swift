@@ -85,7 +85,7 @@ struct InputCard: View {
                     .fontWeight(.semibold)
                     .fixedSize(horizontal: false, vertical: true)
             } icon: {
-                Image(systemName: icon).foregroundStyle(Color.rhoNeedsYou)
+                Image(systemName: icon).foregroundStyle(Color.rhoWarning)
             }
             if let description = input.description, !description.isEmpty {
                 Group {

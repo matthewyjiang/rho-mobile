@@ -211,7 +211,7 @@ private struct EndedIcon: View {
         case .failed:
             Image(systemName: "xmark.circle").foregroundStyle(Color.rhoDanger).accessibilityLabel("Failed")
         case .cancelled:
-            Image(systemName: "nosign").foregroundStyle(Color.rhoNeedsYou).accessibilityLabel("Cancelled")
+            Image(systemName: "nosign").foregroundStyle(Color.rhoWarning).accessibilityLabel("Cancelled")
         }
     }
 }

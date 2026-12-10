@@ -57,14 +57,12 @@ final class SessionUITests: XCTestCase {
         }
     }
 
-    /// The composer's last button sits concentric with its rounded end, as
-    /// Messages draws Send, at the default text size and at AX5:
-    /// - Send, on one line: centred on the field, its circle inset alike
-    ///   from the top, the bottom and the trailing edge; on three lines, at
-    ///   the field's foot, inset as on one.
-    /// - While a turn runs: Stop alone, as Send; with a steer typed, Steer
-    ///   at the end and Stop beside it, centred alike.
-    func testTheComposersButtonSitsConcentricWithItsEnd() {
+    /// The composer shows exactly one action by state, concentric with its
+    /// rounded end as Messages draws Send, at the default text size and at
+    /// AX5: Send before a turn; Stop while one runs with an empty field;
+    /// Steer once a steer is typed, back to Stop when it is cleared; Stop
+    /// again after the steer goes, and Send once Stop ends the turn.
+    func testTheComposerSwitchesOneConcentricAction() {
         executionTimeAllowance = 180 * Double(Self.textSizes.count)
         // The one-line field's height at the size before: each larger size
         // makes it taller, so the size took.
@@ -74,8 +72,9 @@ final class SessionUITests: XCTestCase {
                 let app = follow(fake, textSize: size)
                 let bar = composerBar(app)
                 let field = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
-                compose(app, "move")
-                let sendButton = app.buttons["Send"]
+                let opening = "flaky"
+                compose(app, opening)
+                var sendButton = onlyAction("Send", in: bar, "\(size)")
                 XCTAssertTrue(sendButton.wait(for: \.isEnabled, toEqual: true, timeout: wait), "connected, it sends")
 
                 let line = bar.frame
@@ -84,32 +83,43 @@ final class SessionUITests: XCTestCase {
                 let inset = assertConcentric(sendButton, in: bar, "\(size): Send")
                 keep(app, "composer-one-line-\(size.rawValue)")
 
-                field.typeText("\nwith one object per tally\nand say so")
+                let continuation = "\nwith\nlines"
+                typeText(continuation, into: field)
                 eventually("\(size): three lines") { bar.frame.height > line.height + 1 }
                 let lines = bar.frame
                 XCTAssertEqual(lines.maxX - sendButton.frame.midX, inset, accuracy: 1, "\(size): three lines, the trailing inset")
                 XCTAssertEqual(lines.maxY - sendButton.frame.midY, inset, accuracy: 1, "\(size): three lines, at the foot")
                 keep(app, "composer-three-lines-\(size.rawValue)")
 
-                // Sent, the draft starts a turn that waits for `ls` to be
-                // allowed, as the fake daemon's turn does for any prompt but
-                // its named ones. Once its card shows the keyboard goes,
-                // which the draft and "Sending" went before: Stop is alone.
+                // Sent, "flaky" leaves its turn running behind a provider
+                // retry, long enough to steer and stop it here.
+                erase(continuation.count, from: field, in: app)
+                sendButton = onlyAction("Send", in: bar, "\(size)")
+                XCTAssertTrue(sendButton.wait(for: \.isEnabled, toEqual: true, timeout: wait), "connected, it sends")
                 sendButton.tap()
-                XCTAssertTrue(app.buttons["Allow once"].waitForExistence(timeout: wait), "the card: \(app.debugDescription)")
-                XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: wait), "the keyboard went")
-                let stop = app.buttons["Stop"]
-                XCTAssertTrue(stop.exists, "the turn runs: \(app.debugDescription)")
+                var stop = onlyAction("Stop", in: bar, "\(size)")
                 assertConcentric(stop, in: bar, "\(size): Stop")
                 keep(app, "composer-stop-\(size.rawValue)")
 
-                compose(app, "also")
-                let steer = app.buttons["Steer"]
-                XCTAssertTrue(steer.waitForExistence(timeout: wait), "a steer to send: \(app.debugDescription)")
+                let steering = "wait"
+                compose(app, steering)
+                var steer = onlyAction("Steer", in: bar, "\(size)")
                 assertConcentric(steer, in: bar, "\(size): Steer")
-                XCTAssertEqual(stop.frame.midY, steer.frame.midY, accuracy: 1, "\(size): Stop beside Steer")
-                XCTAssertLessThan(stop.frame.maxX, steer.frame.midX, "\(size): Stop before Steer")
                 keep(app, "composer-steer-\(size.rawValue)")
+
+                erase(steering.count, from: field, in: app)
+                stop = onlyAction("Stop", in: bar, "\(size)")
+                assertConcentric(stop, in: bar, "\(size): cleared, Stop")
+
+                compose(app, steering)
+                steer = onlyAction("Steer", in: bar, "\(size)")
+                XCTAssertTrue(steer.isEnabled, "the steer can go")
+                steer.tap()
+                eventually("the steer reached the daemon") { fake.steerTexts(session: "s1") == [steering] }
+                stop = onlyAction("Stop", in: bar, "\(size)")
+                stop.tap()
+                sendButton = onlyAction("Send", in: bar, "\(size)")
+                XCTAssertFalse(sendButton.isEnabled, "the stopped turn left the field empty")
             }
         }
     }
@@ -123,6 +133,26 @@ final class SessionUITests: XCTestCase {
         let bar = app.descendants(matching: .any).matching(identifier: "Composer bar").firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: wait), "the composer")
         return bar
+    }
+
+    /// The composer's one Send, Stop or Steer, and no other action.
+    private func onlyAction(_ name: String, in bar: XCUIElement, _ what: String) -> XCUIElement {
+        let action = bar.buttons[name]
+        XCTAssertTrue(action.waitForExistence(timeout: wait), "\(what): \(name): \(action)")
+        let actions = bar.buttons.matching(NSPredicate(format: "label == 'Send' OR label == 'Steer' OR label == 'Stop'"))
+        XCTAssertEqual(actions.count, 1, "\(what): one action in the composer")
+        return action
+    }
+
+    /// Deletes `count` characters from the focused field, as the delete key
+    /// does.
+    private func erase(_ count: Int, from field: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(field.wait(for: \.hasKeyboardFocus, toEqual: true, timeout: wait), "the keyboard is in the composer")
+        let delete = app.keyboards.keys["delete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: wait), "the keyboard's delete key")
+        for _ in 0 ..< count {
+            delete.tap()
+        }
     }
 
     /// Asserts `button` sits concentric with the end of a one-line `bar`:
