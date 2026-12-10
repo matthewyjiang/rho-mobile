@@ -88,21 +88,6 @@ impl Default for PromptKey {
     }
 }
 
-/// One logical daemon write held across the requests that make it, as a
-/// session start's open, attach and first prompt. While it is held,
-/// [`Client::suspend`] counts it as on its way, so that operation can finish
-/// before the connection closes. Dropping it ends it.
-#[derive(uniffi::Object)]
-pub struct WriteLease {
-    _write: WriteGuard,
-}
-
-impl fmt::Debug for WriteLease {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("WriteLease").finish_non_exhaustive()
-    }
-}
-
 /// Whether the app is in front, where the person sees what it shows
 /// ([`Client::set_focus`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -424,7 +409,7 @@ impl Client {
     pub fn hold_write(&self, machine: &str) -> Result<WriteLease, ClientError> {
         let link = self.inner.machine(machine)?;
         let (_daemon, write) = link.daemon_for_write(machine)?;
-        Ok(WriteLease { _write: write })
+        Ok(write)
     }
 
     /// Marks every machine as suspending, synchronously, as the app does on
@@ -793,7 +778,7 @@ impl Client {
         self.inner.machine(id)?.daemon(id)
     }
 
-    pub(crate) fn daemon_for_write(&self, id: &str) -> Result<(Daemon, WriteGuard), ClientError> {
+    pub(crate) fn daemon_for_write(&self, id: &str) -> Result<(Daemon, WriteLease), ClientError> {
         self.inner.machine(id)?.daemon_for_write(id)
     }
 
@@ -1229,12 +1214,22 @@ enum SendSession {
     Loose,
 }
 
-/// Counts a daemon write as on its way until it drops, however its request ends.
-pub(crate) struct WriteGuard {
+/// One logical daemon write held across the requests that make it, as a
+/// session start's open, attach and first prompt. While it is held,
+/// [`Client::suspend`] counts it as on its way, so that operation can finish
+/// before the connection closes. Dropping it ends it.
+#[derive(uniffi::Object)]
+pub struct WriteLease {
     link: Arc<MachineLink>,
 }
 
-impl Drop for WriteGuard {
+impl fmt::Debug for WriteLease {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WriteLease").finish_non_exhaustive()
+    }
+}
+
+impl Drop for WriteLease {
     fn drop(&mut self) {
         let mut state = self.link.state();
         state.in_flight = state.in_flight.saturating_sub(1);
@@ -1358,7 +1353,7 @@ impl MachineLink {
         session: &str,
         followed: SendSession,
         changes: &mut watch::Receiver<u64>,
-    ) -> Result<(Daemon, WriteGuard), ClientError> {
+    ) -> Result<(Daemon, WriteLease), ClientError> {
         loop {
             {
                 let mut state = self.state();
@@ -1385,7 +1380,7 @@ impl MachineLink {
                             self.touch();
                             return Ok((
                                 daemon,
-                                WriteGuard {
+                                WriteLease {
                                     link: Arc::clone(self),
                                 },
                             ));
@@ -1510,6 +1505,16 @@ impl MachineLink {
         true
     }
 
+    /// Orders the connection closed while the state lock orders it against
+    /// a resume. Sending once is enough: more closes change nothing.
+    fn close_locked(&self, state: &mut LinkState) {
+        if state.suspend_close_sent {
+            return;
+        }
+        state.suspend_close_sent = true;
+        let _ = self.commands.send(Command::Suspend);
+    }
+
     /// Orders the connection closed for a suspend, unless a resume already
     /// cancelled it. The order and a resume agree under the state lock.
     fn close_for_suspend(&self) {
@@ -1517,10 +1522,7 @@ impl MachineLink {
         if state.gone || !state.suspending {
             return;
         }
-        state.suspend_close_sent = true;
-        // Under the lock, so its place before or after a resume is the
-        // order the lock gave them.
-        let _ = self.commands.send(Command::Suspend);
+        self.close_locked(&mut state);
     }
 
     /// Closes the connection now, with whatever is on its way. Its sends go
@@ -1544,11 +1546,8 @@ impl MachineLink {
                 if state.gone || !state.suspending {
                     return;
                 }
-                if state.in_flight == 0 && !state.suspend_close_sent {
-                    state.suspend_close_sent = true;
-                    // Under the lock, so its place before or after a resume
-                    // is the order the lock gave them.
-                    let _ = self.commands.send(Command::Suspend);
+                if state.in_flight == 0 {
+                    self.close_locked(&mut state);
                 }
                 state.suspend_close_sent
             };
@@ -1651,7 +1650,7 @@ impl MachineLink {
     pub(crate) fn daemon_for_write(
         self: &Arc<Self>,
         id: &str,
-    ) -> Result<(Daemon, WriteGuard), ClientError> {
+    ) -> Result<(Daemon, WriteLease), ClientError> {
         let mut state = self.state();
         if state.gone {
             return Err(ClientError::UnknownMachine {
@@ -1673,7 +1672,7 @@ impl MachineLink {
         self.touch();
         Ok((
             daemon,
-            WriteGuard {
+            WriteLease {
                 link: Arc::clone(self),
             },
         ))
