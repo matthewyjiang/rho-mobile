@@ -38,6 +38,70 @@ pub struct SessionTimeline {
     pub inputs: Vec<InputPrompt>,
     /// Its turn's state, with the turn that runs, if one does.
     pub state: TurnState,
+    /// What the person can send it, and who runs it.
+    pub composing: Composing,
+}
+
+/// Who writes a session, and who runs it, as rho-ui's desktop shows a
+/// subagent's session (`session_view/subagent.rs`): while its run writes
+/// it, no composer, but a line naming the agent, its model and how full
+/// its context is, and that it takes a message once its run ends, if rho
+/// can continue it; after, the composer again, if it can.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Composing {
+    /// Who writes it, and so what the person can send it.
+    pub writer: SessionWriter,
+    /// The agent it runs as, as the session says it, `default` included:
+    /// the desktop's line leaves `default` unnamed, and its composer's
+    /// hint names it.
+    pub agent: Option<String>,
+    /// Its model's name, as its options give it, once they arrive.
+    pub model: Option<String>,
+    /// Its reasoning level's name, unless its runtime sets its own.
+    pub reasoning: Option<String>,
+    /// How full its context is, once its runtime reports it.
+    pub context: Option<ContextUse>,
+}
+
+/// Who writes a session, as rho-ui's desktop tells it
+/// (`session_view/subagent.rs` `Writer`), which says what the person can
+/// send it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SessionWriter {
+    /// The person: the client attaches to it, and it takes a prompt, a
+    /// steer and the rest as [`TurnState`] says. Any session but a
+    /// subagent's, and a subagent's once the person's prompt attached it.
+    Person,
+    /// A subagent's run: the client observes it. Offer no composer, as
+    /// the desktop doesn't: it takes no steer, answer or stop, and a
+    /// prompt only in the moment its run may have just ended.
+    Run {
+        /// Whether rho continues it once its run ended, so it takes a
+        /// prompt then: the desktop says "Message it once its run ends",
+        /// unless `kept`.
+        continuable: bool,
+        /// Whether the person's prompt was refused as busy, until that run
+        /// ends: a run its parent started writes it, as the parent follows
+        /// it up. The
+        /// desktop keeps the prompt for once that run ended
+        /// (`render_kept`); the prompt's error says so here.
+        kept: bool,
+    },
+    /// No one: a subagent's run ended. Observed, it takes a prompt alone,
+    /// which attaches it first, and only if rho continues it.
+    Ended {
+        /// Whether rho continues it, so it takes a prompt.
+        continuable: bool,
+    },
+}
+
+/// How much of a session's context is in use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ContextUse {
+    /// Tokens in use.
+    pub used: u64,
+    /// The model's context window, in tokens, when known.
+    pub size: Option<u64>,
 }
 
 /// Where a tool call is in its life.

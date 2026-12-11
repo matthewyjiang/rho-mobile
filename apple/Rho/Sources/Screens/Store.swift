@@ -180,6 +180,8 @@ final class Store {
             // A turn that ended may have written the files its pictures
             // name.
             if state.runningTurn == nil { pictures.retryUnread(in: key) }
+        case let .composingChanged(machine, session, composing):
+            timelines[SessionKey(machine: machine, id: session)]?.composing = composing
         case let .inputAsked(machine, session, input):
             timelines[SessionKey(machine: machine, id: session)]?.inputs.append(input)
         case let .inputResolved(machine, session, input):

@@ -9,7 +9,7 @@ use rho_ui_core::{
 use crate::{
     session_list::SessionListing,
     snapshot::InputPrompt,
-    timeline::{SessionTimeline, TimelineChange, TurnState},
+    timeline::{Composing, SessionTimeline, TimelineChange, TurnState},
 };
 
 /// Something that changed, for the app to show.
@@ -70,6 +70,16 @@ pub enum ClientEvent {
         session: String,
         /// Its state now.
         state: TurnState,
+    },
+    /// What the person can send an attached or observed session changed,
+    /// or who runs it: its run ended, its model or context changed.
+    ComposingChanged {
+        /// The machine.
+        machine: String,
+        /// The session.
+        session: String,
+        /// What it is now.
+        composing: Composing,
     },
     /// An attached session's turn asks a person something.
     InputAsked {

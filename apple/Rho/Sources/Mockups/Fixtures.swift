@@ -386,7 +386,8 @@ extension Fixtures {
         case let (.needsYou, turn?): .needsYou(turn: turn)
         default: .idle
         }
-        return SessionTimeline(rows: rows, turns: turns, inputs: inputs, state: state)
+        let composing = Composing(writer: .person, agent: nil, model: nil, reasoning: nil, context: nil)
+        return SessionTimeline(rows: rows, turns: turns, inputs: inputs, state: state, composing: composing)
     }
 
     /// `rows` with the entries they would start at: one per message, and

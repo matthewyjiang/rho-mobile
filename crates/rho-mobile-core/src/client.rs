@@ -36,7 +36,7 @@ use crate::{
         SessionMove, Sessions,
     },
     snapshot::InputPrompt,
-    timeline::{SessionTimeline, TurnState},
+    timeline::{Composing, ContextUse, SessionTimeline, SessionWriter, TurnState},
     transcript::Transcript,
 };
 
@@ -467,23 +467,23 @@ impl Client {
     /// followed, and goes again on the next connection.
     pub async fn attach(&self, machine: &str, session: &str) -> Result<(), ClientError> {
         let link = self.inner.machine(machine)?;
-        let (role, how) = if lock(&self.inner.machines)
-            .sessions
-            .is_subagent(machine, session)
-        {
-            (Role::Subagent, Follow::Observe)
-        } else {
-            (Role::Own, Follow::Attach)
-        };
-        let daemon = {
-            let mut state = link.state();
-            let daemon = state.follow(machine, session, role)?;
+        let (daemon, how) = {
+            // Held across the follow, so no read of the list falls between
+            // what it says of the session and the session's opening.
+            let mut machines = lock(&self.inner.machines);
+            let (role, how) = if machines.sessions.is_subagent(machine, session) {
+                (Role::Subagent, Follow::Observe)
+            } else {
+                (Role::Own, Follow::Attach)
+            };
+            let daemon = link.state().follow(machine, session, role)?;
+            link.read_continues(&machines.sessions, session);
             link.touch();
-            daemon
+            // A change since the app read its agents, before this follow,
+            // comes now.
+            machines.emit_list();
+            (daemon, how)
         };
-        // A change since the app read its agents, before this follow,
-        // comes now.
-        lock(&self.inner.machines).emit_list();
         let Some((daemon, generation)) = daemon else {
             return Ok(());
         };
@@ -1129,9 +1129,11 @@ impl Inner {
             });
         }
         machines.sessions.read(&machine.id, read);
-        // An open session the read listed only now.
+        // An open session the read listed only now, and whether rho
+        // continues each, as its row says now.
         let open: Vec<String> = machine.state().sessions.keys().cloned().collect();
         for session in &open {
+            machine.read_continues(&machines.sessions, session);
             machines.feed(machine, session);
         }
         // A turn that ended on screen is seen, as on a focused desktop.
@@ -1323,11 +1325,11 @@ struct Unjoin {
 impl Drop for Unjoin {
     fn drop(&mut self) {
         let mut state = self.link.state();
-        if let Some(open) = state.sessions.get_mut(&self.session) {
+        if let Some((events, open)) = state.session(&self.session) {
             match &mut open.writer {
                 Writer::Joining {
                     requested: false, ..
-                } => open.writer = Writer::Run,
+                } => set_writer(events, &self.link.id, &self.session, open, Writer::Run),
                 Writer::Joining { waiting, .. } => *waiting = false,
                 _ => return,
             }
@@ -1577,12 +1579,10 @@ impl MachineLink {
         inner: &Arc<Inner>,
         session: &str,
     ) -> Result<Option<Unjoin>, ClientError> {
-        // Asked first, as the lock order has it.
-        let continues = lock(&inner.machines).sessions.continues(&self.id, session);
         let attach = {
             let mut state = self.state();
             let (generation, daemon) = (state.generation, state.daemon.clone());
-            let Some(open) = state.sessions.get_mut(session) else {
+            let Some((events, open)) = state.session(session) else {
                 return Ok(None);
             };
             let ended = match open.writer {
@@ -1599,16 +1599,17 @@ impl MachineLink {
             if !ended {
                 return Ok(None);
             }
-            if !continues {
+            if !open.continues {
                 return Err(ClientError::Unsupported {
                     message: "only rho continues a subagent's session".to_owned(),
                 });
             }
-            open.writer = Writer::Joining {
+            open.join_refused = None;
+            let joining = Writer::Joining {
                 requested: daemon.is_some(),
                 waiting: true,
             };
-            open.join_refused = None;
+            set_writer(events, &self.id, session, open, joining);
             open.attached_on = None;
             open.attach_failed_on = None;
             let cursor = open.session.reattach();
@@ -1840,6 +1841,20 @@ impl MachineLink {
         inner.unfeed(self, [session]);
     }
 
+    /// Records whether rho continues open `session`, as `sessions`, the
+    /// list, read it, and tells the app what that changes of what it can
+    /// send. Under the machines lock, as the lock order has it.
+    fn read_continues(&self, sessions: &Sessions, session: &str) {
+        let continues = sessions.continues(&self.id, session);
+        let mut state = self.state();
+        if let Some((events, open)) = state.session(session) {
+            if open.continues != continues {
+                open.continues = continues;
+                note_composing(events, &self.id, session, open);
+            }
+        }
+    }
+
     /// Has the machine, once removed, tell the app nothing more: a
     /// connection task still finishing its last step, or an attach
     /// answered meanwhile, finds it gone.
@@ -1942,10 +1957,10 @@ impl MachineLink {
             .sessions
             .iter_mut()
             .filter_map(|(id, open)| {
-                let how = open.writer.follow()?;
                 if let Writer::Joining { requested, .. } = &mut open.writer {
                     *requested = true;
                 }
+                let how = open.writer.follow()?;
                 Some((id.clone(), open.cursor.clone(), how))
             })
             .collect();
@@ -1958,10 +1973,26 @@ impl MachineLink {
         let open: Vec<String> = {
             let mut state = self.state();
             state.daemon = None;
-            for open in state.sessions.values_mut() {
+            let LinkState {
+                events, sessions, ..
+            } = &mut *state;
+            for (id, open) in sessions.iter_mut() {
                 open.cursor = open.session.reattach();
                 open.reported = None;
                 open.attached_on = None;
+                // A join's attach went with the connection: the next asks
+                // for it again if its prompt still waits, else observes the
+                // session.
+                match &mut open.writer {
+                    Writer::Joining {
+                        waiting: true,
+                        requested,
+                    } => *requested = false,
+                    Writer::Joining { waiting: false, .. } => {
+                        set_writer(events, &self.id, id, open, Writer::Run);
+                    }
+                    _ => {}
+                }
             }
             state.sessions.keys().cloned().collect()
         };
@@ -2030,11 +2061,11 @@ impl MachineLink {
         {
             let mut state = self.state();
             if state.generation == generation && state.daemon.is_some() {
-                if let Some(open) = state.sessions.get_mut(session) {
+                if let Some((events, open)) = state.session(session) {
                     open.attached_on = Some(generation);
                     open.attach_failed_on = None;
                     if how == Follow::Attach && matches!(open.writer, Writer::Joining { .. }) {
-                        open.writer = Writer::Person;
+                        set_writer(events, &self.id, session, open, Writer::Person);
                     }
                 }
                 drop(state);
@@ -2109,7 +2140,7 @@ impl MachineLink {
             let observe = {
                 let mut state = self.state();
                 let current = state.generation == generation;
-                let Some(open) = state.sessions.get_mut(session).filter(|_| current) else {
+                let Some((events, open)) = state.session(session).filter(|_| current) else {
                     // A connection since follows it again.
                     if error != ClientError::Closed {
                         drop(state);
@@ -2122,24 +2153,14 @@ impl MachineLink {
                     }
                     return;
                 };
+                // The connection's end settles a join's attach
+                // ([`Self::disconnected`]).
                 if error == ClientError::Closed {
-                    // The next connection asks for its attach again, if its
-                    // prompt still waits; else it observes it.
-                    match open.writer {
-                        Writer::Joining { waiting: true, .. } => {
-                            open.writer = Writer::Joining {
-                                requested: false,
-                                waiting: true,
-                            };
-                        }
-                        Writer::Joining { waiting: false, .. } => open.writer = Writer::Run,
-                        _ => {}
-                    }
                     return;
                 }
                 if how == Follow::Attach && open.role == Role::Subagent {
-                    open.writer = Writer::Run;
                     open.join_refused = Some(error.clone());
+                    set_writer(events, &self.id, session, open, Writer::Run);
                     Some(open.session.reattach())
                 } else {
                     open.attach_failed_on = Some(generation);
@@ -2241,11 +2262,11 @@ impl MachineLink {
                 // prompt attaches it.
                 Detached::Unloaded => {
                     let mut state = self.state();
-                    if let Some(open) = (state.sessions.get_mut(session.as_str()))
-                        .filter(|open| open.writer == Writer::Run)
+                    if let Some((events, open)) = (state.session(session.as_str()))
+                        .filter(|(_, open)| open.writer == Writer::Run)
                     {
-                        open.writer = Writer::Ended;
                         open.join_refused = None;
+                        set_writer(events, &self.id, session.as_str(), open, Writer::Ended);
                     }
                 }
                 // The connection closes next, and a redial attaches it
@@ -2275,10 +2296,15 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
     };
     let state = open.transcript.state(&open.session);
     if let Some(resume) = open.resume.take() {
-        let timeline = open
-            .transcript
-            .whole(&open.session, open.inputs(), state.clone());
+        let composing = open.composing();
+        let timeline = (open.transcript).whole(
+            &open.session,
+            open.inputs(),
+            state.clone(),
+            composing.clone(),
+        );
         open.shown_state = Some(state);
+        open.shown_composing = Some(composing);
         open.shown_inputs = timeline.inputs.iter().map(|input| input.id).collect();
         events.send(ClientEvent::TimelineReplaced {
             machine: machine.to_owned(),
@@ -2288,6 +2314,7 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
         });
         return;
     }
+    note_composing(events, machine, session, open);
     if let Some(changed) = changed {
         events.send(ClientEvent::TimelineChanged {
             machine: machine.to_owned(),
@@ -2322,6 +2349,37 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
         });
     }
     open.shown_inputs = open_now;
+}
+
+/// Makes `writer` the writer of open `session` of `machine`, and tells the
+/// app what that changes of what the person can send it. Every change of
+/// who writes it goes through here; set `join_refused` first, which the
+/// app reads as `kept`. Under the machine's state lock, which holds
+/// `open`.
+fn set_writer(events: &Events, machine: &str, session: &str, open: &mut Open, writer: Writer) {
+    open.writer = writer;
+    note_composing(events, machine, session, open);
+}
+
+/// Tells the app what the person can send open `session` of `machine`,
+/// and who runs it, if that changed since its timeline said: as its
+/// writer changes ([`set_writer`]), its own events, once caught up, change
+/// who runs it, or a read of the session list says whether rho continues
+/// it. Under the machine's state lock, which holds `open`.
+fn note_composing(events: &Events, machine: &str, session: &str, open: &mut Open) {
+    let Some(shown) = &open.shown_composing else {
+        return;
+    };
+    let composing = open.composing();
+    if *shown == composing {
+        return;
+    }
+    open.shown_composing = Some(composing.clone());
+    events.send(ClientEvent::ComposingChanged {
+        machine: machine.to_owned(),
+        session: session.to_owned(),
+        composing,
+    });
 }
 
 /// A session the app follows.
@@ -2362,6 +2420,12 @@ struct Open {
     /// Why the attach a send asked for was refused, for that send
     /// ([`MachineLink::join`]).
     join_refused: Option<ClientError>,
+    /// Whether rho continues it, a subagent's whose run ended, as the
+    /// session list last read its row ([`Sessions::continues`]).
+    continues: bool,
+    /// What the app was last told it can send ([`note_composing`]), once
+    /// its timeline told it.
+    shown_composing: Option<Composing>,
 }
 
 impl Open {
@@ -2373,6 +2437,8 @@ impl Open {
                 Role::Subagent => Writer::Run,
             },
             join_refused: None,
+            continues: false,
+            shown_composing: None,
             session: Session::new(SessionId::from(session)),
             transcript: Transcript::default(),
             cursor: None,
@@ -2425,6 +2491,42 @@ impl Open {
         }
     }
 
+    /// What the person can send it, and who runs it, as rho-ui's desktop
+    /// shows a subagent's session (`subagent.rs` `takes_messages`,
+    /// `render_subagent_status`).
+    // rho-ui-core: what rho-ui's line says of who runs it is rho-ui's
+    // (`session_settings.rs` `model_summary`), restated as data: a runtime
+    // that sets its own reasoning shows none.
+    fn composing(&self) -> Composing {
+        let session = &self.session;
+        let options = session.options();
+        let reasoning = options.and_then(|options| options.reasoning()).filter(|_| {
+            session
+                .engine()
+                .unavailable(Capability::ModelSettings)
+                .is_none()
+        });
+        let continuable = self.continues;
+        Composing {
+            writer: match self.writer {
+                Writer::Person | Writer::Joining { .. } => SessionWriter::Person,
+                Writer::Run => SessionWriter::Run {
+                    continuable,
+                    kept: matches!(self.join_refused, Some(ClientError::Busy { .. })),
+                },
+                Writer::Ended => SessionWriter::Ended { continuable },
+            },
+            agent: session.agent().map(str::to_owned),
+            model: (options.and_then(|options| options.model().current_choice()))
+                .map(|choice| choice.label().to_owned()),
+            reasoning: reasoning.map(|reasoning| reasoning.current().label().to_owned()),
+            context: session.usage().map(|usage| ContextUse {
+                used: usage.used(),
+                size: usage.size(),
+            }),
+        }
+    }
+
     fn inputs(&self) -> Vec<InputPrompt> {
         self.session.inputs().iter().map(InputPrompt::of).collect()
     }
@@ -2442,6 +2544,7 @@ impl Open {
     /// The timeline as the app was last told it.
     fn timeline(&self) -> SessionTimeline {
         let state = self.shown_state.clone().unwrap_or(TurnState::Idle);
-        self.transcript.whole(&self.session, self.inputs(), state)
+        let composing = (self.shown_composing.clone()).unwrap_or_else(|| self.composing());
+        (self.transcript).whole(&self.session, self.inputs(), state, composing)
     }
 }
