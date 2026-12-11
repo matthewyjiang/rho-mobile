@@ -34,6 +34,7 @@ extension XCTestCase {
     /// Larger Text sets it.
     func launch(forgetting: Bool, textSize: UIContentSizeCategory? = nil) -> XCUIApplication {
         let app = XCUIApplication()
+        terminateBeforeLaunching(app)
         app.launchArguments = forgetting ? ["-forget-machines", "YES"] : []
         if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize.rawValue] }
         app.launch()
@@ -41,8 +42,19 @@ extension XCTestCase {
     }
 
     func relaunch(_ app: XCUIApplication) {
+        terminateBeforeLaunching(app)
         app.launchArguments = []
         app.launch()
+    }
+
+    /// A launch terminates a running instance itself, inside the same call
+    /// that asks Xcode to start the next one. Keep teardown separate, and
+    /// wait for XCTest to observe it, so one instance's termination never
+    /// overlaps the next instance's launch. Terminate unconditionally: the
+    /// state is only passively observed, so it can still be stale here.
+    private func terminateBeforeLaunching(_ app: XCUIApplication) {
+        app.terminate()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: wait), "the running app terminated")
     }
 
     /// Opens Pair from the empty session list, pastes `pairing` into it

@@ -138,8 +138,9 @@ jobs:
       # so the UI tests start on a settled device with the app's cold first
       # launch behind them: that launch has taken 93 s here, past the 60 s
       # XCUIApplication gives Xcode to start the app. simctl's launch
-      # returns once the process exists, so leave it running to finish;
-      # XCTest terminates it for its own clean first launch.
+      # returns before that launch finishes, so leave this instance running:
+      # terminating it here can cut the warm-up short, and the first UI
+      # test terminates it before launching its own.
       - name: Boot the Simulator and launch the app once
         timeout-minutes: 10
         run: |
