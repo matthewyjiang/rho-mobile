@@ -11,6 +11,28 @@ struct SavedMachine: Codable, Hashable {
     var label: String
     /// Its bridge's address.
     var address: String
+    /// Whether this device registers for its push notifications.
+    var pushOn: Bool = false
+
+    private enum CodingKeys: String, CodingKey {
+        case id, label, address, pushOn
+    }
+
+    init(id: String, label: String, address: String, pushOn: Bool = false) {
+        self.id = id
+        self.label = label
+        self.address = address
+        self.pushOn = pushOn
+    }
+
+    /// A file from before push has no `pushOn`; it reads as off.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        label = try container.decode(String.self, forKey: .label)
+        address = try container.decode(String.self, forKey: .address)
+        pushOn = try container.decodeIfPresent(Bool.self, forKey: .pushOn) ?? false
+    }
 }
 
 /// The machines the app has paired, in the order it paired them: each one's
@@ -69,6 +91,7 @@ enum MachineBook {
         } catch {
             log.error("forgetting old tokens failed: \(String(describing: error), privacy: .public)")
         }
+        PushKeychain.deleteAll()
     }
 
     /// A kept machine's token, or why the app has none for it.
@@ -84,7 +107,12 @@ enum MachineBook {
         // A file that doesn't read isn't written over.
         var machines = try read() ?? []
         let index = machines.firstIndex { $0.address == paired.address }
-        let machine = SavedMachine(id: index.map { machines[$0].id } ?? UUID().uuidString, label: paired.name, address: paired.address)
+        let machine = SavedMachine(
+            id: index.map { machines[$0].id } ?? UUID().uuidString,
+            label: paired.name,
+            address: paired.address,
+            pushOn: index.map { machines[$0].pushOn } ?? false
+        )
         // One that doesn't read is as good as none.
         let before = try? TokenKeychain.token(for: machine.id)
         try TokenKeychain.save(paired.token, for: machine.id)
@@ -122,6 +150,19 @@ enum MachineBook {
         } catch {
             log.error("forgetting a machine's token failed: \(String(describing: error), privacy: .public)")
         }
+        do {
+            try PushKeychain.delete(id)
+        } catch {
+            log.error("forgetting a machine's push key failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// Keeps `machine`'s notification choice with it.
+    static func setPush(_ on: Bool, machine id: String) throws {
+        var machines = try read() ?? []
+        guard let index = machines.firstIndex(where: { $0.id == id }) else { return }
+        machines[index].pushOn = on
+        try write(machines)
     }
 
     #if DEBUG
@@ -129,6 +170,7 @@ enum MachineBook {
     /// with none (`-forget-machines YES`).
     static func forgetAll() {
         try? TokenKeychain.deleteAll()
+        PushKeychain.deleteAll()
         try? FileManager.default.removeItem(at: file)
     }
     #endif

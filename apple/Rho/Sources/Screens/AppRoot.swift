@@ -30,6 +30,20 @@ struct AppRoot: View {
         .onChange(of: path, initial: true) {
             store.follow(Set(path.compactMap(\.session)), onScreen: path.last?.seen)
         }
+        // A notification tap routes through PushCenter, which the delegate
+        // may have fed before this stack first showed.
+        .onChange(of: store.pushCenter.pendingOpen, initial: true) {
+            guard let target = store.pushCenter.takePendingOpen() else { return }
+            let route = switch target {
+            case let .session(key): Route.session(key)
+            case .machines: Route.machines
+            }
+            if let open = path.firstIndex(of: route) {
+                path.removeSubrange(path.index(after: open)...)
+            } else {
+                path.append(route)
+            }
+        }
         // A machine removed, or revoked here, takes its screens with it.
         .onChange(of: store.machines.map(\.id)) { _, machines in
             if let gone = path.firstIndex(where: { $0.machine.map { !machines.contains($0) } ?? false }) {

@@ -1,6 +1,5 @@
 import RhoMobileCore
 import SwiftUI
-import UserNotifications
 
 /// The paired machines, each with its connection state, and Pair.
 struct MachinesView: View {
@@ -101,12 +100,19 @@ struct MachineView: View {
                 }
                 if machine.canPush {
                     Section {
-                        Toggle("Notifications", isOn: Binding { machine.pushOn } set: { on in
+                        Toggle("Notifications", isOn: Binding {
+                            machine.pushOn && !store.pushCenter.notificationsDenied
+                        } set: { on in
                             store.setPush(on, machine: id)
-                            // iOS asks once, the first time any is turned on.
-                            if on { Task { await askForNotifications() } }
                         })
                             .frame(minHeight: Control.hitArea.points)
+                        if store.pushCenter.notificationsDenied, let settings = URL(string: UIApplication.openSettingsURLString) {
+                            Link("Settings", destination: settings)
+                                .frame(minHeight: Control.hitArea.points)
+                        }
+                        if let problem = store.pushProblems[id] {
+                            ProblemLabel(problem)
+                        }
                     }
                 }
                 Section {
@@ -118,18 +124,13 @@ struct MachineView: View {
                         .frame(minHeight: Control.hitArea.points)
                         .confirmationDialog("Remove \(machine.label)?", isPresented: $removing, titleVisibility: .visible) {
                             // Its screens go with it (`AppRoot`).
-                            Button("Remove", role: .destructive) { store.remove(machine: id) }
+                            Button("Remove", role: .destructive) { Task { await store.remove(machine: id) } }
                         }
                 }
             }
             .navigationTitle(machine.label)
             .navigationBarTitleDisplayMode(.inline)
+            .task { await store.refreshNotificationPermission() }
         }
     }
-}
-
-/// Asks iOS to let the app notify. iOS shows its prompt the first time
-/// only; later calls answer at once.
-func askForNotifications() async {
-    _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
 }

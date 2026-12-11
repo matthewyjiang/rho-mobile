@@ -1,0 +1,52 @@
+import OSLog
+import UIKit
+import UserNotifications
+
+/// UIApplication's push callbacks, which SwiftUI's app lifecycle doesn't
+/// expose: registration with APNs, the device token it answers, and taps
+/// delivered to the notification center delegate.
+final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    private let log = Logger(subsystem: "com.matthewyjiang.rho", category: "push")
+
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        // M7b answers nothing from the lock screen: the kinds are present so
+        // a notification still carries one, but every category is actionless.
+        UNUserNotificationCenter.current().setNotificationCategories(Set(
+            ["rho.approval", "rho.plan", "rho.question", "rho.secret"].map {
+                UNNotificationCategory(identifier: $0, actions: [], intentIdentifiers: [])
+            }
+        ))
+        application.registerForRemoteNotifications()
+        return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+    ) {
+        PushCenter.shared.setDeviceToken(deviceToken.map { String(format: "%02x", $0) }.joined())
+    }
+
+    func application(
+        _ application: UIApplication,
+        didFailToRegisterForRemoteNotificationsWithError error: any Error
+    ) {
+        // APNs' error carries no device token.
+        log.error("registering for remote notifications failed: \(error.localizedDescription, privacy: .public)")
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        let userInfo = response.notification.request.content.userInfo
+        await PushCenter.shared.open(
+            machine: userInfo[PushUserInfo.machine] as? String,
+            session: userInfo[PushUserInfo.session] as? String
+        )
+    }
+}

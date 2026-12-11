@@ -31,6 +31,31 @@ grep -Eq '"PixelHeight" *: *1024' <<< "$assets" ||
 grep -Eq '"AssetType" *: *"IconImageStack"' <<< "$assets" ||
   fail "Assets.car has no layered app icon (AppIcon.icon)"
 
+
+# The notification service extension is part of the archive's shape. It is
+# intentionally small: unlike the app it must not link the Rust core, whose
+# cost does not fit a service extension's memory limit.
+extension="$app/PlugIns/RhoNotifications.appex"
+if [ ! -d "$extension" ]; then
+  fail "the app has no RhoNotifications.appex in PlugIns"
+else
+  ext_info() { /usr/libexec/PlistBuddy -c "Print :$1" "$extension/Info.plist" 2>/dev/null || echo "(missing)"; }
+  [ "$(ext_info CFBundlePackageType)" = "XPC!" ] ||
+    fail "RhoNotifications CFBundlePackageType is $(ext_info CFBundlePackageType), not XPC!"
+  [ "$(ext_info NSExtension:NSExtensionPointIdentifier)" = "com.apple.usernotifications.service" ] ||
+    fail "RhoNotifications has the wrong extension point: $(ext_info NSExtension:NSExtensionPointIdentifier)"
+  case "$(ext_info CFBundleIdentifier)" in
+    *.rho.notifications) ;;
+    *) fail "RhoNotifications bundle id is $(ext_info CFBundleIdentifier)" ;;
+  esac
+  ext_binary="$extension/$(ext_info CFBundleExecutable)"
+  if [ ! -f "$ext_binary" ]; then
+    fail "RhoNotifications has no executable at $ext_binary"
+  elif nm "$ext_binary" 2>/dev/null | grep -Eq 'rho_mobile_core|RhoMobileCoreFFI'; then
+    fail "RhoNotifications links the Rust core"
+  fi
+fi
+
 # Apple's required-reason APIs: each one the binary links (a C function, a
 # Foundation constant, or an Objective-C selector it sends) needs its
 # category in the privacy manifest, or App Store Connect flags the upload

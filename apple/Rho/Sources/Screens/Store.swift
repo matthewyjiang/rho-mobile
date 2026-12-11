@@ -41,6 +41,11 @@ final class Store {
     /// Why the last move of a session failed, in rho's words, while the
     /// app says so: the row that moved may be gone by then.
     var moveProblem: String?
+    /// Why each machine's push registration or unregistration last failed,
+    /// in rho's or the Keychain's words.
+    var pushProblems: [String: String] = [:]
+    /// The push token, permission and tap routing the app delegate feeds.
+    let pushCenter: PushCenter
     /// Why each machine's rows may be out of date, in rho's words, while
     /// reading its list fails: its rows stand as last read
     /// (`ClientEvent.sessionListState`).
@@ -86,6 +91,7 @@ final class Store {
         detached: [SessionKey: DetachReason] = [:],
         devices: [String: DeviceList] = [:],
         agents: [SessionKey: AgentsListing] = [:],
+        pushCenter: PushCenter = .shared,
         startChoices: [String: StartChoices] = [:],
         folders: [String: [String: Folders]] = [:],
         clock: Date? = nil,
@@ -98,6 +104,7 @@ final class Store {
         self.detached = detached
         self.devices = devices
         self.agents = agents
+        self.pushCenter = pushCenter
         startFixtures = startChoices
         folderFixtures = folders
         self.clock = clock
@@ -124,6 +131,9 @@ final class Store {
             }
         }
         store.listen(to: client)
+        store.pushCenter.onTokenChange = { [weak store] _ in
+            store?.registerPushWhereNeeded()
+        }
         return store
     }
 
@@ -197,9 +207,17 @@ final class Store {
         guard let index = machines.firstIndex(where: { $0.id == machine }) else { return }
         machines[index].state = state
         if state.isConnected {
-            // A capability, not a connection state: a cut keeps the last
-            // hello's answer until the next one.
+            // Capabilities, not connection states: a cut keeps the last
+            // hello's answers until the next one.
             machines[index].steersWithAttachments = client?.steersWithAttachments(machine: machine) == true
+            machines[index].canPush = client?.sendsPush(machine: machine) == true
+            if machines[index].pushOn {
+                Task { await registerPush(machine: machine) }
+            } else if machines[index].canPush {
+                // Unregistering is idempotent, so a connect settles one a
+                // tap off couldn't reach while the machine was cut.
+                unregisterPush(machine: machine)
+            }
         }
     }
 
@@ -316,6 +334,13 @@ final class Store {
 
     // MARK: Background and foreground
 
+    /// Reads the app's notification permission for the machine screen. The
+    /// mockups set the state they draw instead.
+    func refreshNotificationPermission() async {
+        guard client != nil else { return }
+        await pushCenter.refreshPermission()
+    }
+
     /// Follows the scene: whether the person sees the app, for what is on
     /// screen, and going to the background and coming back
     /// (`BackgroundHold`).
@@ -329,10 +354,119 @@ final class Store {
     // Without a client, those not sent to it yet change the fixtures as its
     // events would.
 
-    /// Turns notifications from `machine` on or off.
+    /// Turns notifications from `machine` on or off. The first turn-on asks
+    /// iOS for notification permission; granted, it registers the machine on
+    /// every later connect, and off unregisters. The mockups, which have no
+    /// client, take the state their fixtures ask for directly.
     func setPush(_ on: Bool, machine: String) {
         guard let index = machines.firstIndex(where: { $0.id == machine }) else { return }
-        machines[index].pushOn = on
+        guard client != nil else {
+            machines[index].pushOn = on
+            return
+        }
+        if !on {
+            machines[index].pushOn = false
+            persistPush(false, machine: machine)
+            unregisterPush(machine: machine)
+            return
+        }
+        Task {
+            let granted: Bool
+            do {
+                granted = try await pushCenter.askForNotifications()
+            } catch {
+                if self.machine(machine) != nil { pushProblems[machine] = words(of: error) }
+                return
+            }
+            guard granted,
+                  let index = machines.firstIndex(where: { $0.id == machine })
+            else { return }
+            do {
+                // The machine's key is made on this first turn-on, whether
+                // APNs or the daemon can register it just yet.
+                _ = try PushKeychain.publicKey(for: machine)
+            } catch {
+                pushProblems[machine] = words(of: error)
+                return
+            }
+            machines[index].pushOn = true
+            persistPush(true, machine: machine)
+            await registerPush(machine: machine)
+        }
+    }
+
+    /// Keeps the choice with the machine; the choice still applies to this
+    /// launch when the file refuses, which the machine screen says.
+    private func persistPush(_ on: Bool, machine: String) {
+        do {
+            try MachineBook.setPush(on, machine: machine)
+        } catch {
+            pushProblems[machine] = words(of: error)
+        }
+    }
+
+    /// Registers every machine whose choice is on and whose connection is
+    /// up, as when APNs replaces this device's token.
+    private func registerPushWhereNeeded() {
+        for machine in machines where machine.pushOn && machine.state.isConnected {
+            Task { await registerPush(machine: machine.id) }
+        }
+    }
+
+    /// Registers this device with `machine`, making its key the first time.
+    /// Nothing is an error while APNs has yet to answer: a token update
+    /// calls again. Registering on every connect lets the daemon replace a
+    /// token it dropped as dead.
+    private func registerPush(machine: String) async {
+        guard let client,
+              let summary = self.machine(machine),
+              summary.pushOn, summary.canPush, summary.state.isConnected,
+              let token = pushCenter.deviceToken
+        else { return }
+        do {
+            let key = try PushKeychain.publicKey(for: machine)
+            _ = try await client.registerPush(machine: machine, token: token, environment: Self.pushEnvironment, key: key)
+            if self.machine(machine)?.pushOn != true {
+                // The registration may have started before the choice
+                // changed; reconcile what the daemon ends with below.
+                unregisterPush(machine: machine)
+            } else {
+                pushProblems[machine] = nil
+            }
+        } catch {
+            if self.machine(machine) != nil { pushProblems[machine] = words(of: error) }
+        }
+    }
+
+    /// Unregisters this device from `machine`'s push. A disconnected daemon
+    /// can't take it; the next connect or removal is another best effort.
+    private func unregisterPush(machine: String) {
+        guard let client else { return }
+        Task {
+            do {
+                _ = try await client.unregisterPush(machine: machine)
+                if self.machine(machine)?.pushOn == true {
+                    // A connect may have started this unregister before the
+                    // choice changed; reconcile what the daemon ends with.
+                    Task { await registerPush(machine: machine) }
+                } else {
+                    pushProblems[machine] = nil
+                }
+            } catch {
+                if self.machine(machine) != nil { pushProblems[machine] = words(of: error) }
+            }
+        }
+    }
+
+    /// Debug builds use APNs' sandbox, TestFlight's Release builds
+    /// production. `PUSH_ENVIRONMENT_SANDBOX` is a build setting compiled
+    /// in for Debug, never a runtime guess at the signature.
+    private static var pushEnvironment: PushEnvironment {
+        #if PUSH_ENVIRONMENT_SANDBOX
+        .sandbox
+        #else
+        .production
+        #endif
     }
 
     /// Pairs with the machine `pairing` names, as pasted or scanned, this
@@ -369,15 +503,22 @@ final class Store {
         connect(Machine(id: saved.id, address: saved.address, token: paired.token), with: client)
     }
 
-    /// Forgets `machine`, its token and its sessions, and disconnects it.
-    func remove(machine: String) {
+    /// Forgets `machine`, its token, push key and sessions, and disconnects
+    /// it. Its screens go at once; unregistering first is best-effort, so a
+    /// daemon that can't answer still loses the machine here.
+    func remove(machine: String) async {
         machines.removeAll { $0.id == machine }
         staleLists[machine] = nil
         devices[machine] = nil
+        pushProblems[machine] = nil
         timelines = timelines.filter { $0.key.machine != machine }
         detached = detached.filter { $0.key.machine != machine }
         agents = agents.filter { $0.key.machine != machine }
-        guard let client else { return }
+        guard let client else {
+            MachineBook.forget(machine)
+            return
+        }
+        _ = try? await client.unregisterPush(machine: machine)
         client.remove(id: machine)
         MachineBook.forget(machine)
     }
@@ -454,7 +595,10 @@ final class Store {
         }
         // On a rho before 3.14 the bridge may still take this device's token,
         // as the screen says before the revoke; the token is forgotten here.
-        if device.thisDevice { return remove(machine: machine) }
+        if device.thisDevice {
+            await remove(machine: machine)
+            return
+        }
         await loadDevices(of: machine)
     }
 
@@ -628,9 +772,9 @@ enum PairProblem: Error, Hashable {
 }
 
 extension MachineSummary {
-    /// A machine the app keeps, in `state`. Nothing tells the app yet
-    /// whether a machine can notify (M7).
+    /// A machine the app keeps, in `state`. Whether its daemon sends push
+    /// is unknown until its first hello.
     init(_ saved: SavedMachine, state: ConnectionState) {
-        self.init(id: saved.id, label: saved.label, address: saved.address, state: state, canPush: false)
+        self.init(id: saved.id, label: saved.label, address: saved.address, state: state, canPush: false, pushOn: saved.pushOn)
     }
 }

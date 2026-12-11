@@ -8,7 +8,9 @@ use std::{path::PathBuf, sync::Mutex};
 
 use rho_ui_core::{
     fake_bridge::FakeBridge,
-    fake_daemon::{Delivered, FakeDaemon, Pose, Script, SessionLists, Started, LEAD_CARDS},
+    fake_daemon::{
+        Delivered, DeviceMethods, FakeDaemon, Pose, Script, SessionLists, Started, LEAD_CARDS,
+    },
     Origin, SessionId,
 };
 
@@ -60,6 +62,20 @@ impl FakeMachine {
     pub fn start_before_marks() -> Self {
         Self::with(Script {
             session_lists: SessionLists::Plain,
+            ..Script::default()
+        })
+    }
+
+    /// Starts one as a machine where push isn't set up: the daemon serves
+    /// paired devices but its hello doesn't name push.
+    ///
+    /// # Panics
+    ///
+    /// If the OS refuses a temporary directory, a socket or a thread.
+    #[uniffi::constructor]
+    pub fn start_without_push() -> Self {
+        Self::with(Script {
+            devices: DeviceMethods::NoPush,
             ..Script::default()
         })
     }
