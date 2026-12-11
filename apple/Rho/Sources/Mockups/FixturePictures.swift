@@ -194,5 +194,51 @@ extension Fixtures {
         row(notes, ["rho-ui"], "Sum up the stall fix", .idle, ago: 2),
         row(diagram, ["rho-ui"], "Draw the redial", .idle, ago: 3),
     ]
+
+    /// A finished notes session holding one table fixture.
+    static func tableDone(_ table: String) -> SessionTimeline {
+        timeline(
+            [
+                user("Show the results as a table."),
+                agent("Here is the table.\n\n\(table)"),
+            ],
+            state: .idle,
+            took: [3]
+        )
+    }
+
+    /// Two short text columns and one narrow numeric column.
+    static let narrowTable = #"""
+    | Build | Result | p99 |
+    |---|---|---:|
+    | 410 | passed | 1.9 s |
+    | 412 | failed | 5.4 s |
+    | 413 | passed | 1.6 s |
+    """#
+
+    /// Seven columns with long prose cells, wide enough to overflow sideways.
+    static let wideTable = #"""
+    | Build | Commit | Result | First failure | Duration | Owner | Notes |
+    |---:|:---:|---|---|---:|---|---|
+    | 410 | `a91f2c0` | passed | none in fifty consecutive runs | 1.9 s | release | ordinary steady-state case |
+    | 412 | `e77b19d` | failed | heartbeat waits past the deadline before redial | 5.4 s | runtime | redial starts too late |
+    | 413 | `81c44aa` | passed | none after the stalled-event fix | 1.6 s | runtime | regression coverage added |
+    | 414 | `f0d3e21` | flaky | network teardown outlives the test harness | 3.8 s | bridge | intermittent but repeatable |
+    """#
+
+    /// Eighteen rows, enough to show how repeated rows read at both text sizes.
+    static let longTable = (["| Run | State | Duration |", "|---:|---|---:|"] + (1 ... 18).map {
+        "| \($0) | \($0.isMultiple(of: 6) ? "failed" : "passed") | \(String(format: "%.1f", 1.2 + Double($0) / 10)) s |"
+    }).joined(separator: "\n")
+
+    /// Inline code, links, alignment and tabular numbers in one small table.
+    static let mixedTable = #"""
+    | Check | Result | Value |
+    |---|---|---:|
+    | `cargo test` | [Linux](https://github.com/matthewyjiang/rho-mobile/actions) | 184 |
+    | `xctest` | [iOS 27](https://github.com/matthewyjiang/rho-mobile/actions) | 96 |
+    | `gate` | **passed** | 2,048 |
+    | [PR #32](https://github.com/matthewyjiang/rho-mobile/pull/32) | merged | 32 |
+    """#
 }
 #endif

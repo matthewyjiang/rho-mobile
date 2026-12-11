@@ -44,7 +44,9 @@ extension XCTestCase {
         let field = app.textFields["Pairing code"]
         XCTAssertTrue(field.waitForExistence(timeout: wait), "the pairing sheet")
         UIPasteboard.general.string = pairing
-        app.buttons["Paste"].tap()
+        let paste = app.buttons["Paste"]
+        XCTAssertTrue(paste.wait(for: \.isHittable, toEqual: true, timeout: wait), "the paste control")
+        paste.tap()
         let pair = app.buttons["Pair"]
         XCTAssertTrue(pair.wait(for: \.isEnabled, toEqual: true, timeout: wait), "the pasted string")
         pair.tap()

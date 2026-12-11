@@ -22,7 +22,7 @@ struct Mockup: Identifiable {
     }
 
     static let all: [Mockup] = pair + machines + list + session + approval + questions + devices + notification + connection
-        + agents + start + pictures + markdown
+        + agents + start + pictures + markdown + tables
 
     static func named(_ name: String) -> Mockup? { all.first { $0.id == name } }
 
@@ -398,6 +398,23 @@ extension Mockup {
         Mockup(id: "11-markdown", path: [.session(Fixtures.notes)], change: media),
         // An image, and a diagram, which shows as its code.
         Mockup(id: "11-markdown-diagram", path: [.session(Fixtures.diagram)], change: media),
+    ]
+
+    // MARK: 12. Tables
+
+    /// One table fixture, opened at the top so its header shows.
+    private static func tableMockup(id: String, markdown: String) -> Mockup {
+        Mockup(id: id, path: [.session(Fixtures.notes)], seed: Seed(transcriptY: 0)) { store in
+            store.list.rows += Fixtures.mediaRows
+            store.timelines[Fixtures.notes] = Fixtures.tableDone(markdown)
+        }
+    }
+
+    static let tables = [
+        tableMockup(id: "12-table-narrow", markdown: Fixtures.narrowTable),
+        tableMockup(id: "12-table-wide", markdown: Fixtures.wideTable),
+        tableMockup(id: "12-table-long", markdown: Fixtures.longTable),
+        tableMockup(id: "12-table-mixed", markdown: Fixtures.mixedTable),
     ]
 }
 

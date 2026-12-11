@@ -99,20 +99,60 @@ final class PictureUITests: XCTestCase {
         }
     }
 
-    /// The fake daemon's "report" answers in sections, each with a table:
-    /// its cells show as text, the header's and the rows'.
+    /// A reply's table shows its cells as text, the header's and the rows'.
     func testAReplysTableShows() {
         withFakeMachine { fake in
-            let app = launch(forgetting: true)
-            pair(app, fake.pairing(name: "devbox"))
-            openSession(app, titled: "first")
-            eventually("the session is followed") { fake.followers(session: "s1") == 1 }
-            send(app, "report")
+            let app = follow(fake)
+            fake.deliver(
+                session: "s1",
+                reply: """
+                Here is the table.
+
+                | Node | Reached |
+                | --- | --- |
+                | `a5` | yes |
+                | `b5` | no |
+                """
+            )
             for cell in ["Node", "Reached", "b5", "no"] {
                 XCTAssertTrue(
                     app.staticTexts[cell].firstMatch.waitForExistence(timeout: wait),
-                    "the last table's \(cell): \(app.debugDescription)"
+                    "the table's \(cell): \(app.debugDescription)"
                 )
+            }
+        }
+    }
+
+    /// A table wider than the screen scrolls sideways, so its columns keep
+    /// their text instead of squeezing into the width they have.
+    func testAWideTableScrollsSideways() {
+        withFakeMachine { fake in
+            let app = follow(fake)
+            fake.deliver(
+                session: "s1",
+                reply: """
+                Here is the table.
+
+                | Build | Commit | Result | First failure | Duration | Owner | Notes |
+                |---:|:---:|---|---|---:|---|---|
+                | 410 | `a91f2c0` | passed | none in fifty consecutive runs | 1.9 s | release | ordinary steady-state case |
+                | 412 | `e77b19d` | failed | heartbeat waits past the deadline before redial | 5.4 s | runtime | redial starts too late |
+                """
+            )
+            let build = app.staticTexts["Build"]
+            XCTAssertTrue(build.waitForExistence(timeout: wait), "the table's first header: \(app.debugDescription)")
+            let before = build.frame
+            let row = build.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            row.withOffset(CGVector(dx: 300, dy: 0))
+                .press(forDuration: 0.2, thenDragTo: row.withOffset(CGVector(dx: 20, dy: 0)))
+
+            let owner = app.staticTexts["Owner"]
+            XCTAssertTrue(owner.waitForExistence(timeout: wait), "the far column exists: \(app.debugDescription)")
+            eventually("the table scrolled sideways") { build.frame.minX < before.minX }
+            // As with the link above, iOS 26 reports text inside Textual's
+            // selection overlay as unhittable even when it is visible.
+            eventually("the far column scrolls in") {
+                owner.frame.minX >= app.frame.minX && owner.frame.maxX <= app.frame.maxX
             }
         }
     }
