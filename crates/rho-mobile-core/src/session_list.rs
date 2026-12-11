@@ -25,7 +25,7 @@ use rho_ui_core::{
         Activity, Filter, JobSession, LiveSession, RemoteSession, Row, SavedSession, SessionList,
         StartedBy, UNTITLED,
     },
-    DaemonId, GitFolder, Kind, MachineId, NewSessionMark, Runtime, SessionId, SessionKey,
+    DaemonIdentity, GitFolder, Kind, MachineId, NewSessionMark, Runtime, SessionId, SessionKey,
     SessionMark, SessionPullRequests,
 };
 
@@ -40,8 +40,8 @@ pub use agents::{AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart};
 pub(crate) use follow::{follow, Freshness, PullRequestList, Read};
 use listing::listing;
 pub use listing::{
-    ListFold, ListItem, ListLine, ListRow, ListSection, ListToggle, Mark, MarkKind, SectionHeader,
-    SessionListing,
+    Heard, ListFold, ListItem, ListLine, ListRow, ListSection, ListToggle, Mark, MarkKind,
+    SectionHeader, SessionListing, SessionOrigin,
 };
 pub use moves::{SessionMove, Snooze};
 use workspaces::Workspaces;
@@ -141,7 +141,8 @@ impl Sessions {
             // out: the phone has no line for the holder they fold under,
             // rho-ui's row of the agent's MCP server token. Each lists on its
             // own where the phone reaches its machine, whose daemon names
-            // `machine` as what started it (`started_by`).
+            // `machine` as what started it (`started_by`), as its row's
+            // origin says (`ListRow::origin`).
             by_holder: _,
         } = listing;
         let key = |id: &SessionId| SessionKey::new(machine.clone(), id.clone());
@@ -345,11 +346,16 @@ impl Sessions {
     /// Takes a connection to `machine`, whose daemon's hello named it
     /// `daemon` (none before rho 3.16), as rho-ui's desktop does on each:
     /// a session another machine's sessions started folds under its
-    /// starter by the daemon that one names, and every folder of `machine`
-    /// is asked about again.
-    pub(crate) fn connected(&mut self, machine: &str, daemon: Option<&DaemonId>) {
+    /// starter by the daemon that one names, a session it started for an
+    /// outside agent names it as it named itself ([`ListRow::origin`]),
+    /// and every folder of `machine` is asked about again.
+    pub(crate) fn connected(&mut self, machine: &str, daemon: Option<&DaemonIdentity>) {
         let machine = MachineId::from(machine);
-        self.list.set_daemon(&machine, daemon);
+        if let Some(daemon) = daemon {
+            self.list.name_daemon(&daemon.id, &daemon.name);
+        }
+        self.list
+            .set_daemon(&machine, daemon.map(|daemon| &daemon.id));
         self.workspaces.ask_anew(&machine);
         // What an earlier connection read went with it, as on the desktop:
         // this one's first list answers afresh.

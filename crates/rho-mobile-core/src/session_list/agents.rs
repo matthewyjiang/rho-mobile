@@ -193,7 +193,7 @@ pub(super) fn agents<'a>(
         count: count(children),
         parts: parts.laid_out(),
         rows: (rows.rows.iter())
-            .map(|row| list_row(row, &named))
+            .map(|row| list_row(list, row, &named))
             .collect(),
     })
 }

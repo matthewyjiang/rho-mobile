@@ -2017,7 +2017,7 @@ impl MachineLink {
         // As rho-ui's desktop does on each connection: which daemon it is,
         // as its hello names it, and its folders asked about again, as an
         // upgraded daemon may read them now.
-        let identity = daemon.info().identity().map(|identity| &identity.id);
+        let identity = daemon.info().identity();
         inner.change_list(|sessions| sessions.connected(&machine.id, identity));
         let attaches = open.into_iter().map(|(id, cursor, how)| {
             let (inner, machine, daemon) = (&inner, &machine, &daemon);
