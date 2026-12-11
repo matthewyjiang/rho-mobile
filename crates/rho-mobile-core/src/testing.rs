@@ -196,6 +196,16 @@ impl FakeMachine {
         self.daemon.set_agent(id, agent);
     }
 
+    /// Ends session `parent`'s oldest running subagent, as rho does when
+    /// its run answers.
+    ///
+    /// # Panics
+    ///
+    /// If the session runs no subagent: the test has a bug.
+    pub fn finish_subagent(&self, parent: &str) {
+        self.daemon.finish_subagent(&SessionId::from(parent));
+    }
+
     /// Has session `id`'s turn ask the person `question`.
     ///
     /// # Panics

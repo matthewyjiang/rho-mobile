@@ -23,6 +23,9 @@ struct WrappingField: View {
                 .lineLimit(lines)
                 .focused(focus)
                 .accessibilityIdentifier(identifier)
+                // The blank prompt leaves the system label empty; the
+                // wrapping hint above is what it says.
+                .accessibilityLabel(hint)
         }
     }
 }
