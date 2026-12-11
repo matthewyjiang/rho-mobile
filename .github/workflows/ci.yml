@@ -2,10 +2,9 @@ name: CI
 
 # Every run builds the committed Cargo.lock, --locked, so a lock that no
 # longer matches Cargo.toml fails rather than resolves anew, and a change
-# in rho-ui never turns an unrelated pull request red. rho-ui's latest
-# comes in through one pull request from chore/track-rho-ui
-# (track-rho-ui.yml), which dispatches this workflow on that branch. The
-# daily run catches a runner image change while rho-mobile is quiet.
+# in rho-ui never turns an unrelated pull request red; track-rho-ui.yml
+# moves the lock, in its own pull request. The daily run catches a runner
+# image change while rho-mobile is quiet.
 on:
   pull_request:
   push:

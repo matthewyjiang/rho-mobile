@@ -5,9 +5,9 @@
 # same, its patch removed when rho-ui has none, and each one locked to the
 # package rho-ui's own Cargo.lock records, not the newest release semver
 # allows. rho-mobile never picks a rho crate of its own. CI builds the
-# committed lock; the Track rho-ui workflow runs this daily for the track
-# pull request, from chore/track-rho-ui. Run it by hand only there, or for
-# a change that needs a newer rho-ui.
+# committed lock; .github/workflows/track-rho-ui.yml runs this daily, in
+# its own pull request. Run it by hand only on that pull request's branch,
+# or for a change that needs a newer rho-ui.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

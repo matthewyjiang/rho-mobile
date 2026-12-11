@@ -19,5 +19,5 @@
 ## Checklist
 
 - [ ] README and AGENTS.md describe the change
-- [ ] Built on the committed `Cargo.lock`; `scripts/track-rho-ui.sh` run only if this needs a newer rho-ui
+- [ ] `scripts/track-rho-ui.sh` not run, unless this needs a newer rho-ui (the Track rho-ui workflow moves the lock)
 - [ ] The app's XCTest run (`scripts/build-xcframework.sh --test-support`, then `xcodebuild test`), when the app sees the change
