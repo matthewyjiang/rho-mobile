@@ -23,7 +23,7 @@ use std::{
 use rho_ui_core::{
     session_list::{
         Activity, Filter, JobSession, LiveSession, RemoteSession, SavedSession, SessionList,
-        UNTITLED,
+        StartedBy, UNTITLED,
     },
     DaemonId, GitFolder, Kind, MachineId, NewSessionMark, Runtime, SessionId, SessionKey,
     SessionMark, SessionPullRequests,
@@ -115,6 +115,7 @@ impl Sessions {
                 turn_elapsed: job.turn_elapsed(),
                 parent: job.parent().map(key),
                 parent_address: job.parent_address().cloned(),
+                started_by: job.started_by_machine().cloned(),
                 runtime: job.runtime(),
                 updated: job.updated(),
                 asks: job.person_requests().to_vec(),
@@ -133,15 +134,24 @@ impl Sessions {
     /// started elsewhere lay over their own daemons' rows as rho-ui-core's
     /// `set_remote` merges them.
     fn set_saved(&mut self, machine: &MachineId, listing: rho_ui_core::SessionListing) {
+        let rho_ui_core::SessionListing {
+            sessions,
+            remote,
+            // The sessions `machine`'s outside agents started elsewhere stay
+            // out: the phone has no line for the holder they fold under,
+            // rho-ui's row of the agent's MCP server token. Each lists on its
+            // own where the phone reaches its machine, whose daemon names
+            // `machine` as what started it (`started_by`).
+            by_holder: _,
+        } = listing;
         let key = |id: &SessionId| SessionKey::new(machine.clone(), id.clone());
-        let remote = listing
-            .remote
+        let remote = remote
             .into_iter()
             .map(|session| {
                 let there = self.list.machine_of(&session.address.machine);
                 RemoteSession {
                     workspace: self.workspaces.index(&there, &session.cwd),
-                    parent: key(&SessionId::from(session.parent.clone())),
+                    by: StartedBy::Session(key(&SessionId::from(session.parent.clone()))),
                     machine: Arc::from(session.machine.as_str()),
                     title: session.title.as_deref().map(Arc::from),
                     updated: i64::try_from(session.updated_at).unwrap_or(i64::MAX),
@@ -154,8 +164,7 @@ impl Sessions {
             })
             .collect();
         self.list.set_remote(machine, remote);
-        let saved = listing
-            .sessions
+        let saved = sessions
             .into_iter()
             .map(|session| SavedSession {
                 id: key(session.id()),
@@ -169,6 +178,7 @@ impl Sessions {
                 mark: session.mark(),
                 parent: session.parent().map(key),
                 parent_address: session.parent_address().cloned(),
+                started_by: session.started_by_machine().cloned(),
                 kind: session.agent().map_or(Kind::Session, Kind::of),
                 runtime: session.runtime(),
                 agent: session.agent().map(str::to_owned),

@@ -493,8 +493,8 @@ pub(super) fn list_row<'a>(
 
 /// A line's item `item`, its rows by `at`, under its ID; `None` for an
 /// item that heads or ends a section, and for what the phone never lists:
-/// drafts, which it makes none of, and the gap the desktop stretches above
-/// the shelves.
+/// drafts, which it makes none of, holders, which it gives the list none
+/// of, and the gap the desktop stretches above the shelves.
 fn line(
     list: &SessionList,
     item: Item,
@@ -508,7 +508,10 @@ fn line(
         | Item::Leads(_)
         | Item::Sessions
         | Item::Header(_)
-        | Item::LeadEnd => return None,
+        | Item::LeadEnd
+        // No holder rows (`Sessions::set_saved`), so no sessions under one.
+        | Item::Holder(_)
+        | Item::Held(_) => return None,
         Item::Lead(ix) => (format!("lead-{}", key(ix)), ListItem::Lead { row: at(ix)? }),
         Item::Ask(line) => {
             let asked = asked(list, line)?;

@@ -38,6 +38,9 @@ pub enum Runtime {
     ClaudeCode,
     /// Antigravity, running rho's built-in session agent for it.
     Antigravity,
+    /// Devin, in Devin Cloud, running rho's built-in session agent for it
+    /// (rho 3.18). A preview runtime: [`Self::label`] says so.
+    Devin,
 }
 
 /// Whether a session is a lead: one opened as rho's [`LEAD_AGENT`], which
