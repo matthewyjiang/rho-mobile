@@ -21,10 +21,10 @@ use rho_mobile_core::{
     AgentItem, AgentPart, AgentsListing, BridgeRefusal, ChildRole, Client, ClientError,
     ClientEvent, Composing, ConnectionFailure, ConnectionState, DetachReason, Focus, ImageError,
     ImageRef, InputForm, InputReply, Lead, ListFold, ListItem, ListState, ListToggle, Machine,
-    MarkKind, NoticeLine, NoticeTone, OptionKind, OutgoingAttachment, PromptKey, Resume, RowSpan,
-    SearchLine, SectionHeader, SessionListing, SessionMove, SessionTimeline, SessionWriter, Shelf,
-    Snooze, StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn, TurnState, Urgency,
-    WorkStep,
+    MarkKind, NoticeLine, NoticeTone, OptionKind, Origin, OutgoingAttachment, PromptKey, Resume,
+    RhoNotice, RowSpan, SearchLine, SectionHeader, SessionListing, SessionMove, SessionTimeline,
+    SessionWriter, Shelf, Snooze, StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn,
+    TurnState, Urgency, WorkStep,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -1178,6 +1178,67 @@ fn a_report_is_one_line_with_its_body() {
             [true],
             "the card explains the wake: {:?}",
             timeline.rows
+        );
+    });
+}
+
+/// A user message says who wrote it when the person did not: another
+/// session, by its id and its title if it had one, or rho, and why, or a
+/// sender this client can't name. The person's own says no one.
+#[test]
+fn a_user_message_says_who_sent_it() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "s1").await.expect("s1 attaches");
+        client
+            .prompt("devbox", "s1", "report", Vec::new(), &PromptKey::new())
+            .await
+            .expect("the prompt starts a turn");
+        idle_reply(&client, "s1").await;
+        let lead = Origin::Session {
+            id: SessionId::from("lead"),
+            title: Some("Wire-up".to_owned()),
+        };
+        let untitled = Origin::Session {
+            id: SessionId::from("lead"),
+            title: None,
+        };
+        machine.fake.deliver_messages(
+            &SessionId::from("s1"),
+            &[
+                Delivered::Message(lead.clone(), "Merge #12 next."),
+                Delivered::Message(untitled.clone(), "Then rebase."),
+                Delivered::Message(Origin::Rho(RhoNotice::Restart), "Go on."),
+                Delivered::Message(Origin::Rho(RhoNotice::Notification), "It ended."),
+                Delivered::Message(Origin::Other, "Hello."),
+            ],
+            "Noted.",
+        );
+        assert_eq!(idle_reply(&client, "s1").await, "Noted.");
+        let timeline = client.timeline("devbox", "s1").expect("attached");
+        let users: Vec<_> = timeline
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                TimelineRow::User { text, origin, .. } => Some((text.as_str(), origin.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            users,
+            [
+                ("report", None),
+                ("Merge #12 next.", Some(lead)),
+                ("Then rebase.", Some(untitled)),
+                ("Go on.", Some(Origin::Rho(RhoNotice::Restart))),
+                ("It ended.", Some(Origin::Rho(RhoNotice::Notification))),
+                ("Hello.", Some(Origin::Other)),
+            ]
         );
     });
 }

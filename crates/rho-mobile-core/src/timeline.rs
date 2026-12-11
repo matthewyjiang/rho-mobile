@@ -16,8 +16,8 @@ use std::{
 
 use rho_ui_core::{
     presentation, summary, worst_ending, Entry, Handoff, HandoffState, Lead, Notice, NoticeTone,
-    NotificationSubject, OutputKind, RetryReason, Row, Step, Summary, ToolBody as CardBody,
-    ToolCall, ToolContent, ToolFact, ToolKind, ToolStatus, Urgency,
+    NotificationSubject, Origin, OutputKind, RetryReason, RhoNotice, Row, SessionId, Step, Summary,
+    ToolBody as CardBody, ToolCall, ToolContent, ToolFact, ToolKind, ToolStatus, Urgency,
 };
 
 use crate::{
@@ -243,7 +243,8 @@ pub enum TurnDelay {
 /// One row: a message, or a run of work between messages.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum TimelineRow {
-    /// A prompt, or a steer, which opens a turn.
+    /// A user message, which opens a turn: the person's prompt or steer,
+    /// or one another session or rho sent.
     User {
         /// The entry it is.
         entry: u32,
@@ -251,6 +252,11 @@ pub enum TimelineRow {
         text: String,
         /// The images attached to it, in order.
         images: Vec<ImageRef>,
+        /// Who wrote it, when the person did not: rho-ui's desktop draws
+        /// such a message as a row on its rail, not as a bubble. None for
+        /// the person's own, and for every message from a daemon from
+        /// before it says who wrote one.
+        origin: Option<Origin>,
     },
     /// A reply, as Markdown.
     Agent {
@@ -593,6 +599,42 @@ pub enum NoticeTone {
     Accent,
 }
 
+// A session's ID: the string the app opens a session by.
+uniffi::custom_type!(SessionId, String, {
+    remote,
+    lower: |id| id.as_str().to_owned(),
+    try_lift: |text| Ok(SessionId::from(text.as_str())),
+});
+
+/// Who wrote a user message the person did not, as the daemon says. A
+/// daemon from before it says so marks no message.
+#[uniffi::remote(Enum)]
+pub enum Origin {
+    /// Another session sent it, with session control's prompt or steer.
+    Session {
+        /// The session that sent it.
+        id: SessionId,
+        /// Its title when it sent the message, if it had one.
+        title: Option<String>,
+    },
+    /// Rho wrote it.
+    Rho(RhoNotice),
+    /// A sender a newer daemon names that this client doesn't know: not the
+    /// person, but no one it can name.
+    Other,
+}
+
+/// Why rho wrote a user message.
+#[uniffi::remote(Enum)]
+pub enum RhoNotice {
+    /// It continues a turn a daemon restart cut short.
+    Restart,
+    /// It tells the session of something that happened outside its turns.
+    Notification,
+    /// A reason a newer daemon gives; still rho's.
+    Other,
+}
+
 /// Why a turn asks the provider again.
 #[uniffi::remote(Enum)]
 pub enum RetryReason {
@@ -633,6 +675,7 @@ impl TimelineRow {
                 entry: at,
                 text: message.text().to_owned(),
                 images: image::attached(ix, message),
+                origin: message.origin().cloned(),
             },
             Some(Entry::Agent(message)) => Self::Agent {
                 entry: at,

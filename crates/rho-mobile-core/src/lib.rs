@@ -41,8 +41,8 @@ pub use pairing::{pair, PairFailure, PairedMachine};
 pub use rho_ui_core::{
     session_list::{shelf::Shelf, StreamKind},
     BridgeRefusal, CertificateProblem, Checkout, ChildRole, ConnectionFailure, KeychainError, Kind,
-    Lead, NoticeTone, OutputKind, RestartCost, RetryReason, Runtime, Summary, ToolFact, ToolKind,
-    Urgency,
+    Lead, NoticeTone, Origin, OutputKind, RestartCost, RetryReason, RhoNotice, Runtime, Summary,
+    ToolFact, ToolKind, Urgency,
 };
 pub use session_list::{
     AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart, ListFold, ListItem, ListLine,
