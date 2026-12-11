@@ -24,6 +24,8 @@ enum Fold: Hashable {
     case step(UInt32)
     /// A notice's or a card's body, by its entry.
     case notice(UInt32)
+    /// The whole of a message another session or rho sent, by its entry.
+    case message(UInt32)
 }
 
 /// What opens or folds something in a transcript, by tapping its line: a

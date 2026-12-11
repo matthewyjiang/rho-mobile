@@ -73,7 +73,7 @@ struct SessionView: View {
             // A lazy stack for long sessions is a follow-up, unmeasured yet.
             VStack(alignment: .leading, spacing: layout[Space.group]) {
                 if let timeline {
-                    TranscriptView(timeline: timeline, folds: $folds, clock: store.clock)
+                    TranscriptView(timeline: timeline, machine: key.machine, folds: $folds, clock: store.clock)
                         .environment(\.pictureSource, PictureSource(pictures: store.pictures, session: key))
                 }
             }

@@ -58,6 +58,28 @@ struct Markdown: View {
             }
     }
 
+    /// The first words of Markdown `text` as plain text, as rho-ui's
+    /// `plain::lead(text, Words)` reads them: the first paragraph, heading,
+    /// quote or first list item, past code and tables, with its markup, images
+    /// and math delimiters read away. Foundation's presentation intent
+    /// carries the block structure its rendered characters flatten away.
+    @MainActor
+    static func lead(_ text: String) -> String {
+        guard let markdown = try? MessageParser().attributedString(for: text) else { return "" }
+        var chosen: PresentationIntent?
+        var lead = ""
+        for run in markdown.runs {
+            guard let intent = run.presentationIntent, leadsWords(intent) else {
+                if chosen != nil { break }
+                continue
+            }
+            if let chosen, intent != chosen { break }
+            if chosen == nil { chosen = intent }
+            lead += words(in: run, of: markdown)
+        }
+        return lead.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     /// `prose` as inline Markdown, for a preview that keeps links and
     /// emphasis but no blocks.
     @MainActor static func inline(_ prose: String) -> AttributedString {
@@ -82,6 +104,36 @@ struct Markdown: View {
         let formats: Set = ["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "tif", "tiff", "webp"]
         return formats.contains(url.pathExtension.lowercased()) ? url.absoluteString : nil
     }
+}
+
+/// The plain text `run` adds to a lead: none for an image, its formula's
+/// source without its dollars for math, and its characters otherwise.
+private func words(in run: AttributedString.Runs.Run, of markdown: AttributedString) -> String {
+    if run.imageURL != nil { return "" }
+    guard let attachment = run.attributes[keyPath: \.textual.attachment] else {
+        return String(markdown[run.range].characters)
+    }
+    let source = attachment.description
+    let dollars = source.hasPrefix("$$") ? 2 : source.hasPrefix("$") ? 1 : 0
+    guard dollars > 0, source.count > dollars * 2 else { return source }
+    return String(source.dropFirst(dollars).dropLast(dollars))
+}
+
+/// Whether `intent` is a block rho-ui's `Lead::Words` takes, and not a
+/// code block or a table, whose cells it doesn't read as a lead.
+private func leadsWords(_ intent: PresentationIntent) -> Bool {
+    var words = false
+    for component in intent.components {
+        switch component.kind {
+        case .codeBlock, .table, .tableHeaderRow, .tableRow, .tableCell:
+            return false
+        case .paragraph, .header, .blockQuote, .listItem:
+            words = true
+        default:
+            continue
+        }
+    }
+    return words
 }
 
 // MARK: Parsing

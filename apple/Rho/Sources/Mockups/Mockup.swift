@@ -187,6 +187,14 @@ struct Mockup: Identifiable {
         Mockup(id: "04-subagent-running-kept", path: [.session(Fixtures.subagent)], seed: Seed(draft: "Look further"), change: subagenting(Fixtures.subagentKept)),
         Mockup(id: "04-subagent-ended-rho", path: [.session(Fixtures.subagent)], change: subagenting(Fixtures.subagentEnded)),
         Mockup(id: "04-subagent-ended-non-rho", path: [.session(Fixtures.subagent)], change: subagenting(Fixtures.subagentEndedNonRho)),
+        // Messages another session, rho, or an unnamed sender wrote, beside
+        // the person's own bubble; the titled session's opened to its body.
+        Mockup(id: "04-session-message-origins", path: [tally]) {
+            $0.timelines[Fixtures.tally] = Fixtures.messageOrigins
+        },
+        Mockup(id: "04-session-message-origin-open", path: [tally], seed: Seed(folds: Fixtures.messageOriginOpen, transcriptY: 0)) {
+            $0.timelines[Fixtures.tally] = Fixtures.messageOrigins
+        },
     ]
 
     /// Shows subagent fixture `timeline`: its row only in the list's row

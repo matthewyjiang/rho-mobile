@@ -33,6 +33,45 @@ final class SessionUITests: XCTestCase {
         }
     }
 
+    /// A prompt another session sent is a rail row with its sender's chip,
+    /// not the person's bubble. The row opens the whole message; the chip
+    /// opens the sender, while a prompt typed here still draws as a bubble.
+    func testAMessageAnotherSessionSentShowsAsARailRow() {
+        withFakeMachine { fake in
+            fake.saveSession(id: "lead", title: "Ship the release")
+            let app = follow(fake)
+            fake.deliverMessage(
+                session: "s1",
+                origin: .session(id: "lead", title: "Ship the release"),
+                text: "## Merge #12 next\n\nThe whole message stays available.",
+                reply: "Noted."
+            )
+
+            let row = app.buttons["Merge #12 next"]
+            XCTAssertTrue(row.waitForExistence(timeout: wait), "the message is a row: \(app.debugDescription)")
+            let chip = app.buttons["Ship the release"]
+            XCTAssertTrue(chip.exists, "the row names its sender")
+            XCTAssertFalse(app.staticTexts["The whole message stays available."].exists, "the message starts folded")
+
+            row.tap()
+            XCTAssertTrue(
+                app.staticTexts["The whole message stays available."].waitForExistence(timeout: wait),
+                "the whole message opened: \(app.debugDescription)"
+            )
+
+            send(app, "move")
+            XCTAssertTrue(app.staticTexts["Moved."].waitForExistence(timeout: wait), "the reply: \(app.debugDescription)")
+            let own = app.staticTexts["move"]
+            XCTAssertTrue(own.waitForExistence(timeout: wait), "the person's prompt")
+            XCTAssertGreaterThan(own.frame.minX, app.frame.midX, "the person's own prompt is still a trailing bubble")
+
+            XCTAssertTrue(chip.wait(for: \.isHittable, toEqual: true, timeout: wait), "the sender chip takes a tap")
+            chip.tap()
+            XCTAssertTrue(app.navigationBars["Ship the release"].waitForExistence(timeout: wait), "the sender opened")
+            eventually("the sender is followed") { fake.followers(session: "lead") == 1 }
+        }
+    }
+
     /// A session whose turn ended while nobody looked shows Done; opening
     /// it is seeing it, so back on the list it shows Done no more.
     func testOpeningASessionClearsItsDone() {
