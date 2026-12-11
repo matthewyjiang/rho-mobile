@@ -4,10 +4,13 @@ name: TestFlight
 # uploads it to TestFlight, signed in the cloud through an App Store Connect
 # API key: the runner holds no certificate or profile. Internal testers get
 # every build; the external group (TESTFLIGHT_GROUP) gets one when a run by
-# hand asks, and on main a version it hasn't had yet. A pull request that
-# touches the app archives it unsigned, to prove the Release build and what
-# App Store validation checks, and uploads nothing. The build ships the
-# committed Cargo.lock, as CI builds it.
+# hand asks, and on main a version it hasn't had yet. A run by hand with
+# `upload` off signs the same way, making any profile it needs, but exports
+# the .ipa instead, says in its summary what it signed, and uploads no
+# build: it proves a branch's signing, as a new target or entitlement
+# needs, without spending one. A pull request that touches the app archives it unsigned, to
+# prove the Release build and what App Store validation checks, and uploads
+# nothing. The build ships the committed Cargo.lock, as CI builds it.
 on:
   pull_request:
     paths:
@@ -29,6 +32,10 @@ on:
         description: Send to the external TestFlight group, even a version it has had
         type: boolean
         default: false
+      upload:
+        description: Upload to TestFlight; off, sign and export only, and say what was signed
+        type: boolean
+        default: true
 
 # A new push to a PR replaces its running check; other runs go on, with
 # their uploads in order (the archive job's own group).
@@ -53,6 +60,10 @@ jobs:
     outputs:
       # skip, unsigned or upload.
       mode: ${{ steps.gate.outputs.mode }}
+      # A run by hand with `upload` off: an upload's signing, exported, not
+      # uploaded. On a push `inputs` is empty, so `!inputs.upload` alone
+      # would be true there; the event check keeps a push uploading.
+      export-only: ${{ github.event_name == 'workflow_dispatch' && !inputs.upload }}
     steps:
       - uses: actions/checkout@v7
       - name: Check layout literals
@@ -76,19 +87,21 @@ jobs:
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
 
   archive:
-    name: Archive${{ needs.gate.outputs.mode == 'upload' && ' and upload' || ' (unsigned)' }}
+    name: Archive${{ needs.gate.outputs.mode == 'upload' && (needs.gate.outputs.export-only == 'true' && ' and export' || ' and upload') || ' (unsigned)' }}
     needs: gate
     if: needs.gate.outputs.mode != 'skip'
     runs-on: xcode-27
     timeout-minutes: 60
     # One upload at a time, in push order; a newer push waits rather than
-    # cancel one in flight.
+    # cancel one in flight. An export-only run queues apart, so it never
+    # replaces an upload waiting its turn.
     concurrency:
-      group: testflight-archive-${{ github.ref }}
+      group: testflight-archive-${{ github.ref }}${{ needs.gate.outputs.export-only == 'true' && '-export' || '' }}
       cancel-in-progress: false
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
       UPLOAD: ${{ needs.gate.outputs.mode == 'upload' }}
+      EXPORT_ONLY: ${{ needs.gate.outputs.export-only }}
       # The run's number, so it rises with every run; the attempt keeps a
       # rerun from colliding with an upload already made.
       BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
@@ -128,18 +141,21 @@ jobs:
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: ./scripts/write-asc-key.sh
-      # Cloud-managed signing: Xcode makes the App Store profile and signs
-      # with the team's cloud distribution certificate, then uploads.
-      - name: Sign and upload to TestFlight
+      # Cloud-managed signing: Xcode makes the App Store profiles and signs
+      # with the team's cloud distribution certificate, then uploads, or
+      # with `upload` off, writes the .ipa to the export path instead.
+      - name: Sign and ${{ env.EXPORT_ONLY == 'true' && 'export' || 'upload to TestFlight' }}
         if: env.UPLOAD == 'true'
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           DEVELOPMENT_TEAM: ${{ secrets.DEVELOPMENT_TEAM }}
+          DESTINATION: ${{ env.EXPORT_ONLY == 'true' && 'export' || 'upload' }}
         run: |
           options="$RUNNER_TEMP/ExportOptions.plist"
           cp apple/ExportOptions.plist "$options"
           plutil -insert teamID -string "$DEVELOPMENT_TEAM" "$options"
+          plutil -replace destination -string "$DESTINATION" "$options"
           xcodebuild -exportArchive -archivePath "$ARCHIVE" \
             -exportOptionsPlist "$options" -exportPath "$RUNNER_TEMP/export" \
             -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" \
@@ -148,12 +164,49 @@ jobs:
       - name: Remove the App Store Connect key
         if: always()
         run: '[ -z "${ASC_KEY_PATH:-}" ] || rm -f "$ASC_KEY_PATH"'
+      # Each bundle the .ipa holds, the app and its extensions: its bundle
+      # ID and versions, the certificate that signed it and its
+      # entitlements, the team ID (a secret here) shown as TEAM. Once the key
+      # is gone: it needs none.
+      - name: Say what was signed
+        if: env.UPLOAD == 'true' && env.EXPORT_ONLY == 'true'
+        env:
+          DEVELOPMENT_TEAM: ${{ secrets.DEVELOPMENT_TEAM }}
+          TESTERS: ${{ inputs.testers == true }}
+        run: |
+          set -o pipefail
+          if [ "$TESTERS" = true ]; then
+            echo "::notice title=Nothing for testers::A run with upload off uploads no build, so no group gets one."
+          fi
+          unpacked="$RUNNER_TEMP/signed"
+          ipa=$(find "$RUNNER_TEMP/export" -maxdepth 1 -name '*.ipa' | head -n 1)
+          [ -n "$ipa" ] || { echo "::error::The export wrote no .ipa"; exit 1; }
+          unzip -q "$ipa" -d "$unpacked"
+          {
+            echo "## Signed, not uploaded"
+            find "$unpacked/Payload" \( -name '*.app' -o -name '*.appex' \) -type d | sort |
+              while read -r bundle; do
+                info="$bundle/Info.plist"
+                read_key() { /usr/libexec/PlistBuddy -c "Print :$1" "$info"; }
+                echo
+                echo "### $(read_key CFBundleIdentifier)"
+                echo
+                echo "Version $(read_key CFBundleShortVersionString), build $(read_key CFBundleVersion)"
+                echo
+                echo '```'
+                codesign -dvv "$bundle" 2>&1 | grep -E '^(Authority|TeamIdentifier)='
+                codesign -d --entitlements - --xml "$bundle"
+                echo
+                echo '```'
+              done
+          } | sed "s/$DEVELOPMENT_TEAM/TEAM/g" >> "$GITHUB_STEP_SUMMARY"
 
   # Off the Mac: the wait for App Store Connect's processing is most of it.
   testers:
     name: Hand to testers
     needs: [gate, archive]
-    if: needs.gate.outputs.mode == 'upload'
+    # Not after a run by hand that only exported.
+    if: needs.gate.outputs.mode == 'upload' && needs.gate.outputs.export-only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
