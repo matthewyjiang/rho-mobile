@@ -17,8 +17,8 @@ rust-version = "1.100"
 # `lan-trust` are all off.
 #
 # It tracks a branch, not a rev: Cargo.lock records the commit built, and
-# `scripts/track-rho-ui.sh` moves it to the branch's latest, as CI does on
-# every run.
+# `scripts/track-rho-ui.sh` moves it to the branch's latest, in the track
+# pull request from chore/track-rho-ui (README).
 rho-ui-core = { git = "https://github.com/matthewyjiang/rho-ui", branch = "main", default-features = false }
 
 # The app's bindings: Swift now, Kotlin later, from proc macros (no UDL).

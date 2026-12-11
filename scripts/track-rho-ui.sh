@@ -4,8 +4,10 @@
 # each one rho-ui patches (on its main, between releases) patched here the
 # same, its patch removed when rho-ui has none, and each one locked to the
 # package rho-ui's own Cargo.lock records, not the newest release semver
-# allows. rho-mobile never picks a rho crate of its own. CI runs it before
-# it builds; run it by hand to take rho-ui's latest.
+# allows. rho-mobile never picks a rho crate of its own. CI builds the
+# committed lock; the Track rho-ui workflow runs this daily for the track
+# pull request, from chore/track-rho-ui. Run it by hand only there, or for
+# a change that needs a newer rho-ui.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

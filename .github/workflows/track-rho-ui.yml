@@ -1,0 +1,98 @@
+name: Track rho-ui
+
+# Moves Cargo.lock to the latest commit of the rho-ui branch Cargo.toml
+# tracks (scripts/track-rho-ui.sh), in one pull request from
+# chore/track-rho-ui, so every other pull request builds the committed lock.
+# A move that breaks the build turns that pull request red, and the
+# adaptation is pushed onto its branch: while it is open, a later move goes
+# on top of the branch, never in place of it. Once it merges or closes, the
+# next move starts the branch again from main.
+on:
+  schedule:
+    - cron: "41 9 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: track-rho-ui
+  cancel-in-progress: false
+
+permissions:
+  contents: write # push the branch
+  pull-requests: write # open the pull request and retitle it
+  actions: write # dispatch ci.yml on the branch
+
+env:
+  BRANCH: chore/track-rho-ui
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  track:
+    name: Track rho-ui
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      # cargo, for the script's `cargo update`.
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: rust
+      # On top of the open pull request's branch, adaptation and all; from
+      # main when there is none.
+      - name: Check out the branch
+        run: |
+          pr=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            git checkout -B "$BRANCH" "origin/$BRANCH"
+          else
+            git checkout -B "$BRANCH" origin/main
+          fi
+          echo "PR=$pr" >> "$GITHUB_ENV"
+      - name: Track rho-ui's latest
+        run: ./scripts/track-rho-ui.sh
+      - name: Commit and push the move
+        id: move
+        run: |
+          if git diff --quiet -- Cargo.toml Cargo.lock; then
+            echo "Cargo.lock already has rho-ui's latest."
+            exit 0
+          fi
+          sha=$(awk '/^name = "rho-ui-core"$/ { found = 1 } found && /^source = / { sub(/.*#/, ""); sub(/"$/, ""); print; exit }' Cargo.lock)
+          title="chore: track rho-ui ${sha:0:7}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet -m "$title" -m "rho-ui main at $sha, by scripts/track-rho-ui.sh." -- Cargo.toml Cargo.lock
+          # A new branch replaces one whose pull request merged or closed;
+          # an open one's only moves forward.
+          if [ -n "$PR" ]; then
+            git push origin "HEAD:refs/heads/$BRANCH"
+          else
+            git push --force origin "HEAD:refs/heads/$BRANCH"
+          fi
+          echo "title=$title" >> "$GITHUB_OUTPUT"
+      # A push with this workflow's token starts no other workflow; a
+      # dispatch does, and its checks show on the pull request's head.
+      - name: Run CI on the branch
+        if: steps.move.outputs.title
+        run: gh workflow run ci.yml --ref "$BRANCH"
+      - name: Open or retitle the pull request
+        if: steps.move.outputs.title
+        env:
+          TITLE: ${{ steps.move.outputs.title }}
+        run: |
+          if [ -n "$PR" ]; then
+            gh pr edit "$PR" --title "$TITLE"
+            exit 0
+          fi
+          body=$(mktemp)
+          cat > "$body" <<EOF
+          Moves \`Cargo.lock\` to the latest commit of rho-ui \`main\`, through \`scripts/track-rho-ui.sh\`. Opened by the [Track rho-ui workflow]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/track-rho-ui.yml).
+
+          When CI fails here, push the adaptation onto \`$BRANCH\`. While this pull request is open, a newer rho-ui commit lands on top of the branch as one more commit, and the title follows it.
+          EOF
+          if ! gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$body"; then
+            echo "::error title=No pull request for $BRANCH::GitHub refused to let this workflow open the pull request. Turn on Settings > Actions > General > \"Allow GitHub Actions to create and approve pull requests\", or open it from $BRANCH by hand."
+            exit 1
+          fi
