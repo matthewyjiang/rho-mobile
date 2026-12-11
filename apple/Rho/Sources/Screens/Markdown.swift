@@ -71,7 +71,7 @@ struct Markdown: View {
         var lead = ""
         for run in markdown.runs {
             guard let intent = run.presentationIntent else { continue }
-            if chosen == nil, !leadsWords(intent) { continue }
+            if chosen == nil, !opensLead(intent) { continue }
             if let chosen, !sameLead(intent, as: chosen) { break }
             // Foundation drops the newlines between blocks; insert the
             // space a plain-text rendering needs before normalization.
@@ -150,6 +150,14 @@ private func leadContainer(in intent: PresentationIntent) -> PresentationIntent.
     case (nil, nil):
         return nil
     }
+}
+
+/// Whether `intent` can start a lead. A quote or first list item can start
+/// in code or a table: rho-ui chooses the whole Markdown node, whose plain
+/// text includes those children. Only a top-level code block or table is
+/// skipped.
+private func opensLead(_ intent: PresentationIntent) -> Bool {
+    leadContainer(in: intent) != nil || leadsWords(intent)
 }
 
 /// Whether `intent` is a block rho-ui's `Lead::Words` takes, and not a
