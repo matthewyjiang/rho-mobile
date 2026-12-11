@@ -1422,8 +1422,8 @@ impl LinkState {
     /// Opens `session` to follow whenever the machine connects, as `role`
     /// says, and returns the connection open now, if one is. One already
     /// followed stays as it is: its attach, or its next connection's,
-    /// follows it. Not on a
-    /// machine removed meanwhile, which tells the app nothing more.
+    /// follows it. Not on a machine removed meanwhile, which tells the app
+    /// nothing more.
     fn follow(
         &mut self,
         machine: &str,
