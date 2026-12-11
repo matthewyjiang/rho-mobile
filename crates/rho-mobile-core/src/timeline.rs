@@ -72,15 +72,17 @@ pub enum SessionWriter {
     /// steer and the rest as [`TurnState`] says. Any session but a
     /// subagent's, and a subagent's once the person's prompt attached it.
     Person,
-    /// A subagent's run: the client observes it, and it takes nothing,
-    /// steer, answer, stop or prompt, as the desktop shows no composer.
+    /// A subagent's run: the client observes it. Offer no composer, as
+    /// the desktop doesn't: it takes no steer, answer or stop, and a
+    /// prompt only in the moment its run may have just ended.
     Run {
         /// Whether rho continues it once its run ended, so it takes a
         /// prompt then: the desktop says "Message it once its run ends",
         /// unless `kept`.
         continuable: bool,
-        /// Whether the person's prompt was just refused as busy: a run its
-        /// parent started writes it, as the parent follows it up. The
+        /// Whether the person's prompt was refused as busy, until that run
+        /// ends: a run its parent started writes it, as the parent follows
+        /// it up. The
         /// desktop keeps the prompt for once that run ended
         /// (`render_kept`); the prompt's error says so here.
         kept: bool,

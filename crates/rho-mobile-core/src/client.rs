@@ -2353,7 +2353,8 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
 
 /// Makes `writer` the writer of open `session` of `machine`, and tells the
 /// app what that changes of what the person can send it. Every change of
-/// writer goes through here. Under the machine's state lock, which holds
+/// who writes it goes through here; set `join_refused` first, which the
+/// app reads as `kept`. Under the machine's state lock, which holds
 /// `open`.
 fn set_writer(events: &Events, machine: &str, session: &str, open: &mut Open, writer: Writer) {
     open.writer = writer;
