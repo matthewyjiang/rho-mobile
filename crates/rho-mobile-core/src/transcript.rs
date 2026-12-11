@@ -15,8 +15,8 @@ use rho_ui_core::{
 use crate::{
     snapshot::InputPrompt,
     timeline::{
-        index, span, RunningTurn, SessionTimeline, TimelineChange, TimelineRow, Turn, TurnDelay,
-        TurnState,
+        index, span, Composing, RunningTurn, SessionTimeline, TimelineChange, TimelineRow, Turn,
+        TurnDelay, TurnState,
     },
 };
 
@@ -169,12 +169,13 @@ impl Transcript {
         ended.into_iter().min()
     }
 
-    /// The whole timeline, with `inputs` and `state`.
+    /// The whole timeline, with `inputs`, `state` and `composing`.
     pub(crate) fn whole(
         &self,
         session: &Session,
         inputs: Vec<InputPrompt>,
         state: TurnState,
+        composing: Composing,
     ) -> SessionTimeline {
         let TimelineChange { rows, turns, .. } = self.change(
             session,
@@ -189,6 +190,7 @@ impl Transcript {
             turns,
             inputs,
             state,
+            composing,
         }
     }
 

@@ -59,9 +59,9 @@ pub use start::{
 #[cfg(feature = "test-support")]
 pub use testing::{FakeDevice, FakeMachine};
 pub use timeline::{
-    running_text, took_text, BadEnding, DeferredOutput, FileDiff, NoticeLine, RowSpan, RunningTurn,
-    SearchLine, SessionTimeline, TextRange, TimelineChange, TimelineRow, ToolBody, ToolState,
-    ToolStep, Turn, TurnDelay, TurnState, WorkRow, WorkStep,
+    running_text, took_text, BadEnding, Composing, ContextUse, DeferredOutput, FileDiff,
+    NoticeLine, RowSpan, RunningTurn, SearchLine, SessionTimeline, TextRange, TimelineChange,
+    TimelineRow, ToolBody, ToolState, ToolStep, Turn, TurnDelay, TurnState, WorkRow, WorkStep,
 };
 pub use words::certificate_words;
 

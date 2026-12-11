@@ -38,6 +38,48 @@ pub struct SessionTimeline {
     pub inputs: Vec<InputPrompt>,
     /// Its turn's state, with the turn that runs, if one does.
     pub state: TurnState,
+    /// What the person can send it, and who runs it.
+    pub composing: Composing,
+}
+
+/// What the person can send a session, and who runs it, as rho-ui's
+/// desktop shows a subagent's session (`session_view/subagent.rs`): while
+/// its run writes it, no composer, but a line naming the agent, its model
+/// and how full its context is, and that it takes a message once its run
+/// ends; after, the composer again, if rho can continue it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Composing {
+    /// Whether the client observes it, a subagent's session, rather than
+    /// attaching to it: it takes no steer, answer or stop then, and a
+    /// prompt only as [`Self::takes_prompt`] says.
+    pub observed: bool,
+    /// Whether a prompt goes now, attaching an observed session first: any
+    /// session the client attaches to, and an observed one once its run
+    /// ended, if rho can continue it. [`TurnState`] says whether a turn
+    /// takes it then.
+    pub takes_prompt: bool,
+    /// Whether it takes a prompt once its run ended, an observed session:
+    /// rho continues it, as the session list says its runtime is rho's.
+    /// The desktop's line says "Message it once its run ends" then. True
+    /// for a session the client attaches to.
+    pub continuable: bool,
+    /// The agent it runs as, once it says; `None` for the default agent.
+    pub agent: Option<String>,
+    /// Its model's name, as its options give it, once they arrive.
+    pub model: Option<String>,
+    /// Its reasoning level's name, unless its runtime sets its own.
+    pub reasoning: Option<String>,
+    /// How full its context is, once its runtime reports it.
+    pub context: Option<ContextUse>,
+}
+
+/// How much of a session's context is in use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ContextUse {
+    /// Tokens in use.
+    pub used: u64,
+    /// The model's context window, in tokens, when known.
+    pub size: Option<u64>,
 }
 
 /// Where a tool call is in its life.

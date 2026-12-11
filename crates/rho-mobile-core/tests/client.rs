@@ -19,11 +19,11 @@ use std::{
 use futures::FutureExt as _;
 use rho_mobile_core::{
     AgentItem, AgentPart, AgentsListing, BridgeRefusal, ChildRole, Client, ClientError,
-    ClientEvent, ConnectionFailure, ConnectionState, DetachReason, Focus, ImageError, ImageRef,
-    InputForm, InputReply, Lead, ListFold, ListItem, ListState, ListToggle, Machine, MarkKind,
-    NoticeLine, NoticeTone, OptionKind, OutgoingAttachment, PromptKey, Resume, RowSpan, SearchLine,
-    SectionHeader, SessionListing, SessionMove, SessionTimeline, Shelf, Snooze, StreamKind,
-    TimelineRow, ToolBody, ToolFact, ToolKind, Turn, TurnState, Urgency, WorkStep,
+    ClientEvent, Composing, ConnectionFailure, ConnectionState, DetachReason, Focus, ImageError,
+    ImageRef, InputForm, InputReply, Lead, ListFold, ListItem, ListState, ListToggle, Machine,
+    MarkKind, NoticeLine, NoticeTone, OptionKind, OutgoingAttachment, PromptKey, Resume, RowSpan,
+    SearchLine, SectionHeader, SessionListing, SessionMove, SessionTimeline, Shelf, Snooze,
+    StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn, TurnState, Urgency, WorkStep,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -3342,6 +3342,231 @@ fn a_prompt_given_up_offline_leaves_a_subagent_observed() {
         client.resume_now();
         replaced(&client, &sub).await;
         assert_eq!(machine.fake.attaches(&sub), 0, "observed again");
+        assert_eq!(machine.fake.prompts(&sub), 0);
+    });
+}
+
+/// Waits for the connection to close for a suspend.
+async fn suspended(client: &Client) {
+    until(client, "suspended", |event| match event {
+        ClientEvent::Connection {
+            state: ConnectionState::Suspended,
+            ..
+        } => Some(()),
+        _ => None,
+    })
+    .await;
+}
+
+/// What the person can send subagent session `sub`, as the next change in
+/// which `want` holds says it: its context, say, changes before its run
+/// ends.
+async fn composing_when(
+    client: &Client,
+    sub: &str,
+    want: impl Fn(&Composing) -> bool,
+) -> Composing {
+    until(client, "what it takes changed", |event| match event {
+        ClientEvent::ComposingChanged {
+            session, composing, ..
+        } if session == sub && want(&composing) => Some(composing),
+        _ => None,
+    })
+    .await
+}
+
+/// While a subagent's run writes its session, the session says it is
+/// observed and takes no prompt, with the agent and model the desktop's
+/// line names; its run's end says, with no reopening, that it takes one.
+#[test]
+fn an_observed_subagent_says_it_takes_a_prompt_once_its_run_ends() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        let sub = start_subagent(&client).await;
+        client
+            .attach("devbox", &sub)
+            .await
+            .expect("the subagent's session is followed");
+        let (_, timeline) = replaced(&client, &sub).await;
+        let running = timeline.composing;
+        assert!(running.observed);
+        assert!(!running.takes_prompt, "its run writes it");
+        assert!(running.continuable, "rho runs it");
+        // The fake's subagent runs as "worker" on "Huge · High".
+        assert_eq!(running.agent.as_deref(), Some("worker"));
+        assert_eq!(running.model.as_deref(), Some("Huge"));
+        assert_eq!(running.reasoning.as_deref(), Some("High"));
+
+        machine.fake.finish_subagent(&SessionId::from("s1"));
+        let ended = composing_when(&client, &sub, |composing| composing.takes_prompt).await;
+        assert!(ended.observed, "{ended:?}");
+        assert_eq!(
+            client.timeline("devbox", &sub).expect("followed").composing,
+            ended
+        );
+    });
+}
+
+/// A subagent on a runtime rho can't continue takes no prompt once its
+/// run ended, as the desktop offers it no composer.
+#[test]
+fn a_subagent_rho_cant_continue_takes_no_prompt() {
+    let machine = Machine1::start(Script::default());
+    machine.fake.start_subagents_on_claude();
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        let sub = start_subagent(&client).await;
+        client
+            .attach("devbox", &sub)
+            .await
+            .expect("the subagent's session is followed");
+        replaced(&client, &sub).await;
+        machine.fake.finish_subagent(&SessionId::from("s1"));
+        run_ended(&client, &sub).await;
+        let composing = client.timeline("devbox", &sub).expect("followed").composing;
+        assert!(
+            composing.observed && !composing.takes_prompt && !composing.continuable,
+            "{composing:?}"
+        );
+        assert!(matches!(
+            (client.prompt("devbox", &sub, "move", Vec::new(), &PromptKey::new())).await,
+            Err(ClientError::Unsupported { .. })
+        ));
+        assert_eq!(machine.fake.attaches(&sub), 0);
+    });
+}
+
+/// A subagent's session observed as the connection closes is observed
+/// again on the next, from where it left off, not attached.
+#[test]
+fn a_reconnect_observes_a_running_subagent_again() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        let sub = start_subagent(&client).await;
+        client
+            .attach("devbox", &sub)
+            .await
+            .expect("the subagent's session is followed");
+        replaced(&client, &sub).await;
+
+        client.suspend_now();
+        suspended(&client).await;
+        client.resume_now();
+        let (resume, timeline) = replaced(&client, &sub).await;
+        assert_eq!(resume, Resume::Tail);
+        assert!(timeline.composing.observed);
+        machine.fake.finish_subagent(&SessionId::from("s1"));
+        assert_eq!(
+            idle_reply_followed(&client, &sub).await,
+            "Found the parser."
+        );
+        assert_eq!(machine.fake.attaches(&sub), 0, "only observed");
+    });
+}
+
+/// A subagent's session whose run ended isn't followed again on the next
+/// connection: what it showed is all there is, until a prompt.
+#[test]
+fn a_reconnect_leaves_an_ended_subagent_as_it_was() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        let sub = start_subagent(&client).await;
+        client
+            .attach("devbox", &sub)
+            .await
+            .expect("the subagent's session is followed");
+        replaced(&client, &sub).await;
+        machine.fake.finish_subagent(&SessionId::from("s1"));
+        run_ended(&client, &sub).await;
+
+        client.suspend_now();
+        suspended(&client).await;
+        client.resume_now();
+        // s1 attaches again as the subagent's session would have been
+        // observed again, then a session attached after both: neither
+        // finds the subagent's session replayed.
+        let mut replays = Vec::new();
+        until(&client, "s1 attached again", |event| match event {
+            ClientEvent::TimelineReplaced { session, .. } => {
+                replays.push(session.clone());
+                (session == "s1").then_some(())
+            }
+            _ => None,
+        })
+        .await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        until(&client, "old's replay", |event| match event {
+            ClientEvent::TimelineReplaced { session, .. } => {
+                replays.push(session.clone());
+                (session == "old").then_some(())
+            }
+            _ => None,
+        })
+        .await;
+        assert!(!replays.contains(&sub), "{replays:?}");
+        let composing = client.timeline("devbox", &sub).expect("followed").composing;
+        assert!(
+            composing.observed && composing.takes_prompt,
+            "{composing:?}"
+        );
+    });
+}
+
+/// A prompt to an ended subagent given up while its attach is on its way,
+/// whose connection then closes, leaves the session observed: the next
+/// connection observes it, and attaches nothing for no prompt.
+#[test]
+fn a_join_whose_prompt_went_ends_with_its_connection() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        let sub = start_subagent(&client).await;
+        client
+            .attach("devbox", &sub)
+            .await
+            .expect("the subagent's session is followed");
+        replaced(&client, &sub).await;
+        machine.fake.finish_subagent(&SessionId::from("s1"));
+        run_ended(&client, &sub).await;
+
+        machine.fake.hold(Answers::Attaches);
+        let given_up = client
+            .prompt("devbox", &sub, "move", Vec::new(), &PromptKey::new())
+            .now_or_never();
+        assert!(given_up.is_none(), "it waits for its attach");
+        until_fact("the attach reached the daemon", || {
+            machine.fake.waiting(Answers::Attaches) == 1
+        })
+        .await;
+        client.suspend_now();
+        suspended(&client).await;
+        client.resume_now();
+        let (_, timeline) = replaced(&client, &sub).await;
+        assert!(timeline.composing.observed, "{:?}", timeline.composing);
+        assert_eq!(machine.fake.attaches(&sub), 0);
         assert_eq!(machine.fake.prompts(&sub), 0);
     });
 }
