@@ -32,9 +32,9 @@ use rho_ui_core::{
         TuiJob, COMPACTED, LEAD_CARDS, TUI_SESSION,
     },
     Attachment, BranchLookup, BridgeTarget, Daemon, DaemonEvent, DaemonId, DaemonIdentity,
-    DaemonTarget, Image, ImageFormat, LinkedPullRequest, ModelRef, NewSessionMark, OptionChange,
-    Prompt, PullRequestLinkOrigin, PullRequestRollup, PullRequestState, SessionId, SessionMark,
-    MAX_PROMPT_ATTACHMENT_BYTES,
+    DaemonTarget, Image, ImageFormat, LinkedPullRequest, MachineStarter, ModelRef, NewSessionMark,
+    OptionChange, Prompt, PullRequestLinkOrigin, PullRequestRollup, PullRequestState, SessionId,
+    SessionMark, MAX_PROMPT_ATTACHMENT_BYTES,
 };
 use smol::block_on;
 
@@ -2329,6 +2329,43 @@ fn a_worker_only_heard_on_an_unpaired_machine_opens_nothing() {
             .expect("the worker's row");
         assert!(row.heard_only, "{row:?}");
         assert!(row.moves.is_empty(), "{row:?}");
+    });
+}
+
+/// A session a machine started on another for an outside agent there, such
+/// as an MCP client, lists on its own as its machine's daemon lists it,
+/// though the starting machine's daemon lists it under the agent's holder:
+/// the phone has no line for a holder, under which rho-ui's desktop folds
+/// it, so no closed fold hides it.
+#[test]
+fn a_session_an_outside_agent_started_lists_on_its_own() {
+    let workstation = Machine1::start(Script::default());
+    let mac = Machine1::start(Script::default());
+    let workstation_id =
+        DaemonId::new("00000000-0000-4000-8000-000000000001").expect("a daemon's id");
+    let mac_id = DaemonId::new("00000000-0000-4000-8000-000000000002").expect("a daemon's id");
+    let mac_identity = DaemonIdentity::new(mac_id, "mac");
+    (workstation.fake).set_identity(DaemonIdentity::new(workstation_id.clone(), "workstation"));
+    mac.fake.set_identity(mac_identity.clone());
+    let grok = MachineStarter::new(workstation_id, Some("grok".to_owned()));
+    mac.fake
+        .start_for(grok, "w1", "Run the e2e", Started::Working);
+    (workstation.fake).hear_of_held(&mac_identity, ("w1", "grok"), "e2e", 18);
+    let client = Client::new();
+    client
+        .connect(&workstation.machine(TOKEN))
+        .expect("a valid machine");
+    client
+        .connect(&Machine {
+            id: "mac".to_owned(),
+            ..mac.machine(TOKEN)
+        })
+        .expect("a valid machine");
+    block_on(async {
+        listed(&client, "the agent's session on its own", |list| {
+            lines(list, "sessions").contains(&"session-mac/w1".to_owned())
+        })
+        .await;
     });
 }
 

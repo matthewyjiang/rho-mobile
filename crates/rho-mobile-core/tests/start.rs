@@ -17,7 +17,7 @@ use rho_mobile_core::{
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
-    fake_daemon::{Answers, FakeDaemon, Script},
+    fake_daemon::{runtimes::DEVIN_MODELS, Answers, FakeDaemon, Script},
     BridgeTarget, Daemon, DaemonTarget, ModelRef, Session, SessionId,
 };
 use smol::block_on;
@@ -213,7 +213,7 @@ fn path(path: &Path) -> String {
 /// The machine offers the projects its sessions worked in, newest first,
 /// each a repository's main checkout, then the clone folder's; and rho's
 /// own loop first, with its models, then the runtimes it can or can't
-/// run.
+/// run, Devin as the preview it is.
 #[test]
 fn offers_recent_projects_and_runtimes() {
     let machine = Machine::start();
@@ -261,6 +261,14 @@ fn offers_recent_projects_and_runtimes() {
             .find(|choice| choice.runtime == Runtime::ClaudeCode)
             .expect("Claude Code is listed");
         assert!(claude.unavailable.is_some(), "no adapter on its PATH");
+        let devin = runtimes
+            .iter()
+            .find(|choice| choice.runtime == Runtime::Devin)
+            .expect("Devin is listed");
+        assert_eq!(devin.label, "Devin preview");
+        assert_eq!(devin.default_model.as_deref(), Some(DEVIN_MODELS[0].1));
+        let models: Vec<&str> = devin.models.iter().map(|m| m.label.as_str()).collect();
+        assert_eq!(models, DEVIN_MODELS.map(|(_, label)| label));
     });
 }
 
