@@ -19,12 +19,12 @@ use std::{
 use futures::FutureExt as _;
 use rho_mobile_core::{
     AgentItem, AgentPart, AgentsListing, BridgeRefusal, ChildRole, Client, ClientError,
-    ClientEvent, Composing, ConnectionFailure, ConnectionState, DetachReason, Focus, ImageError,
-    ImageRef, InputForm, InputReply, Lead, ListFold, ListItem, ListState, ListToggle, Machine,
-    MarkKind, NoticeLine, NoticeTone, OptionKind, Origin, OutgoingAttachment, PromptKey, Resume,
-    RhoNotice, RowSpan, SearchLine, SectionHeader, SessionListing, SessionMove, SessionTimeline,
-    SessionWriter, Shelf, Snooze, StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn,
-    TurnState, Urgency, WorkStep,
+    ClientEvent, Composing, ConnectionFailure, ConnectionState, DetachReason, Focus, Heard,
+    ImageError, ImageRef, InputForm, InputReply, Lead, ListFold, ListItem, ListState, ListToggle,
+    Machine, MarkKind, NoticeLine, NoticeTone, OptionKind, Origin, OutgoingAttachment, PromptKey,
+    Resume, RhoNotice, RowSpan, SearchLine, SectionHeader, SessionListing, SessionMove,
+    SessionOrigin, SessionTimeline, SessionWriter, Shelf, Snooze, StreamKind, TimelineRow,
+    ToolBody, ToolFact, ToolKind, Turn, TurnState, Urgency, WorkStep,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -2366,7 +2366,9 @@ fn a_session_started_from_another_machine_folds_under_its_starter() {
 /// A worker only an unpaired machine's daemon heard of is a row of what
 /// was last heard, not one that opens: its machine isn't one the app
 /// reaches. Covers the row model the list hands Swift; Swift leaves such a
-/// row without a link, as rho-ui's desktop gives it no click.
+/// row without a link, as rho-ui's desktop gives it no click, and names the
+/// machine it runs on as the starting machine does, detached once the two
+/// were unlinked.
 #[test]
 fn a_worker_only_heard_on_an_unpaired_machine_opens_nothing() {
     let machine = Machine1::start(Script::default());
@@ -2374,7 +2376,7 @@ fn a_worker_only_heard_on_an_unpaired_machine_opens_nothing() {
     let mac = DaemonIdentity::new(mac_id, "mac");
     machine
         .fake
-        .hear_of(&mac, ("worker", "s1"), "Build the Swift app", 1, None);
+        .hear_of(&mac, ("worker", "s1"), "Build the Swift app", 1, Some(7));
     let client = Client::new();
     client
         .connect(&machine.machine(TOKEN))
@@ -2391,6 +2393,13 @@ fn a_worker_only_heard_on_an_unpaired_machine_opens_nothing() {
             .expect("the worker's row");
         assert!(row.heard_only, "{row:?}");
         assert!(row.moves.is_empty(), "{row:?}");
+        assert_eq!(
+            row.heard,
+            Some(Heard {
+                machine: "mac".to_owned(),
+                detached_since: Some(7),
+            })
+        );
     });
 }
 
@@ -2398,7 +2407,9 @@ fn a_worker_only_heard_on_an_unpaired_machine_opens_nothing() {
 /// as an MCP client, lists on its own as its machine's daemon lists it,
 /// though the starting machine's daemon lists it under the agent's holder:
 /// the phone has no line for a holder, under which rho-ui's desktop folds
-/// it, so no closed fold hides it.
+/// it, so no closed fold hides it. Its row says where it came from: the
+/// starting machine, as the app and that machine's daemon name it, and the
+/// agent's MCP server token.
 #[test]
 fn a_session_an_outside_agent_started_lists_on_its_own() {
     let workstation = Machine1::start(Script::default());
@@ -2424,10 +2435,25 @@ fn a_session_an_outside_agent_started_lists_on_its_own() {
         })
         .expect("a valid machine");
     block_on(async {
-        listed(&client, "the agent's session on its own", |list| {
-            lines(list, "sessions").contains(&"session-mac/w1".to_owned())
+        let origin = |list: &SessionListing| {
+            let row = list
+                .rows
+                .iter()
+                .find(|row| (row.machine.as_str(), row.id.as_str()) == ("mac", "w1"))?;
+            row.origin.clone().filter(|origin| origin.name.is_some())
+        };
+        let list = listed(&client, "the agent's session on its own", |list| {
+            lines(list, "sessions").contains(&"session-mac/w1".to_owned()) && origin(list).is_some()
         })
         .await;
+        assert_eq!(
+            origin(&list),
+            Some(SessionOrigin {
+                machine: "devbox".to_owned(),
+                name: Some("workstation".to_owned()),
+                via: Some("grok".to_owned()),
+            })
+        );
     });
 }
 
