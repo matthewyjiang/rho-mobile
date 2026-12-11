@@ -1,0 +1,113 @@
+name: Track rho-ui
+
+# Moves Cargo.lock to the latest commit of the rho-ui branch Cargo.toml
+# tracks (scripts/track-rho-ui.sh), in one pull request from
+# chore/track-rho-ui, so every other pull request builds the committed lock.
+# A move that breaks the build turns that pull request red, and the
+# adaptation is pushed onto its branch: while it is open, a later move goes
+# on top of the branch, never in place of it. Once it merges or closes, the
+# next move starts the branch again from main. A rerun finishes what a
+# failed run left: the pull request and its CI.
+on:
+  schedule:
+    - cron: "41 9 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: track-rho-ui
+  cancel-in-progress: false
+
+permissions:
+  contents: write # push the branch
+  pull-requests: write # open the pull request and retitle it
+  actions: write # dispatch ci.yml on the branch
+
+env:
+  BRANCH: chore/track-rho-ui
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  track:
+    name: Track rho-ui
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # Every branch, chore/track-rho-ui among them.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      # cargo, for the script's `cargo update`.
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: rust
+      # On top of the open pull request's branch, adaptation and all; from
+      # main when there is none. Only a pull request from this repository's
+      # own branch counts, not a fork's of the same name.
+      - name: Check out the branch
+        run: |
+          pr=$(gh pr list --head "$BRANCH" --base main --state open --json number,isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not)) | .[0].number // empty')
+          if [ -n "$pr" ]; then
+            git checkout -B "$BRANCH" "origin/$BRANCH"
+          else
+            git checkout -B "$BRANCH" origin/main
+          fi
+          echo "PR=$pr" >> "$GITHUB_ENV"
+      - name: Track rho-ui's latest
+        run: |
+          ./scripts/track-rho-ui.sh
+          # The commit the script just locked and checked.
+          sha=$(awk '/^\[/ { name = "" } /^name = / { name = $3 }
+            name == "\"rho-ui-core\"" && /^source = / { sub(/.*#/, ""); sub(/"$/, ""); print }' Cargo.lock)
+          if [ -z "$sha" ]; then
+            echo "::error::Cargo.lock has no rho-ui-core from git"
+            exit 1
+          fi
+          echo "SHA=$sha" >> "$GITHUB_ENV"
+          echo "TITLE=chore: track rho-ui ${sha:0:7}" >> "$GITHUB_ENV"
+      - name: Commit and push the move
+        run: |
+          if git diff --quiet -- Cargo.toml Cargo.lock; then
+            echo "Cargo.lock already has rho-ui's latest."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet -m "$TITLE" -m "rho-ui at $SHA, by scripts/track-rho-ui.sh." -- Cargo.toml Cargo.lock
+          # A branch left by a merged or closed pull request is deleted
+          # first, so the push creates the branch rather than rewrites it,
+          # which this token may not do once main has changed a workflow
+          # since. An open one's only moves forward.
+          if [ -z "$PR" ] && git rev-parse --quiet --verify "origin/$BRANCH" > /dev/null; then
+            git push origin --delete "$BRANCH"
+          fi
+          git push origin "HEAD:refs/heads/$BRANCH"
+          echo "MOVED=true" >> "$GITHUB_ENV"
+      - name: Open or retitle the pull request
+        if: env.PR != '' || env.MOVED == 'true'
+        run: |
+          if [ -n "$PR" ]; then
+            gh pr edit "$PR" --title "$TITLE"
+            exit 0
+          fi
+          body=$(mktemp)
+          cat > "$body" <<EOF
+          Moves \`Cargo.lock\` to the latest commit of the rho-ui branch \`Cargo.toml\` tracks, through \`scripts/track-rho-ui.sh\`. Opened by the [Track rho-ui workflow]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/track-rho-ui.yml), which dispatches CI on the branch.
+
+          When CI fails here, push the adaptation onto \`$BRANCH\`. While this pull request is open, a newer rho-ui commit lands on top of the branch as one more commit, and the title follows it. When main changes \`Cargo.lock\` or \`scripts/track-rho-ui.sh\`, merge main into the branch.
+          EOF
+          if ! gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$body"; then
+            echo "::error title=No pull request for $BRANCH::Could not open the pull request (gh's error above). If GitHub refused it, check Settings > Actions > General > \"Allow GitHub Actions to create and approve pull requests\"; or open it from $BRANCH by hand before the next run, which otherwise starts the branch again from main."
+            exit 1
+          fi
+      # A push with this workflow's token starts no other workflow; a
+      # dispatch does, and its checks show on the pull request's head. Once
+      # per head: a person's push runs CI on its own.
+      - name: Run CI on the branch
+        if: env.PR != '' || env.MOVED == 'true'
+        run: |
+          runs=$(gh run list --workflow ci.yml --commit "$(git rev-parse HEAD)" --json databaseId --jq length)
+          if [ "$runs" = 0 ]; then
+            gh workflow run ci.yml --ref "$BRANCH"
+          fi

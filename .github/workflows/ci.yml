@@ -1,9 +1,10 @@
 name: CI
 
-# Every run builds against the latest commit of the rho-ui branch
-# Cargo.toml tracks (scripts/track-rho-ui.sh), not the committed lock, so
-# an upstream change that breaks rho-mobile shows up at once; the daily
-# run catches one while rho-mobile itself is quiet.
+# Every run builds the committed Cargo.lock, --locked, so a lock that no
+# longer matches Cargo.toml fails rather than resolves anew, and a change
+# in rho-ui never turns an unrelated pull request red; track-rho-ui.yml
+# moves the lock, in its own pull request. The daily run catches a runner
+# image change while rho-mobile is quiet.
 on:
   pull_request:
   push:
@@ -37,8 +38,6 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           install_args: rust
-      - name: Track rho-ui's latest
-        run: ./scripts/track-rho-ui.sh
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -57,8 +56,6 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           install_args: rust
-      - name: Track rho-ui's latest
-        run: ./scripts/track-rho-ui.sh
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -116,8 +113,6 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           install_args: rust
-      - name: Track rho-ui's latest
-        run: ./scripts/track-rho-ui.sh
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}

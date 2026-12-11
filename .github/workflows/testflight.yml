@@ -7,7 +7,7 @@ name: TestFlight
 # hand asks, and on main a version it hasn't had yet. A pull request that
 # touches the app archives it unsigned, to prove the Release build and what
 # App Store validation checks, and uploads nothing. The build ships the
-# committed Cargo.lock, not rho-ui's latest as CI checks.
+# committed Cargo.lock, as CI builds it.
 on:
   pull_request:
     paths:

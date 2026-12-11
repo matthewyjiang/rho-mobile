@@ -19,5 +19,5 @@
 ## Checklist
 
 - [ ] README and AGENTS.md describe the change
-- [ ] `scripts/track-rho-ui.sh` run, so this builds on rho-ui main's latest
+- [ ] `scripts/track-rho-ui.sh` not run, unless this needs a newer rho-ui (the Track rho-ui workflow moves the lock)
 - [ ] The app's XCTest run (`scripts/build-xcframework.sh --test-support`, then `xcodebuild test`), when the app sees the change

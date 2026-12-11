@@ -5,7 +5,7 @@ rho-mobile is the iPhone app for rho: SwiftUI on a shared Rust core, `crates/rho
 ## Rules
 
 - `rho-mobile-core` talks to rho only through `rho-ui-core`, from [rho-ui](https://github.com/matthewyjiang/rho-ui), built with `default-features = false`: the bridge transport alone, with the token the app hands in. Never depend on `rho-protocol` for anything `rho-ui-core` already does, nor on `rho-sdk`.
-- `rho-ui-core` comes from git, tracking rho-ui's `main` branch; `Cargo.lock` records the commit built. `scripts/track-rho-ui.sh` moves the lock to `main`'s latest and builds rho's crates that rho-ui-core takes from crates.io (the script's `crates`) as rho-ui does at that commit: its `[patch.crates-io]` for them mirrored, ours removed when rho-ui has none, and each locked where rho-ui's own `Cargo.lock` locks it. Never edit that patch, or those lock entries, by hand. A change rho-mobile needs still lands in rho-ui first, with its tests; take it here by running the script. Don't copy or fork its code here: say what is missing, so it can be added there.
+- `rho-ui-core` comes from git, tracking rho-ui's `main` branch; `Cargo.lock` records the commit built, and every build, CI's too, builds that committed lock. `scripts/track-rho-ui.sh` moves the lock to `main`'s latest and builds rho's crates that rho-ui-core takes from crates.io (the script's `crates`) as rho-ui does at that commit: its `[patch.crates-io]` for them mirrored, ours removed when rho-ui has none, and each locked where rho-ui's own `Cargo.lock` locks it. Never edit that patch, or those lock entries, by hand. Run the script only in the track pull request, from `chore/track-rho-ui` (the Track rho-ui workflow opens it daily, and the adaptation a move needs lands there), or in a change that needs a newer rho-ui. A change rho-mobile needs still lands in rho-ui first, with its tests; take it here by running the script. Don't copy or fork its code here: say what is missing, so it can be added there.
 - Rust is the version `mise.toml` pins, and `rust-toolchain.toml` says the same for a build outside mise: change both together, and keep them on rho-ui's version.
 - Lints are set once in the root `Cargo.toml` (`[workspace.lints]`, rho-ui's set) and `clippy.toml`. Fix a lint rather than silencing it; where one is wrong for an item, use `#[expect(clippy::name, reason = "...")]` on it.
 - The core's public API is what the app binds to: owned types, `Send + Sync`, plain enums and structs that map to records, and objects behind `Arc`. UniFFI binds it with proc macros (no UDL), on the types themselves: change the core's API when something doesn't map, rather than wrap it twice.
@@ -22,10 +22,9 @@ Conventional commits, as rho and rho-ui write them: `feat(core): …`, `fix(clie
 ## Before you hand back
 
 ```bash
-scripts/track-rho-ui.sh                       # build on rho-ui main's latest, as CI does
 cargo fmt --all
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --locked --all-targets -- -D warnings   # on the committed lock, as CI builds it
+cargo test --locked
 cargo build -p rho-mobile-core --target aarch64-apple-ios   # on a Mac
 scripts/check-layout-literals.py --self-test && scripts/check-layout-literals.py
 scripts/build-xcframework.sh --test-support && xcodebuild test -project apple/Rho.xcodeproj \
