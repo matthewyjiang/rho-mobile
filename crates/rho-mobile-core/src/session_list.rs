@@ -22,7 +22,7 @@ use std::{
 
 use rho_ui_core::{
     session_list::{
-        Activity, Filter, JobSession, LiveSession, RemoteSession, SavedSession, SessionList,
+        Activity, Filter, JobSession, LiveSession, RemoteSession, Row, SavedSession, SessionList,
         StartedBy, UNTITLED,
     },
     DaemonId, GitFolder, Kind, MachineId, NewSessionMark, Runtime, SessionId, SessionKey,
@@ -289,6 +289,22 @@ impl Sessions {
             &self.pull_requests,
             &session_key(machine, session),
         )
+    }
+
+    /// Whether session `session` of `machine` is a subagent's, as the list
+    /// last read it: rho-ui's desktop observes one rather than attach to
+    /// it (`app.rs` `open_subagent`), as its run writes it.
+    pub(crate) fn is_subagent(&self, machine: &str, session: &str) -> bool {
+        (self.list.row(&session_key(machine, session))).is_some_and(Row::is_delegated)
+    }
+
+    /// Whether rho continues session `session` of `machine`, a subagent's
+    /// whose run ended, as its row says: only its own loop does, and one
+    /// whose runtime the row doesn't say yet counts as one that doesn't, as
+    /// rho-ui's desktop has it (`subagent.rs` `continuable`).
+    pub(crate) fn continues(&self, machine: &str, session: &str) -> bool {
+        (self.list.row(&session_key(machine, session)))
+            .is_some_and(|row| row.runtime == Some(Runtime::Rho))
     }
 
     /// Puts session `key` on screen, the one the person sees, whose Done
