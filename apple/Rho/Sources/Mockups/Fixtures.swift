@@ -343,6 +343,40 @@ enum Fixtures {
     /// has no line in the session list itself.
     static let subagentRow = row(subagent, ["rho-ui"], "Read the parser", .working, ago: 4)
 
+    /// Messages the person didn't write, beside one of their own: another
+    /// session's titled and untitled prompts, rho's three kinds, and an
+    /// unnamed sender's. The titled session's carries an image, shown when
+    /// its row opens.
+    static let messageOrigins = timeline(
+        [
+            user("Check the release train before lunch."),
+            user(
+                "**Merge #12 next**, then tell the release lead.\n\nThe whole note stays available under the row, with its screenshot.",
+                images: [held(screenshot)],
+                origin: .session(id: shipLead.id, title: "Ship the release")
+            ),
+            user(
+                "## Rebase the signing PR\n\nOnce #12 lands, rebase the signing branch onto it.",
+                origin: .session(id: "8f4a2c91d7", title: nil)
+            ),
+            user("Go on from the turn the restart cut short.", origin: .rho(.restart)),
+            user("The signing pull request merged while the session was away.", origin: .rho(.notification)),
+            user("A note rho wrote for the session.", origin: .rho(.other)),
+            user("- Read the release checklist first\n- Then pick the next train", origin: .other),
+        ],
+        state: .idle
+    )
+
+    /// The titled session's message in `messageOrigins`, open.
+    static let messageOriginOpen: Folds = {
+        let entry = messageOrigins.rows.compactMap { row -> UInt32? in
+            guard case let .user(entry, _, _, origin?) = row, case .session = origin else { return nil }
+            return entry
+        }.first
+        guard let entry else { preconditionFailure("messageOrigins has a session's message") }
+        return Folds(open: [.message(entry)])
+    }()
+
     static let timelines: [SessionKey: SessionTimeline] = [
         shipLead: shipReported,
         tally: tallyRunning,
@@ -474,8 +508,8 @@ extension Fixtures {
     }
 
     /// A prompt, with the images attached to it, numbered by `timeline`.
-    static func user(_ text: String, images: [ImageRef] = []) -> TimelineRow {
-        .user(entry: 0, text: text, images: images, origin: nil)
+    static func user(_ text: String, images: [ImageRef] = [], origin: Origin? = nil) -> TimelineRow {
+        .user(entry: 0, text: text, images: images, origin: origin)
     }
 
     /// A reply, numbered by `timeline`.

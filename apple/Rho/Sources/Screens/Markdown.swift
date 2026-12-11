@@ -58,6 +58,33 @@ struct Markdown: View {
             }
     }
 
+    /// The first words of Markdown `text` as plain text, as rho-ui's
+    /// `plain::lead(text, Words)` reads them: the first paragraph, heading,
+    /// quote or first list item, past code and tables, with its markup, images
+    /// and math delimiters read away. Foundation's presentation intent
+    /// carries the block structure its rendered characters flatten away.
+    @MainActor
+    static func lead(_ text: String) -> String {
+        guard let markdown = try? MessageParser().attributedString(for: text) else { return "" }
+        var chosen: PresentationIntent?
+        var previous: PresentationIntent?
+        var lead = ""
+        for run in markdown.runs {
+            guard let intent = run.presentationIntent else { continue }
+            if chosen == nil, !opensLead(intent) { continue }
+            if let chosen, !sameLead(intent, as: chosen) { break }
+            // Foundation drops the newlines between blocks; insert the
+            // space a plain-text rendering needs before normalization.
+            if let previous, previous != intent, !lead.isEmpty, lead.last?.isWhitespace == false {
+                lead += " "
+            }
+            if chosen == nil { chosen = intent }
+            lead += words(in: run, of: markdown)
+            previous = intent
+        }
+        return lead.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     /// `prose` as inline Markdown, for a preview that keeps links and
     /// emphasis but no blocks.
     @MainActor static func inline(_ prose: String) -> AttributedString {
@@ -82,6 +109,72 @@ struct Markdown: View {
         let formats: Set = ["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "tif", "tiff", "webp"]
         return formats.contains(url.pathExtension.lowercased()) ? url.absoluteString : nil
     }
+}
+
+/// The plain text `run` adds to a lead: none for an image, its formula's
+/// source without its dollars for math, and its characters otherwise.
+private func words(in run: AttributedString.Runs.Run, of markdown: AttributedString) -> String {
+    if run.imageURL != nil { return "" }
+    guard let attachment = run.attributes[keyPath: \.textual.attachment] else {
+        return String(markdown[run.range].characters)
+    }
+    let source = attachment.description
+    let dollars = source.hasPrefix("$$") ? 2 : source.hasPrefix("$") ? 1 : 0
+    guard dollars > 0, source.count > dollars * 2 else { return source }
+    return String(source.dropFirst(dollars).dropLast(dollars))
+}
+
+/// Whether `intent` belongs to the block `chosen` began. A quote keeps its
+/// paragraphs and nested list, and a first list item its paragraphs, nested
+/// quotes and nested list, as the Markdown node rho-ui stringifies does;
+/// each run's presentation intent names a different paragraph. Components
+/// run inward out, so the outer list item or quote is the lead's container.
+private func sameLead(_ intent: PresentationIntent, as chosen: PresentationIntent) -> Bool {
+    if intent == chosen { return true }
+    guard let container = leadContainer(in: chosen), let other = leadContainer(in: intent) else { return false }
+    return container == other
+}
+
+/// The outermost list item or quote `intent` is in, if either contains the
+/// block a lead chose.
+private func leadContainer(in intent: PresentationIntent) -> PresentationIntent.IntentType? {
+    let quote = intent.components.lastIndex { $0.kind == .blockQuote }
+    let item = intent.components.lastIndex { if case .listItem = $0.kind { true } else { false } }
+    switch (quote, item) {
+    case let (quote?, item?):
+        return intent.components[max(quote, item)]
+    case let (quote?, nil):
+        return intent.components[quote]
+    case let (nil, item?):
+        return intent.components[item]
+    case (nil, nil):
+        return nil
+    }
+}
+
+/// Whether `intent` can start a lead. A quote or first list item can start
+/// in code or a table: rho-ui chooses the whole Markdown node, whose plain
+/// text includes those children. Only a top-level code block or table is
+/// skipped.
+private func opensLead(_ intent: PresentationIntent) -> Bool {
+    leadContainer(in: intent) != nil || leadsWords(intent)
+}
+
+/// Whether `intent` is a block rho-ui's `Lead::Words` takes, and not a
+/// code block or a table, whose cells it doesn't read as a lead.
+private func leadsWords(_ intent: PresentationIntent) -> Bool {
+    var words = false
+    for component in intent.components {
+        switch component.kind {
+        case .codeBlock, .table, .tableHeaderRow, .tableRow, .tableCell:
+            return false
+        case .paragraph, .header, .blockQuote, .listItem:
+            words = true
+        default:
+            continue
+        }
+    }
+    return words
 }
 
 // MARK: Parsing

@@ -6,6 +6,8 @@ import SwiftUI
 /// 39s", and the turn's working folds behind it, leaving the reply below.
 struct TranscriptView: View {
     let timeline: SessionTimeline
+    /// The machine the session runs on, which a sender session shares.
+    let machine: String
     @Binding var folds: Folds
     /// The time a running turn counts to, when the clock stands still, as
     /// in the mockups; nil follows the real one.
@@ -48,7 +50,10 @@ struct TranscriptView: View {
     /// of its working, but for the ones that stay showing, as compactions
     /// and children's cards do.
     private func isFolded(_ ix: Int, in turn: Turn) -> Bool {
-        turn.working?.indices.contains(ix) == true && !turn.pinned.contains(UInt32(ix))
+        // rho-ui-core: `folds_in_working` doesn't keep a user message with
+        // an origin out of the fold yet; rho-ui's rail says it never folds.
+        if case let .user(_, _, _, origin) = timeline.rows[ix], origin != nil { return false }
+        return turn.working?.indices.contains(ix) == true && !turn.pinned.contains(UInt32(ix))
     }
 
     private func worked(_ turn: Turn) -> String {
@@ -57,23 +62,31 @@ struct TranscriptView: View {
 
     @ViewBuilder private func row(_ ix: Int) -> some View {
         switch timeline.rows[ix] {
-        case let .user(entry, text, images, _):
-            // Its images in a row against its edge, above its text, as the
-            // desktop draws a prompt's attachments. The prose is at the work
-            // lines' size, as the desktop sets them: at body size it read
-            // oversized on a phone.
-            VStack(alignment: .trailing, spacing: layout[Space.compact]) {
-                PictureTiles(images: images, label: "Attached image", alignment: .trailing)
-                if !text.isEmpty {
-                    Markdown(text: text, entry: entry)
-                        .font(.subheadline)
-                        .padding(.horizontal, layout[TranscriptLayout.promptHorizontalInset])
-                        .padding(.vertical, layout[TranscriptLayout.promptVerticalInset])
-                        .background(.fill.secondary, in: .rect(cornerRadius: Radius.promptBubble.points))
+        case let .user(entry, text, images, origin):
+            if let origin {
+                MessageRow(
+                    entry: entry, text: text, images: images, origin: origin, machine: machine,
+                    open: $folds[.message(entry)]
+                )
+            } else {
+                // Its images in a row against its edge, above its text, as the
+                // desktop draws a prompt's attachments. The prose is at the work
+                // lines' size, as the desktop sets them: at body size it read
+                // oversized on a phone.
+                VStack(alignment: .trailing, spacing: layout[Space.compact]) {
+                    PictureTiles(images: images, label: "Attached image", alignment: .trailing)
+                    if !text.isEmpty {
+                        Markdown(text: text, entry: entry)
+                            .font(.subheadline)
+                            .padding(.horizontal, layout[TranscriptLayout.promptHorizontalInset])
+                            .padding(.vertical, layout[TranscriptLayout.promptVerticalInset])
+                            .background(.fill.secondary, in: .rect(cornerRadius: Radius.promptBubble.points))
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, layout[TranscriptLayout.promptOuterMargin])
+                .accessibilityIdentifier("own-message")
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.leading, layout[TranscriptLayout.promptOuterMargin])
         case let .agent(entry, text):
             Markdown(text: text, entry: entry)
                 .font(.subheadline)
@@ -191,14 +204,11 @@ private struct NoticeView: View {
             VStack(alignment: .leading, spacing: layout[Space.part]) {
                 FoldButton(open: $open) { rows(chevron: true) }
                 if open {
-                    Markdown(text: detail)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, layout[TranscriptLayout.noticeHorizontalInset])
-                        .padding(.vertical, layout[TranscriptLayout.noticeVerticalInset])
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.fill.quaternary, in: .rect(cornerRadius: Radius.content.points))
-                        .accessibilityIdentifier("notice-detail")
+                    RailDetail(identifier: "notice-detail") {
+                        Markdown(text: detail)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         } else if !lines.isEmpty {
@@ -235,6 +245,11 @@ extension NoticeLine {
     /// must act, a ring for news; in the event's tone where its urgency
     /// leaves room for one.
     var dot: (symbol: String, color: Color) {
+        Self.dot(urgency: urgency, tone: tone)
+    }
+
+    /// The dot `urgency` and `tone` draw, as the desktop's `Dot::of`.
+    static func dot(urgency: Urgency, tone: NoticeTone) -> (symbol: String, color: Color) {
         switch (urgency, tone) {
         case (.needsYou, .error): ("circle.fill", .rhoDanger)
         case (.needsYou, _): ("circle.fill", .rhoBlue)

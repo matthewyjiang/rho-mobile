@@ -9,7 +9,7 @@ use std::{path::PathBuf, sync::Mutex};
 use rho_ui_core::{
     fake_bridge::FakeBridge,
     fake_daemon::{Delivered, FakeDaemon, Pose, Script, SessionLists, Started, LEAD_CARDS},
-    SessionId,
+    Origin, SessionId,
 };
 
 use crate::{client::Machine, lock};
@@ -142,6 +142,21 @@ impl FakeMachine {
     /// has a bug.
     pub fn deliver(&self, session: &str, reply: &str) {
         self.daemon.deliver(&SessionId::from(session), reply);
+    }
+
+    /// Runs a turn of the daemon's own in idle session `session` that
+    /// delivers the user message `origin` wrote, as when another session
+    /// prompts it or rho writes one itself, then answers `reply`.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::deliver`].
+    pub fn deliver_message(&self, session: &str, origin: Origin, text: &str, reply: &str) {
+        self.daemon.deliver_messages(
+            &SessionId::from(session),
+            &[Delivered::Message(origin, text)],
+            reply,
+        );
     }
 
     /// Runs a turn of the daemon's own in idle session `session` that
