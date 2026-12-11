@@ -70,10 +70,11 @@ struct Markdown: View {
         var previous: PresentationIntent?
         var lead = ""
         for run in markdown.runs {
-            guard let intent = run.presentationIntent, leadsWords(intent) else { continue }
+            guard let intent = run.presentationIntent else { continue }
+            if chosen == nil, !leadsWords(intent) { continue }
             if let chosen, !sameLead(intent, as: chosen) { break }
-            // Foundation drops the newlines between blocks; rho-ui's plain
-            // text normalizes them to the one space they join as.
+            // Foundation drops the newlines between blocks; insert the
+            // space a plain-text rendering needs before normalization.
             if let previous, previous != intent, !lead.isEmpty, lead.last?.isWhitespace == false {
                 lead += " "
             }
