@@ -59,6 +59,17 @@ final class SessionUITests: XCTestCase {
                 "the whole message opened: \(app.debugDescription)"
             )
 
+            fake.deliverMessage(
+                session: "s1",
+                origin: .other,
+                text: "- Read the checklist\n\n  Then pick the train\n- Next",
+                reply: "Noted again."
+            )
+            XCTAssertTrue(
+                app.buttons["Read the checklist Then pick the train"].waitForExistence(timeout: wait),
+                "an unnamed sender's first list item leads as its whole plain text: \(app.debugDescription)"
+            )
+
             send(app, "move")
             XCTAssertTrue(app.staticTexts["Moved."].waitForExistence(timeout: wait), "the reply: \(app.debugDescription)")
             let own = app.staticTexts["move"]
