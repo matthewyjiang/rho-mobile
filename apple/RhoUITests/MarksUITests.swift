@@ -40,6 +40,7 @@ final class MarksUITests: XCTestCase {
 
             snoozed.tap()
             XCTAssertTrue(row.waitForExistence(timeout: wait), "on the open shelf")
+            XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: wait), "the open shelf row is ready")
             row.press(forDuration: 1)
             let restore = app.buttons["Restore"]
             XCTAssertTrue(restore.waitForExistence(timeout: wait), "the context menu: \(app.debugDescription)")
