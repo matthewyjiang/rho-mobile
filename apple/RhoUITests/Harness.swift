@@ -138,10 +138,18 @@ extension XCTestCase {
 
     /// Types `text` into `field` once it has the keyboard: focus lands a
     /// moment after the tap or the button that gives it, and `typeText`
-    /// fails before then.
+    /// fails before then. Its keys can still be reaching the field when it
+    /// returns, so wait for all of them: Send can otherwise read only their
+    /// first one on a slow simulator.
     func typeText(_ text: String, into field: XCUIElement) {
         XCTAssertTrue(field.wait(for: \.hasKeyboardFocus, toEqual: true, timeout: wait), "the keyboard is in \(field)")
+        let before = field.value as? String ?? ""
         field.typeText(text)
+        let typed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", before + text),
+            object: field
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: wait), .completed, "the field took the whole message")
     }
 
     /// Keeps a screenshot of `app` as `name`, for the pull request.
