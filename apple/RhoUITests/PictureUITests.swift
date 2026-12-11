@@ -99,19 +99,25 @@ final class PictureUITests: XCTestCase {
         }
     }
 
-    /// The fake daemon's "report" answers in sections, each with a table:
-    /// its cells show as text, the header's and the rows'.
+    /// A reply's table shows its cells as text, the header's and the rows'.
     func testAReplysTableShows() {
         withFakeMachine { fake in
-            let app = launch(forgetting: true)
-            pair(app, fake.pairing(name: "devbox"))
-            openSession(app, titled: "first")
-            eventually("the session is followed") { fake.followers(session: "s1") == 1 }
-            send(app, "report")
+            let app = follow(fake)
+            fake.deliver(
+                session: "s1",
+                reply: """
+                Here is the table.
+
+                | Node | Reached |
+                | --- | --- |
+                | `a5` | yes |
+                | `b5` | no |
+                """
+            )
             for cell in ["Node", "Reached", "b5", "no"] {
                 XCTAssertTrue(
                     app.staticTexts[cell].firstMatch.waitForExistence(timeout: wait),
-                    "the last table's \(cell): \(app.debugDescription)"
+                    "the table's \(cell): \(app.debugDescription)"
                 )
             }
         }
