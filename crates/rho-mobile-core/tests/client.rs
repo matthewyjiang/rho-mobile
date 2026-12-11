@@ -22,8 +22,9 @@ use rho_mobile_core::{
     ClientEvent, Composing, ConnectionFailure, ConnectionState, DetachReason, Focus, ImageError,
     ImageRef, InputForm, InputReply, Lead, ListFold, ListItem, ListState, ListToggle, Machine,
     MarkKind, NoticeLine, NoticeTone, OptionKind, OutgoingAttachment, PromptKey, Resume, RowSpan,
-    SearchLine, SectionHeader, SessionListing, SessionMove, SessionTimeline, Shelf, Snooze,
-    StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn, TurnState, Urgency, WorkStep,
+    SearchLine, SectionHeader, SessionListing, SessionMove, SessionTimeline, SessionWriter, Shelf,
+    Snooze, StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn, TurnState, Urgency,
+    WorkStep,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -3244,6 +3245,15 @@ fn a_send_to_a_subagent_whose_run_ended_attaches_it() {
         assert_eq!(idle_reply_followed(&client, &sub).await, "Moved.");
         assert_eq!(machine.fake.attaches(&sub), 1);
         assert_eq!(machine.fake.prompts(&sub), 1);
+        assert_eq!(
+            client
+                .timeline("devbox", &sub)
+                .expect("attached")
+                .composing
+                .writer,
+            SessionWriter::Person,
+            "the person writes it now"
+        );
     });
 }
 
@@ -3295,6 +3305,18 @@ fn a_followed_up_subagent_its_parent_follows_up_meanwhile_is_observed() {
             Err(ClientError::Busy {
                 message: format!("job job-{sub} is writing session {sub}"),
             })
+        );
+        assert_eq!(
+            client
+                .timeline("devbox", &sub)
+                .expect("observed")
+                .composing
+                .writer,
+            SessionWriter::Run {
+                continuable: true,
+                kept: true
+            },
+            "its parent's run writes it"
         );
         machine
             .fake
@@ -3394,17 +3416,24 @@ fn an_observed_subagent_says_it_takes_a_prompt_once_its_run_ends() {
             .expect("the subagent's session is followed");
         let (_, timeline) = replaced(&client, &sub).await;
         let running = timeline.composing;
-        assert!(running.observed);
-        assert!(!running.takes_prompt, "its run writes it");
-        assert!(running.continuable, "rho runs it");
+        assert_eq!(
+            running.writer,
+            SessionWriter::Run {
+                continuable: true,
+                kept: false
+            }
+        );
         // The fake's subagent runs as "worker" on "Huge · High".
         assert_eq!(running.agent.as_deref(), Some("worker"));
         assert_eq!(running.model.as_deref(), Some("Huge"));
         assert_eq!(running.reasoning.as_deref(), Some("High"));
 
         machine.fake.finish_subagent(&SessionId::from("s1"));
-        let ended = composing_when(&client, &sub, |composing| composing.takes_prompt).await;
-        assert!(ended.observed, "{ended:?}");
+        let ended = composing_when(&client, &sub, |composing| {
+            matches!(composing.writer, SessionWriter::Ended { .. })
+        })
+        .await;
+        assert_eq!(ended.writer, SessionWriter::Ended { continuable: true });
         assert_eq!(
             client.timeline("devbox", &sub).expect("followed").composing,
             ended
@@ -3434,7 +3463,7 @@ fn a_subagent_rho_cant_continue_takes_no_prompt() {
         run_ended(&client, &sub).await;
         let composing = client.timeline("devbox", &sub).expect("followed").composing;
         assert!(
-            composing.observed && !composing.takes_prompt && !composing.continuable,
+            composing.writer == SessionWriter::Ended { continuable: false },
             "{composing:?}"
         );
         assert!(matches!(
@@ -3468,7 +3497,10 @@ fn a_reconnect_observes_a_running_subagent_again() {
         client.resume_now();
         let (resume, timeline) = replaced(&client, &sub).await;
         assert_eq!(resume, Resume::Tail);
-        assert!(timeline.composing.observed);
+        assert!(matches!(
+            timeline.composing.writer,
+            SessionWriter::Run { .. }
+        ));
         machine.fake.finish_subagent(&SessionId::from("s1"));
         assert_eq!(
             idle_reply_followed(&client, &sub).await,
@@ -3525,7 +3557,7 @@ fn a_reconnect_leaves_an_ended_subagent_as_it_was() {
         assert!(!replays.contains(&sub), "{replays:?}");
         let composing = client.timeline("devbox", &sub).expect("followed").composing;
         assert!(
-            composing.observed && composing.takes_prompt,
+            composing.writer == SessionWriter::Ended { continuable: true },
             "{composing:?}"
         );
     });
@@ -3565,7 +3597,14 @@ fn a_join_whose_prompt_went_ends_with_its_connection() {
         suspended(&client).await;
         client.resume_now();
         let (_, timeline) = replaced(&client, &sub).await;
-        assert!(timeline.composing.observed, "{:?}", timeline.composing);
+        assert!(
+            matches!(
+                timeline.composing.writer,
+                SessionWriter::Run { .. } | SessionWriter::Ended { .. }
+            ),
+            "{:?}",
+            timeline.composing
+        );
         assert_eq!(machine.fake.attaches(&sub), 0);
         assert_eq!(machine.fake.prompts(&sub), 0);
     });

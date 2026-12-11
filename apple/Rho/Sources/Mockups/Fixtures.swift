@@ -386,7 +386,7 @@ extension Fixtures {
         case let (.needsYou, turn?): .needsYou(turn: turn)
         default: .idle
         }
-        let composing = Composing(observed: false, takesPrompt: true, continuable: true, agent: nil, model: nil, reasoning: nil, context: nil)
+        let composing = Composing(writer: .person, agent: nil, model: nil, reasoning: nil, context: nil)
         return SessionTimeline(rows: rows, turns: turns, inputs: inputs, state: state, composing: composing)
     }
 

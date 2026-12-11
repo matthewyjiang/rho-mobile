@@ -42,28 +42,18 @@ pub struct SessionTimeline {
     pub composing: Composing,
 }
 
-/// What the person can send a session, and who runs it, as rho-ui's
-/// desktop shows a subagent's session (`session_view/subagent.rs`): while
-/// its run writes it, no composer, but a line naming the agent, its model
-/// and how full its context is, and that it takes a message once its run
-/// ends; after, the composer again, if rho can continue it.
+/// Who writes a session, and who runs it, as rho-ui's desktop shows a
+/// subagent's session (`session_view/subagent.rs`): while its run writes
+/// it, no composer, but a line naming the agent, its model and how full
+/// its context is, and that it takes a message once its run ends, if rho
+/// can continue it; after, the composer again, if it can.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Composing {
-    /// Whether the client observes it, a subagent's session, rather than
-    /// attaching to it: it takes no steer, answer or stop then, and a
-    /// prompt only as [`Self::takes_prompt`] says.
-    pub observed: bool,
-    /// Whether a prompt goes now, attaching an observed session first: any
-    /// session the client attaches to, and an observed one once its run
-    /// ended, if rho can continue it. [`TurnState`] says whether a turn
-    /// takes it then.
-    pub takes_prompt: bool,
-    /// Whether it takes a prompt once its run ended, an observed session:
-    /// rho continues it, as the session list says its runtime is rho's.
-    /// The desktop's line says "Message it once its run ends" then. True
-    /// for a session the client attaches to.
-    pub continuable: bool,
-    /// The agent it runs as, once it says; `None` for the default agent.
+    /// Who writes it, and so what the person can send it.
+    pub writer: SessionWriter,
+    /// The agent it runs as, as the session says it, `default` included:
+    /// the desktop's line leaves `default` unnamed, and its composer's
+    /// hint names it.
     pub agent: Option<String>,
     /// Its model's name, as its options give it, once they arrive.
     pub model: Option<String>,
@@ -71,6 +61,36 @@ pub struct Composing {
     pub reasoning: Option<String>,
     /// How full its context is, once its runtime reports it.
     pub context: Option<ContextUse>,
+}
+
+/// Who writes a session, as rho-ui's desktop tells it
+/// (`session_view/subagent.rs` `Writer`), which says what the person can
+/// send it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SessionWriter {
+    /// The person: the client attaches to it, and it takes a prompt, a
+    /// steer and the rest as [`TurnState`] says. Any session but a
+    /// subagent's, and a subagent's once the person's prompt attached it.
+    Person,
+    /// A subagent's run: the client observes it, and it takes nothing,
+    /// steer, answer, stop or prompt, as the desktop shows no composer.
+    Run {
+        /// Whether rho continues it once its run ended, so it takes a
+        /// prompt then: the desktop says "Message it once its run ends",
+        /// unless `kept`.
+        continuable: bool,
+        /// Whether the person's prompt was just refused as busy: a run its
+        /// parent started writes it, as the parent follows it up. The
+        /// desktop keeps the prompt for once that run ended
+        /// (`render_kept`); the prompt's error says so here.
+        kept: bool,
+    },
+    /// No one: a subagent's run ended. Observed, it takes a prompt alone,
+    /// which attaches it first, and only if rho continues it.
+    Ended {
+        /// Whether rho continues it, so it takes a prompt.
+        continuable: bool,
+    },
 }
 
 /// How much of a session's context is in use.
