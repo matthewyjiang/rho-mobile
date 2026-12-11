@@ -22,7 +22,7 @@ use std::{
 
 use rho_ui_core::{
     session_list::{
-        Activity, Filter, JobSession, LiveSession, RemoteSession, SavedSession, SessionList,
+        Activity, Filter, JobSession, LiveSession, RemoteSession, Row, SavedSession, SessionList,
         StartedBy, UNTITLED,
     },
     DaemonId, GitFolder, Kind, MachineId, NewSessionMark, Runtime, SessionId, SessionKey,
@@ -289,6 +289,13 @@ impl Sessions {
             &self.pull_requests,
             &session_key(machine, session),
         )
+    }
+
+    /// Whether session `session` of `machine` is a subagent's, as the list
+    /// last read it: rho-ui's desktop observes one rather than attach to
+    /// it (`app.rs` `open_subagent`), as its run writes it.
+    pub(crate) fn is_subagent(&self, machine: &str, session: &str) -> bool {
+        (self.list.row(&session_key(machine, session))).is_some_and(Row::is_delegated)
     }
 
     /// Puts session `key` on screen, the one the person sees, whose Done
