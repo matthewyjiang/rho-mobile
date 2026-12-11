@@ -19,6 +19,7 @@ mod image;
 mod link;
 mod outgoing;
 mod pairing;
+mod push;
 mod session_list;
 mod snapshot;
 mod start;
@@ -36,6 +37,7 @@ pub use outgoing::{
     attachment_limits, byte_count, encoded_image_bytes, AttachmentLimits, OutgoingAttachment,
 };
 pub use pairing::{pair, PairFailure, PairedMachine};
+pub use push::{PushEnvironment, PushRegistration};
 /// rho-ui-core's own, which the app sees as they are (`event.rs`,
 /// `session_list.rs`, `start.rs`, `timeline.rs`).
 pub use rho_ui_core::{
