@@ -36,7 +36,7 @@ use crate::{
         SessionMove, Sessions,
     },
     snapshot::InputPrompt,
-    timeline::{SessionTimeline, TurnState},
+    timeline::{Composing, ContextUse, SessionTimeline, SessionWriter, TurnState},
     transcript::Transcript,
 };
 
@@ -452,6 +452,14 @@ impl Client {
     /// followed across reconnects until [`Self::detach`]. While the machine
     /// is offline the session is remembered, and attaches when it connects.
     ///
+    /// A subagent's session, as the session list last read it, is observed
+    /// instead, as rho-ui's desktop opens one (`app.rs` `open_subagent`):
+    /// a session its run writes can't be attached to, and watching holds
+    /// nothing, so its parent can still follow it up. Once its run ended,
+    /// what it showed is all there is, until the person's first prompt to
+    /// it attaches it ([`Self::prompt`]). Following it again reads it
+    /// afresh.
+    ///
     /// # Errors
     ///
     /// If the machine is gone, or the daemon refuses an attach it answers:
@@ -459,20 +467,28 @@ impl Client {
     /// followed, and goes again on the next connection.
     pub async fn attach(&self, machine: &str, session: &str) -> Result<(), ClientError> {
         let link = self.inner.machine(machine)?;
-        let daemon = {
-            let mut state = link.state();
-            let daemon = state.follow(machine, session)?;
+        let (daemon, how) = {
+            // Held across the follow, so no read of the list falls between
+            // what it says of the session and the session's opening.
+            let mut machines = lock(&self.inner.machines);
+            let (role, how) = if machines.sessions.is_subagent(machine, session) {
+                (Role::Subagent, Follow::Observe)
+            } else {
+                (Role::Own, Follow::Attach)
+            };
+            let daemon = link.state().follow(machine, session, role)?;
+            link.read_continues(&machines.sessions, session);
             link.touch();
-            daemon
+            // A change since the app read its agents, before this follow,
+            // comes now.
+            machines.emit_list();
+            (daemon, how)
         };
-        // A change since the app read its agents, before this follow,
-        // comes now.
-        lock(&self.inner.machines).emit_list();
         let Some((daemon, generation)) = daemon else {
             return Ok(());
         };
         match link
-            .attach(&self.inner, &daemon, generation, session, None)
+            .attach(&self.inner, &daemon, generation, session, None, how)
             .await
         {
             Ok(()) | Err(ClientError::Closed) => Ok(()),
@@ -536,11 +552,16 @@ impl Client {
     /// `key`. Returns once its turn began; the turn streams as events. One
     /// the connection cuts off goes again with `key` once the session is
     /// followed again, until the daemon answers or the session is let go.
-    /// One to a session not followed isn't retried.
+    /// One to a session not followed isn't retried. One to a subagent's
+    /// session the client observes ([`Self::attach`]) attaches it first,
+    /// as rho-ui's desktop follows a subagent up.
     ///
     /// # Errors
     ///
-    /// [`ClientError::Busy`] when a turn runs (steer it instead),
+    /// [`ClientError::Busy`] when a turn runs (steer it instead), or a
+    /// subagent's run writes the session, which is observed on then;
+    /// [`ClientError::Unsupported`] for an ended subagent's that rho can't
+    /// continue;
     /// [`ClientError::InvalidAttachment`] when one can't go,
     /// [`ClientError::Unsupported`] when the session's runtime takes text
     /// alone, or as the daemon refuses. Attachments over the daemon's
@@ -558,6 +579,7 @@ impl Client {
         let id = SessionId::from(session);
         let prompt = prompt_for(text, attachments)?;
         let key = key.0.clone();
+        let _joined = link.join(&self.inner, session)?;
         let turn = link
             .send_with_retry(machine, session, |daemon| {
                 let (id, prompt, key) = (id.clone(), prompt.clone(), key.clone());
@@ -603,6 +625,9 @@ impl Client {
     /// # Errors
     ///
     /// [`ClientError::Busy`] when no turn takes it,
+    /// [`ClientError::Busy`] or [`ClientError::NotAttached`] for a
+    /// subagent's session the client observes, which takes a prompt alone,
+    /// once its run ended, as the desktop's does,
     /// [`ClientError::Unsupported`] when the daemon steers with text alone
     /// or the session's runtime takes text alone, or as the daemon refuses.
     /// Attachments over the daemon's message limit are refused before any
@@ -669,7 +694,9 @@ impl Client {
     ///
     /// [`ClientError::UnknownInput`] for a request the session doesn't have
     /// open, [`ClientError::InvalidAnswer`] for a reply its form doesn't
-    /// take, or as the daemon refuses: the request stays open then.
+    /// take, [`ClientError::Busy`] or [`ClientError::NotAttached`] for a
+    /// subagent's session the client observes, whose questions are its
+    /// run's, or as the daemon refuses: the request stays open then.
     pub async fn answer(
         &self,
         machine: &str,
@@ -1102,9 +1129,11 @@ impl Inner {
             });
         }
         machines.sessions.read(&machine.id, read);
-        // An open session the read listed only now.
+        // An open session the read listed only now, and whether rho
+        // continues each, as its row says now.
         let open: Vec<String> = machine.state().sessions.keys().cloned().collect();
         for session in &open {
+            machine.read_continues(&machines.sessions, session);
             machines.feed(machine, session);
         }
         // A turn that ended on screen is seen, as on a focused desktop.
@@ -1215,6 +1244,101 @@ enum SendSession {
     Loose,
 }
 
+/// Whose session an open one is, as rho-ui's desktop tells a session's
+/// view from a subagent's (`session_view.rs` `Role`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    /// One the person started or opened, or another started for them.
+    Own,
+    /// A subagent's, which its run writes: observed until the person
+    /// writes to it.
+    Subagent,
+}
+
+/// Who writes an open session, and so how the client follows it, as
+/// rho-ui's desktop follows a subagent's session
+/// (`session_view/subagent.rs` `Writer`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Writer {
+    /// The person: attached. Any session but a subagent's, and a
+    /// subagent's once the person's prompt attached it.
+    Person,
+    /// A subagent's run: observed, as it can't be attached to while its
+    /// run writes it. It takes nothing then, as the desktop's composer
+    /// doesn't (`takes_messages`).
+    Run,
+    /// No one: its run ended, which ended its observe. What it showed is
+    /// all there is, until a prompt attaches it.
+    Ended,
+    /// The person, whose prompt waits for the attach that makes it theirs
+    /// ([`MachineLink::join`]): `requested` once a connection asked for
+    /// that attach, and `waiting` while the prompt does.
+    Joining { requested: bool, waiting: bool },
+}
+
+impl Writer {
+    /// How the client follows the session on a connection; `None` once
+    /// its observe ended, as the desktop follows it no more then
+    /// (`follows_again`).
+    fn follow(self) -> Option<Follow> {
+        match self {
+            Self::Person | Self::Joining { .. } => Some(Follow::Attach),
+            Self::Run => Some(Follow::Observe),
+            Self::Ended => None,
+        }
+    }
+
+    /// Whether the client only observes the session: it holds nothing, so
+    /// it sends nothing to it, as the desktop's `holds` has it.
+    fn observes(self) -> bool {
+        matches!(self, Self::Run | Self::Ended)
+    }
+}
+
+/// Why a subagent's session takes nothing while its run writes it.
+const RUN_WRITES: &str = "the subagent's run is writing this session";
+
+/// How the client asks a daemon to follow a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Follow {
+    /// [`Daemon::attach`]: the client takes part in it.
+    Attach,
+    /// [`Daemon::observe`]: the client watches what its run writes.
+    Observe,
+}
+
+/// A session a new connection follows again: its ID, where its events
+/// left off, and how ([`MachineLink::connected`]).
+pub(crate) type Refollow = (String, Option<Cursor>, Follow);
+
+/// Takes back a join ([`MachineLink::join`]) that no connection asked
+/// the daemon for yet, as the prompt it was for ends, sent or not: the
+/// session is observed again, from its next connection, as rho-ui's
+/// desktop takes back a follow-up (`subagent.rs` `withdraw_follow_up`,
+/// `unjoin`). An attach a connection asked for settles it by its answer,
+/// but isn't asked again for no prompt once its connection closed.
+struct Unjoin {
+    link: Arc<MachineLink>,
+    session: String,
+}
+
+impl Drop for Unjoin {
+    fn drop(&mut self) {
+        let mut state = self.link.state();
+        if let Some((events, open)) = state.session(&self.session) {
+            match &mut open.writer {
+                Writer::Joining {
+                    requested: false, ..
+                } => set_writer(events, &self.link.id, &self.session, open, Writer::Run),
+                Writer::Joining { waiting, .. } => *waiting = false,
+                _ => return,
+            }
+            drop(state);
+            self.link.touch();
+        }
+    }
+}
+
 /// One logical daemon write held across the requests that make it, as a
 /// session start's open, attach and first prompt. While it is held,
 /// [`Client::suspend`] counts it as on its way, so that operation can finish
@@ -1297,14 +1421,16 @@ impl LinkState {
         }
     }
 
-    /// Opens `session` to follow whenever the machine connects, and returns
-    /// the connection open now, if one is. One already followed stays as it
-    /// is: its attach, or its next connection's, follows it. Not on a
-    /// machine removed meanwhile, which tells the app nothing more.
+    /// Opens `session` to follow whenever the machine connects, as `role`
+    /// says, and returns the connection open now, if one is. One already
+    /// followed stays as it is: its attach, or its next connection's,
+    /// follows it. Not on a machine removed meanwhile, which tells the app
+    /// nothing more.
     fn follow(
         &mut self,
         machine: &str,
         session: &str,
+        role: Role,
     ) -> Result<Option<(Daemon, u64)>, ClientError> {
         if self.gone {
             return Err(ClientError::UnknownMachine {
@@ -1314,7 +1440,7 @@ impl LinkState {
         if self.sessions.contains_key(session) {
             return Ok(None);
         }
-        let open = Open::new(session);
+        let open = Open::new(session, role);
         self.sessions.insert(session.to_owned(), open);
         Ok(self.daemon.clone().map(|daemon| (daemon, self.generation)))
     }
@@ -1363,24 +1489,36 @@ impl MachineLink {
                         machine: machine.to_owned(),
                     });
                 }
-                let open = state.sessions.get(session);
-                if followed == SendSession::Followed && open.is_none() {
-                    return Err(ClientError::NotAttached {
-                        session: session.to_owned(),
-                    });
-                }
-                // As rho-ui's desktop: a send goes once the session's
-                // attach on this connection answered, so its daemon has it
-                // loaded.
-                let attached = open.is_some_and(|open| open.attached_on == Some(state.generation));
-                let attach_failed =
-                    open.is_some_and(|open| open.attach_failed_on == Some(state.generation));
-                if followed == SendSession::Followed && attach_failed {
-                    return Err(ClientError::NotAttached {
-                        session: session.to_owned(),
-                    });
-                }
-                let waiting_for_attach = followed == SendSession::Followed && !attached;
+                let generation = state.generation;
+                let not_attached = || ClientError::NotAttached {
+                    session: session.to_owned(),
+                };
+                let waiting_for_attach = match (followed, state.sessions.get_mut(session)) {
+                    (SendSession::Loose, _) => false,
+                    (SendSession::Followed, None) => return Err(not_attached()),
+                    (SendSession::Followed, Some(open))
+                        if open.attach_failed_on == Some(generation) =>
+                    {
+                        return Err(not_attached());
+                    }
+                    // Observed, it takes nothing; once the attach its prompt
+                    // asked for was refused, the prompt fails with why.
+                    (SendSession::Followed, Some(open)) if open.writer.observes() => {
+                        return Err(match (&open.join_refused, open.writer) {
+                            (Some(refused), _) => refused.clone(),
+                            (None, Writer::Run) => ClientError::Busy {
+                                message: RUN_WRITES.to_owned(),
+                            },
+                            (None, _) => not_attached(),
+                        });
+                    }
+                    (SendSession::Followed, Some(open)) => {
+                        // As rho-ui's desktop: a send goes once the
+                        // session's attach on this connection answered, so
+                        // its daemon has it loaded.
+                        open.writer != Writer::Person || open.attached_on != Some(generation)
+                    }
+                };
                 if !state.suspend_close_sent {
                     if let Some(daemon) = state.daemon.clone() {
                         if !waiting_for_attach {
@@ -1417,6 +1555,88 @@ impl MachineLink {
                 return;
             }
         }
+    }
+
+    /// Makes the person the writer of `session`, a subagent's whose run
+    /// ended, before a prompt to it, as rho-ui's desktop follows a subagent
+    /// up (`subagent.rs` `follow_up`): the attach goes now if the machine
+    /// is connected, else with its next connection, and the prompt waits
+    /// for it. Refused, as while its parent follows it up, it is observed
+    /// again ([`Self::reattach`]). One whose observe has caught up with
+    /// no turn running may have ended just now, before the daemon said:
+    /// it is tried too. Nothing for any other session: one a run writes
+    /// takes no prompt ([`Self::send_ready`]).
+    /// Hold the guard it returns, for a join, across the prompt: a prompt
+    /// that ends before any connection asked for the attach takes the join
+    /// back.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Unsupported`] for a subagent whose runtime isn't rho's,
+    /// which rho can't continue.
+    fn join(
+        self: &Arc<Self>,
+        inner: &Arc<Inner>,
+        session: &str,
+    ) -> Result<Option<Unjoin>, ClientError> {
+        let attach = {
+            let mut state = self.state();
+            let (generation, daemon) = (state.generation, state.daemon.clone());
+            let Some((events, open)) = state.session(session) else {
+                return Ok(None);
+            };
+            let ended = match open.writer {
+                Writer::Ended => true,
+                // Never while its observe is unanswered, whose answer
+                // would land on the attach's replay.
+                Writer::Run => {
+                    open.attached_on == Some(generation)
+                        && open.caught_up()
+                        && !open.session.state().is_busy()
+                }
+                Writer::Person | Writer::Joining { .. } => false,
+            };
+            if !ended {
+                return Ok(None);
+            }
+            if !open.continues {
+                return Err(ClientError::Unsupported {
+                    message: "only rho continues a subagent's session".to_owned(),
+                });
+            }
+            open.join_refused = None;
+            let joining = Writer::Joining {
+                requested: daemon.is_some(),
+                waiting: true,
+            };
+            set_writer(events, &self.id, session, open, joining);
+            open.attached_on = None;
+            open.attach_failed_on = None;
+            let cursor = open.session.reattach();
+            daemon.map(|daemon| (daemon, generation, cursor))
+        };
+        self.touch();
+        if let Some((daemon, generation, cursor)) = attach {
+            let (link, shared) = (Arc::clone(self), Arc::clone(inner));
+            let session = session.to_owned();
+            // Its own task, so a prompt given up doesn't leave the attach
+            // half done.
+            inner.spawn(async move {
+                (link.reattach(
+                    &shared,
+                    &daemon,
+                    generation,
+                    &session,
+                    cursor,
+                    Follow::Attach,
+                ))
+                .await;
+            });
+        }
+        Ok(Some(Unjoin {
+            link: Arc::clone(self),
+            session: session.to_owned(),
+        }))
     }
 
     /// Sends one request until its daemon answers, it fails, or a followed
@@ -1621,6 +1841,20 @@ impl MachineLink {
         inner.unfeed(self, [session]);
     }
 
+    /// Records whether rho continues open `session`, as `sessions`, the
+    /// list, read it, and tells the app what that changes of what it can
+    /// send. Under the machines lock, as the lock order has it.
+    fn read_continues(&self, sessions: &Sessions, session: &str) {
+        let continues = sessions.continues(&self.id, session);
+        let mut state = self.state();
+        if let Some((events, open)) = state.session(session) {
+            if open.continues != continues {
+                open.continues = continues;
+                note_composing(events, &self.id, session, open);
+            }
+        }
+    }
+
     /// Has the machine, once removed, tell the app nothing more: a
     /// connection task still finishing its last step, or an attach
     /// answered meanwhile, finds it gone.
@@ -1704,10 +1938,11 @@ impl MachineLink {
     }
 
     /// Takes `daemon` as the connection, says it is connected, and returns
-    /// the sessions open now, each with its cursor, for [`Self::resync`].
+    /// the sessions to follow again, each with its cursor and how, for
+    /// [`Self::resync`]: those open now, but for one whose observe ended.
     /// One lock does all, so a session the app attaches meanwhile is
     /// either here or attached by the app on this connection, never both.
-    pub(crate) fn connected(&self, daemon: Daemon) -> (Vec<(String, Option<Cursor>)>, u64) {
+    pub(crate) fn connected(&self, daemon: Daemon) -> (Vec<Refollow>, u64) {
         let mut state = self.state();
         if state.gone {
             daemon.close();
@@ -1720,8 +1955,14 @@ impl MachineLink {
         self.touch();
         let open = state
             .sessions
-            .iter()
-            .map(|(id, open)| (id.clone(), open.cursor.clone()))
+            .iter_mut()
+            .filter_map(|(id, open)| {
+                if let Writer::Joining { requested, .. } = &mut open.writer {
+                    *requested = true;
+                }
+                let how = open.writer.follow()?;
+                Some((id.clone(), open.cursor.clone(), how))
+            })
             .collect();
         (open, generation)
     }
@@ -1732,10 +1973,26 @@ impl MachineLink {
         let open: Vec<String> = {
             let mut state = self.state();
             state.daemon = None;
-            for open in state.sessions.values_mut() {
+            let LinkState {
+                events, sessions, ..
+            } = &mut *state;
+            for (id, open) in sessions.iter_mut() {
                 open.cursor = open.session.reattach();
                 open.reported = None;
                 open.attached_on = None;
+                // A join's attach went with the connection: the next asks
+                // for it again if its prompt still waits, else observes the
+                // session.
+                match &mut open.writer {
+                    Writer::Joining {
+                        waiting: true,
+                        requested,
+                    } => *requested = false,
+                    Writer::Joining { waiting: false, .. } => {
+                        set_writer(events, &self.id, id, open, Writer::Run);
+                    }
+                    _ => {}
+                }
             }
             state.sessions.keys().cloned().collect()
         };
@@ -1754,19 +2011,19 @@ impl MachineLink {
         inner: Arc<Inner>,
         machine: Arc<Self>,
         daemon: Daemon,
-        open: Vec<(String, Option<Cursor>)>,
+        open: Vec<Refollow>,
         generation: u64,
     ) {
         // As rho-ui's desktop does on each connection: which daemon it is,
         // as its hello names it, and its folders asked about again, as an
         // upgraded daemon may read them now.
-        let identity = daemon.info().identity().map(|identity| &identity.id);
+        let identity = daemon.info().identity();
         inner.change_list(|sessions| sessions.connected(&machine.id, identity));
-        let attaches = open.into_iter().map(|(id, cursor)| {
+        let attaches = open.into_iter().map(|(id, cursor, how)| {
             let (inner, machine, daemon) = (&inner, &machine, &daemon);
             async move {
                 machine
-                    .reattach(inner, daemon, generation, &id, cursor)
+                    .reattach(inner, daemon, generation, &id, cursor, how)
                     .await;
             }
         });
@@ -1784,7 +2041,8 @@ impl MachineLink {
         .await;
     }
 
-    /// Follows `session`, from `cursor` if it has one.
+    /// Follows `session` as `how` says, from `cursor` if it has one. The
+    /// attach a send asked for makes the person its writer.
     async fn attach(
         self: &Arc<Self>,
         inner: &Inner,
@@ -1792,17 +2050,23 @@ impl MachineLink {
         generation: u64,
         session: &str,
         cursor: Option<Cursor>,
+        how: Follow,
     ) -> Result<(), ClientError> {
-        let attached = daemon
-            .attach(&SessionId::from(session), cursor.as_ref())
-            .await?;
+        let id = SessionId::from(session);
+        let attached = match how {
+            Follow::Attach => daemon.attach(&id, cursor.as_ref()).await?,
+            Follow::Observe => daemon.observe(&id, cursor.as_ref()).await?,
+        };
         let elapsed = attached.turn_elapsed();
         {
             let mut state = self.state();
             if state.generation == generation && state.daemon.is_some() {
-                if let Some(open) = state.sessions.get_mut(session) {
+                if let Some((events, open)) = state.session(session) {
                     open.attached_on = Some(generation);
                     open.attach_failed_on = None;
+                    if how == Follow::Attach && matches!(open.writer, Writer::Joining { .. }) {
+                        set_writer(events, &self.id, session, open, Writer::Person);
+                    }
                 }
                 drop(state);
                 self.touch();
@@ -1832,54 +2096,89 @@ impl MachineLink {
         generation: u64,
         session: &str,
         cursor: Option<Cursor>,
+        how: Follow,
     ) -> Result<(), ClientError> {
         let mut first = self
-            .attach(inner, daemon, generation, session, cursor.clone())
+            .attach(inner, daemon, generation, session, cursor.clone(), how)
             .await;
         if matches!(
             first,
             Err(ClientError::Daemon { .. } | ClientError::Busy { .. })
         ) {
             first = self
-                .attach(inner, daemon, generation, session, cursor)
+                .attach(inner, daemon, generation, session, cursor, how)
                 .await;
         }
         first
     }
 
-    /// Follows an open `session` again, from `cursor`, as the app asked
-    /// before. One that fails stays wanted, as it did in the app, and the
-    /// next connection tries it again; the app is told why. One whose
-    /// connection closed first is attached again by the next.
+    /// Follows an open `session` again as `how` says, from `cursor`, as the
+    /// app asked before. One that fails stays wanted, as it did in the app,
+    /// and the next connection tries it again; the app is told why. One
+    /// whose connection closed first is attached again by the next. A
+    /// subagent's session the person wrote, or whose prompt asked for the
+    /// attach ([`Self::join`]), refused, as while its parent follows it
+    /// up, is observed again instead, as rho-ui's desktop does
+    /// (`subagent.rs` `joined`), and a prompt waiting fails with why.
     async fn reattach(
         self: &Arc<Self>,
         inner: &Inner,
         daemon: &Daemon,
         generation: u64,
         session: &str,
-        cursor: Option<Cursor>,
+        mut cursor: Option<Cursor>,
+        mut how: Follow,
     ) {
-        let Err(error) = self
-            .attach_retried(inner, daemon, generation, session, cursor)
-            .await
-        else {
-            return;
-        };
-        if error != ClientError::Closed {
-            {
+        // Twice at most: an observe refused isn't tried again here.
+        loop {
+            let Err(error) = self
+                .attach_retried(inner, daemon, generation, session, cursor, how)
+                .await
+            else {
+                return;
+            };
+            let observe = {
                 let mut state = self.state();
-                if state.generation == generation {
-                    if let Some(open) = state.sessions.get_mut(session) {
-                        open.attach_failed_on = Some(generation);
+                let current = state.generation == generation;
+                let Some((events, open)) = state.session(session).filter(|_| current) else {
+                    // A connection since follows it again.
+                    if error != ClientError::Closed {
+                        drop(state);
+                        self.report_detach(
+                            session,
+                            DetachReason::Failed {
+                                message: error.to_string(),
+                            },
+                        );
                     }
+                    return;
+                };
+                // The connection's end settles a join's attach
+                // ([`Self::disconnected`]).
+                if error == ClientError::Closed {
+                    return;
                 }
-            }
-            self.report_detach(
-                session,
-                DetachReason::Failed {
-                    message: error.to_string(),
-                },
-            );
+                if how == Follow::Attach && open.role == Role::Subagent {
+                    open.join_refused = Some(error.clone());
+                    set_writer(events, &self.id, session, open, Writer::Run);
+                    Some(open.session.reattach())
+                } else {
+                    open.attach_failed_on = Some(generation);
+                    None
+                }
+            };
+            let Some(observed_from) = observe else {
+                self.report_detach(
+                    session,
+                    DetachReason::Failed {
+                        message: error.to_string(),
+                    },
+                );
+                return;
+            };
+            // The prompt waiting for the attach fails now.
+            self.touch();
+            (cursor, how) = (observed_from, Follow::Observe);
         }
     }
 
@@ -1936,26 +2235,43 @@ impl MachineLink {
             }
             DaemonEvent::Detached { session, reason } => match reason {
                 Detached::Behind => {
-                    let (cursor, generation) = {
+                    let (cursor, generation, how) = {
                         let mut state = self.state();
+                        let generation = state.generation;
                         let Some(open) = state.sessions.get_mut(session.as_str()) else {
                             return;
                         };
-                        (open.session.reattach(), state.generation)
+                        let Some(how) = open.writer.follow() else {
+                            return;
+                        };
+                        (open.session.reattach(), generation, how)
                     };
                     let (machine, daemon) = (Arc::clone(self), daemon.clone());
                     let shared = Arc::clone(inner);
                     inner.spawn(async move {
-                        (machine.reattach(&shared, &daemon, generation, session.as_str(), cursor))
-                            .await;
+                        let id = session.as_str();
+                        (machine.reattach(&shared, &daemon, generation, id, cursor, how)).await;
                     });
                 }
                 Detached::Deleted => {
                     self.close(inner, session.as_str(), Some(DetachReason::Deleted));
                 }
+                // Only an observer hears it, once nothing writes the
+                // session: a subagent's run ended. Not followed again, as
+                // the desktop has it (`SessionView::unload`), until a
+                // prompt attaches it.
+                Detached::Unloaded => {
+                    let mut state = self.state();
+                    if let Some((events, open)) = (state.session(session.as_str()))
+                        .filter(|(_, open)| open.writer == Writer::Run)
+                    {
+                        open.join_refused = None;
+                        set_writer(events, &self.id, session.as_str(), open, Writer::Ended);
+                    }
+                }
                 // The connection closes next, and a redial attaches it
-                // again; or nothing more follows an observed session.
-                Detached::Restarting | Detached::Stopping | Detached::Unloaded => {}
+                // again.
+                Detached::Restarting | Detached::Stopping => {}
             },
             // Not the phone's: settings, logins, and the link's state,
             // which the connection's loop reads itself.
@@ -1980,10 +2296,15 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
     };
     let state = open.transcript.state(&open.session);
     if let Some(resume) = open.resume.take() {
-        let timeline = open
-            .transcript
-            .whole(&open.session, open.inputs(), state.clone());
+        let composing = open.composing();
+        let timeline = (open.transcript).whole(
+            &open.session,
+            open.inputs(),
+            state.clone(),
+            composing.clone(),
+        );
         open.shown_state = Some(state);
+        open.shown_composing = Some(composing);
         open.shown_inputs = timeline.inputs.iter().map(|input| input.id).collect();
         events.send(ClientEvent::TimelineReplaced {
             machine: machine.to_owned(),
@@ -1993,6 +2314,7 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
         });
         return;
     }
+    note_composing(events, machine, session, open);
     if let Some(changed) = changed {
         events.send(ClientEvent::TimelineChanged {
             machine: machine.to_owned(),
@@ -2029,6 +2351,37 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
     open.shown_inputs = open_now;
 }
 
+/// Makes `writer` the writer of open `session` of `machine`, and tells the
+/// app what that changes of what the person can send it. Every change of
+/// who writes it goes through here; set `join_refused` first, which the
+/// app reads as `kept`. Under the machine's state lock, which holds
+/// `open`.
+fn set_writer(events: &Events, machine: &str, session: &str, open: &mut Open, writer: Writer) {
+    open.writer = writer;
+    note_composing(events, machine, session, open);
+}
+
+/// Tells the app what the person can send open `session` of `machine`,
+/// and who runs it, if that changed since its timeline said: as its
+/// writer changes ([`set_writer`]), its own events, once caught up, change
+/// who runs it, or a read of the session list says whether rho continues
+/// it. Under the machine's state lock, which holds `open`.
+fn note_composing(events: &Events, machine: &str, session: &str, open: &mut Open) {
+    let Some(shown) = &open.shown_composing else {
+        return;
+    };
+    let composing = open.composing();
+    if *shown == composing {
+        return;
+    }
+    open.shown_composing = Some(composing.clone());
+    events.send(ClientEvent::ComposingChanged {
+        machine: machine.to_owned(),
+        session: session.to_owned(),
+        composing,
+    });
+}
+
 /// A session the app follows.
 struct Open {
     session: Session,
@@ -2052,18 +2405,40 @@ struct Open {
     /// The folder it works in, once attached: a message's pictures are
     /// read from it.
     workspace: Option<PathBuf>,
-    /// The connection its attach answered on, if it is this one. A send
-    /// cut off goes again once it has, as rho-ui's desktop sends then.
+    /// The connection its attach, or observe, answered on, if it is this
+    /// one. A send cut off goes again once its attach has, as rho-ui's
+    /// desktop sends then.
     attached_on: Option<u64>,
     /// The connection its reattach refused, if it is this one. The
     /// session stays wanted for the next connection, but a send waiting
     /// here fails rather than waiting on an attach that already failed.
     attach_failed_on: Option<u64>,
+    /// Whose it is, as the session list said when the app followed it.
+    role: Role,
+    /// Who writes it, and so whether it is attached or observed.
+    writer: Writer,
+    /// Why the attach a send asked for was refused, for that send
+    /// ([`MachineLink::join`]).
+    join_refused: Option<ClientError>,
+    /// Whether rho continues it, a subagent's whose run ended, as the
+    /// session list last read its row ([`Sessions::continues`]).
+    continues: bool,
+    /// What the app was last told it can send ([`note_composing`]), once
+    /// its timeline told it.
+    shown_composing: Option<Composing>,
 }
 
 impl Open {
-    fn new(session: &str) -> Self {
+    fn new(session: &str, role: Role) -> Self {
         Self {
+            role,
+            writer: match role {
+                Role::Own => Writer::Person,
+                Role::Subagent => Writer::Run,
+            },
+            join_refused: None,
+            continues: false,
+            shown_composing: None,
             session: Session::new(SessionId::from(session)),
             transcript: Transcript::default(),
             cursor: None,
@@ -2116,6 +2491,42 @@ impl Open {
         }
     }
 
+    /// What the person can send it, and who runs it, as rho-ui's desktop
+    /// shows a subagent's session (`subagent.rs` `takes_messages`,
+    /// `render_subagent_status`).
+    // rho-ui-core: what rho-ui's line says of who runs it is rho-ui's
+    // (`session_settings.rs` `model_summary`), restated as data: a runtime
+    // that sets its own reasoning shows none.
+    fn composing(&self) -> Composing {
+        let session = &self.session;
+        let options = session.options();
+        let reasoning = options.and_then(|options| options.reasoning()).filter(|_| {
+            session
+                .engine()
+                .unavailable(Capability::ModelSettings)
+                .is_none()
+        });
+        let continuable = self.continues;
+        Composing {
+            writer: match self.writer {
+                Writer::Person | Writer::Joining { .. } => SessionWriter::Person,
+                Writer::Run => SessionWriter::Run {
+                    continuable,
+                    kept: matches!(self.join_refused, Some(ClientError::Busy { .. })),
+                },
+                Writer::Ended => SessionWriter::Ended { continuable },
+            },
+            agent: session.agent().map(str::to_owned),
+            model: (options.and_then(|options| options.model().current_choice()))
+                .map(|choice| choice.label().to_owned()),
+            reasoning: reasoning.map(|reasoning| reasoning.current().label().to_owned()),
+            context: session.usage().map(|usage| ContextUse {
+                used: usage.used(),
+                size: usage.size(),
+            }),
+        }
+    }
+
     fn inputs(&self) -> Vec<InputPrompt> {
         self.session.inputs().iter().map(InputPrompt::of).collect()
     }
@@ -2133,6 +2544,7 @@ impl Open {
     /// The timeline as the app was last told it.
     fn timeline(&self) -> SessionTimeline {
         let state = self.shown_state.clone().unwrap_or(TurnState::Idle);
-        self.transcript.whole(&self.session, self.inputs(), state)
+        let composing = (self.shown_composing.clone()).unwrap_or_else(|| self.composing());
+        (self.transcript).whole(&self.session, self.inputs(), state, composing)
     }
 }

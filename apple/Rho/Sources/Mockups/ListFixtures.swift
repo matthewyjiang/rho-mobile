@@ -121,7 +121,7 @@ extension Fixtures {
         ListRow(
             machine: key.machine, id: key.id, title: title, plainTitle: title, projects: projects,
             projectNames: projectNames(projects), status: status, pinned: pinned, wakes: wakes, away: false, heardOnly: false, finished: false, updated: t - minutes * 60,
-            moves: []
+            moves: [], heard: nil, origin: nil
         )
     }
 

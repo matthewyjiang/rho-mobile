@@ -1,6 +1,17 @@
 import RhoMobileCore
 import XCTest
 
+/// One horizontal end of the composer's field.
+enum ComposerEnd {
+    case leading
+    case trailing
+}
+
+/// The default text size and AX5: the control geometry is proportional to
+/// the end at every size, so the two ends of the range stand for those
+/// between.
+let composerTextSizes: [UIContentSizeCategory] = [.large, .accessibilityExtraExtraExtraLarge]
+
 /// What the UI tests share: the ordinary app, launched as the user opens
 /// it, and rho-ui-core's fake daemon behind its fake bridge, which this
 /// runner starts on 127.0.0.1 (`FakeMachine`, only in a `--test-support`
@@ -103,8 +114,12 @@ extension XCTestCase {
         let settled = app.buttons["shelf-settled"]
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
         eventually("\(title) or the Settled shelf is listed") { row.exists || settled.exists }
-        if !row.exists { settled.tap() }
+        if !row.exists {
+            XCTAssertTrue(settled.wait(for: \.isHittable, toEqual: true, timeout: wait), "the Settled shelf takes a tap")
+            settled.tap()
+        }
         XCTAssertTrue(row.waitForExistence(timeout: wait), "\(title) is listed: \(app.debugDescription)")
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: wait), "\(title) takes a tap")
         row.tap()
         XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: wait), "the session opened")
     }
@@ -125,6 +140,62 @@ extension XCTestCase {
         add(shot)
     }
 
+    /// The composer's glass: the field and its controls.
+    func composerBar(_ app: XCUIApplication) -> XCUIElement {
+        let bar = app.descendants(matching: .any).matching(identifier: "Composer bar").firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: wait), "the composer")
+        return bar
+    }
+
+    /// Asserts `control` settles concentric with one end of `bar`: its centre
+    /// is the corner's, inset alike from that side and the bottom. On a
+    /// one-line composer the bar is as tall as the end square; with an
+    /// attachment strip above, the control's own square is the end.
+    func assertConcentric(
+        _ control: XCUIElement,
+        in bar: XCUIElement,
+        _ what: String,
+        edge: ComposerEnd = .trailing,
+        oneLine: Bool = true
+    ) {
+        // The composer animates as text sizes, lines or the attachment strip
+        // change; XCUI can read a frame mid-animation.
+        eventually("\(what): settled at the \(edge) end") {
+            isConcentric(control, in: bar, edge: edge, oneLine: oneLine)
+        }
+        let outer = bar.frame
+        let inset = switch edge {
+        case .leading: control.frame.midX - outer.minX
+        case .trailing: outer.maxX - control.frame.midX
+        }
+        XCTAssertEqual(control.frame.width, control.frame.height, accuracy: 1, "\(what): fills the end square")
+        if oneLine {
+            XCTAssertEqual(control.frame.height, outer.height, accuracy: 1, "\(what): fills the one-line end")
+            XCTAssertEqual(inset, outer.height / 2, accuracy: 1, "\(what): one line, concentric with the \(edge) end")
+            XCTAssertEqual(control.frame.midY, outer.midY, accuracy: 1, "\(what): one line, centred")
+        } else {
+            XCTAssertEqual(inset, control.frame.width / 2, accuracy: 1, "\(what): flush with the \(edge) edge")
+            XCTAssertEqual(outer.maxY - control.frame.midY, control.frame.height / 2, accuracy: 1, "\(what): flush with the bottom")
+        }
+    }
+
+    private func isConcentric(_ control: XCUIElement, in bar: XCUIElement, edge: ComposerEnd, oneLine: Bool) -> Bool {
+        let outer = bar.frame
+        let frame = control.frame
+        let inset = switch edge {
+        case .leading: frame.midX - outer.minX
+        case .trailing: outer.maxX - frame.midX
+        }
+        guard abs(frame.width - frame.height) <= 1 else { return false }
+        if oneLine {
+            return abs(frame.height - outer.height) <= 1
+                && abs(inset - outer.height / 2) <= 1
+                && abs(frame.midY - outer.midY) <= 1
+        }
+        return abs(inset - frame.width / 2) <= 1
+            && abs(outer.maxY - frame.midY - frame.height / 2) <= 1
+    }
+
     /// Types `text` in the composer, once it shows.
     func compose(_ app: XCUIApplication, _ text: String) {
         let composer = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
@@ -137,7 +208,8 @@ extension XCTestCase {
     func send(_ app: XCUIApplication, _ text: String) {
         compose(app, text)
         let send = app.buttons["Send"]
-        XCTAssertTrue(send.isEnabled, "connected, it sends")
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: wait), "connected, it sends")
+        XCTAssertTrue(send.wait(for: \.isHittable, toEqual: true, timeout: wait), "Send takes a tap")
         send.tap()
     }
 }

@@ -12,6 +12,42 @@ final class AttachmentUITests: XCTestCase {
         executionTimeAllowance = 180
     }
 
+    /// The paperclip is the leading control concentric with the composer's
+    /// leading end, on one line and below the attachment strip, at the
+    /// default text size and AX5.
+    func testThePaperclipStaysConcentricAtTheLeadingEnd() {
+        executionTimeAllowance = 180 * Double(composerTextSizes.count)
+        let image = pastedImage()
+        for size in composerTextSizes {
+            withFakeMachine { fake in
+                let app = follow(fake, textSize: size)
+                UIPasteboard.general.images = [image]
+                let bar = composerBar(app)
+                // One short letter keeps the field to one line at AX5;
+                // the hint wraps there.
+                compose(app, "x")
+
+                var attach = bar.buttons["Attach"]
+                XCTAssertTrue(attach.waitForExistence(timeout: wait), "\(size): the attachment menu")
+                assertConcentric(attach, in: bar, "\(size): Attach", edge: .leading)
+                keep(app, "paperclip-one-line-\(size.rawValue)")
+
+                attach.tap()
+                let paste = app.buttons["Paste"]
+                XCTAssertTrue(paste.waitForExistence(timeout: wait), "\(size): Paste in the menu")
+                paste.tap()
+                XCTAssertTrue(
+                    app.buttons["Remove Pasted image"].waitForExistence(timeout: wait),
+                    "\(size): the attachment strip: \(app.debugDescription)"
+                )
+                attach = bar.buttons["Attach"]
+                XCTAssertTrue(attach.waitForExistence(timeout: wait), "\(size): the attachment menu below the strip")
+                assertConcentric(attach, in: bar, "\(size): Attach below the strip", edge: .leading, oneLine: false)
+                keep(app, "paperclip-strip-\(size.rawValue)")
+            }
+        }
+    }
+
     func testPastedFileURLsCanBeAttached() {
         withFakeMachine { fake in
             let app = follow(fake)
@@ -44,10 +80,7 @@ final class AttachmentUITests: XCTestCase {
     func testPastedAttachmentsCanBeRemovedAndSent() {
         withFakeMachine { fake in
             let app = follow(fake)
-            let image = UIGraphicsImageRenderer(size: CGSize(width: 48, height: 48)).image { context in
-                UIColor.systemBlue.setFill()
-                context.fill(CGRect(x: 0, y: 0, width: 48, height: 48))
-            }
+            let image = pastedImage()
             UIPasteboard.general.images = [image, image]
 
             let hitArea: CGFloat = 44
@@ -86,6 +119,14 @@ final class AttachmentUITests: XCTestCase {
             )
             XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: wait), .completed, "the sent image shows")
             keep(app, "attachment-sent")
+        }
+    }
+
+    /// An image the pasteboard carries: its contents do not matter here.
+    private func pastedImage() -> UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: 48, height: 48)).image { context in
+            UIColor.systemBlue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 48, height: 48))
         }
     }
 }

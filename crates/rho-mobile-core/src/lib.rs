@@ -41,13 +41,13 @@ pub use pairing::{pair, PairFailure, PairedMachine};
 pub use rho_ui_core::{
     session_list::{shelf::Shelf, StreamKind},
     BridgeRefusal, CertificateProblem, Checkout, ChildRole, ConnectionFailure, KeychainError, Kind,
-    Lead, NoticeTone, OutputKind, RestartCost, RetryReason, Runtime, Summary, ToolFact, ToolKind,
-    Urgency,
+    Lead, NoticeTone, Origin, OutputKind, RestartCost, RetryReason, RhoNotice, Runtime, Summary,
+    ToolFact, ToolKind, Urgency,
 };
 pub use session_list::{
-    AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart, ListFold, ListItem, ListLine,
-    ListRow, ListSection, ListToggle, Mark, MarkKind, SectionHeader, SessionListing, SessionMove,
-    Snooze,
+    AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart, Heard, ListFold, ListItem,
+    ListLine, ListRow, ListSection, ListToggle, Mark, MarkKind, SectionHeader, SessionListing,
+    SessionMove, SessionOrigin, Snooze,
 };
 pub use snapshot::{
     InputForm, InputOption, InputPrompt, OptionKind, QuestionOption, QuestionPrompt, TextBox,
@@ -59,9 +59,10 @@ pub use start::{
 #[cfg(feature = "test-support")]
 pub use testing::{FakeDevice, FakeMachine};
 pub use timeline::{
-    running_text, took_text, BadEnding, DeferredOutput, FileDiff, NoticeLine, RowSpan, RunningTurn,
-    SearchLine, SessionTimeline, TextRange, TimelineChange, TimelineRow, ToolBody, ToolState,
-    ToolStep, Turn, TurnDelay, TurnState, WorkRow, WorkStep,
+    running_text, took_text, BadEnding, Composing, ContextUse, DeferredOutput, FileDiff,
+    NoticeLine, RowSpan, RunningTurn, SearchLine, SessionTimeline, SessionWriter, TextRange,
+    TimelineChange, TimelineRow, ToolBody, ToolState, ToolStep, Turn, TurnDelay, TurnState,
+    WorkRow, WorkStep,
 };
 pub use words::certificate_words;
 

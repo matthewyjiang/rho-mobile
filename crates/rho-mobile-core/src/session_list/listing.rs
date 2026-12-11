@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use rho_ui_core::{
     session_list::{
         shelf::{self, Shelf},
-        AskLine, Family, Fold, Item, LeadsLine, Named, Phase, PrState, Progress, Rollup, Row,
-        SessionList, Status, Stream, StreamKind, SHELF_PAGE,
+        AskLine, Family, Fold, Item, LeadsLine, Named, Origin, Phase, PrState, Progress, Rollup,
+        Row, SessionList, Status, Stream, StreamKind, SHELF_PAGE,
     },
     Kind, RunEnd, SessionKey, SessionPullRequests,
 };
@@ -134,6 +134,57 @@ pub struct ListRow {
     /// Restore while it, or its family, is busy or pinned, and nothing for
     /// one its daemon saved nothing of.
     pub moves: Vec<SessionMove>,
+    /// What the machine that started it last heard of it, when a session
+    /// of another machine started it: rho-ui's sidebar tags such a row with
+    /// the machine it runs on, "on mac", by the app's name for
+    /// [`Self::machine`], else this one's, and says when the two machines
+    /// were unlinked.
+    pub heard: Option<Heard>,
+    /// Where it came from, when a linked machine started it for an outside
+    /// agent there, such as an MCP client: rho-ui's sidebar tags such a
+    /// row "from node0 · grok" while it folds under nothing.
+    pub origin: Option<SessionOrigin>,
+}
+
+/// What the machine whose session started a session on another machine
+/// last heard of it: rho-ui-core's `session_list::Heard`, whose `only` is
+/// [`ListRow::heard_only`].
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Heard {
+    /// What the starting machine calls the session's machine.
+    pub machine: String,
+    /// Since when, in Unix seconds, the starting machine hears no more of
+    /// it, as the two machines were unlinked; `None` while they are linked.
+    pub detached_since: Option<i64>,
+}
+
+/// Where a session a linked machine started for an outside agent there
+/// came from: rho-ui-core's `session_list::Origin`.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SessionOrigin {
+    /// The machine that started it, as the app names it
+    /// ([`crate::Machine::id`]); for one the app reaches only through a
+    /// link, an id that names none of the app's machines.
+    pub machine: String,
+    /// The name that machine's daemon gave itself as the app connected to
+    /// it; `None` for one the app hasn't reached.
+    pub name: Option<String>,
+    /// The name of the MCP server token the agent called with, if that
+    /// machine named it: a label, never a credential.
+    pub via: Option<String>,
+}
+
+impl SessionOrigin {
+    fn of(origin: Origin) -> Self {
+        let Origin {
+            machine, name, via, ..
+        } = origin;
+        Self {
+            machine: machine.as_str().to_owned(),
+            name: name.as_deref().map(str::to_owned),
+            via: via.as_deref().map(str::to_owned),
+        }
+    }
 }
 
 /// What a row or a workstream says it is doing: a kind for its icon and
@@ -361,7 +412,7 @@ pub(super) fn listing<'a>(
         .enumerate()
         .map(|(ix, row)| {
             index.insert(&row.id, count(ix));
-            list_row(row, &named)
+            list_row(list, row, &named)
         })
         .collect();
     let at = |ix: usize| {
@@ -463,6 +514,7 @@ fn list_fold(fold: Fold) -> ListFold {
 }
 
 pub(super) fn list_row<'a>(
+    list: &SessionList,
     row: &Row,
     named: &impl Fn(Kind, Option<usize>, &[usize]) -> Named<'a>,
 ) -> ListRow {
@@ -488,6 +540,11 @@ pub(super) fn list_row<'a>(
         finished: row.finished(),
         updated: row.updated,
         moves: moves::moves(row),
+        heard: row.heard.as_ref().map(|heard| Heard {
+            machine: heard.machine.to_string(),
+            detached_since: heard.detached_since,
+        }),
+        origin: list.origin(row).map(SessionOrigin::of),
     }
 }
 
