@@ -30,10 +30,11 @@ struct Composer: View {
 
     private var glyph: CGFloat { layout[ComposerLayout.buttonGlyph] }
 
-    /// The square the action fills: its circle with the corner inset
-    /// around it, never under the hit area. The field's end is rounded by
-    /// half of it, so that circle shares its corner's centre: inset alike
-    /// from the bottom and the trailing edge, and on one line from the top.
+    /// The square each end control fills: the action's circle with the
+    /// corner inset around it, never under the hit area. The field's end is
+    /// rounded by half of it, so a centred control shares its corner's
+    /// centre: inset alike from the bottom and its edge, and on one line
+    /// from the top.
     private var end: CGFloat {
         max(Control.hitArea.points, glyph + layout[ComposerLayout.cornerInset] + layout[ComposerLayout.cornerInset])
     }
@@ -93,7 +94,7 @@ struct Composer: View {
         }
     }
 
-    /// The end corner concentric with the circular button inside it.
+    /// The end corner concentric with the control inside it.
     private var cornerRadius: CGFloat { end * ComposerLayout.endCornerRatio }
 
     /// The trailing control, filling the end it is concentric with.
@@ -115,12 +116,13 @@ struct Composer: View {
         } label: {
             Label("Attach", systemImage: "paperclip")
                 .labelStyle(.iconOnly)
-                .font(.title3)
-                .foregroundStyle(attachRefused == nil && !attachDisabled ? Color.accentColor : Color(uiColor: .systemGray3))
-                // A secondary leading control keeps its fixed touch width:
-                // scaling it with the end would crowd the action out at
-                // accessibility text sizes.
-                .frame(width: Control.hitArea.points, height: end)
+                .font(.body.weight(.regular))
+                .imageScale(.medium)
+                .foregroundStyle(attachRefused == nil && !attachDisabled ? Color(uiColor: .tertiaryLabel) : Color(uiColor: .systemGray3))
+                // The secondary leading control fills the same end square
+                // as the action: its glyph is then centred on the corner's
+                // centre, inset alike from the leading edge and the bottom.
+                .frame(width: end, height: end)
                 .contentShape(.rect)
         }
         .disabled(attachRefused != nil || attachDisabled)
