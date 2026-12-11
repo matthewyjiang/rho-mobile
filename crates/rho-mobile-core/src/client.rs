@@ -696,8 +696,7 @@ impl Client {
     /// open, [`ClientError::InvalidAnswer`] for a reply its form doesn't
     /// take, [`ClientError::Busy`] or [`ClientError::NotAttached`] for a
     /// subagent's session the client observes, whose questions are its
-    /// run's, or as the daemon
-    /// refuses: the request stays open then.
+    /// run's, or as the daemon refuses: the request stays open then.
     pub async fn answer(
         &self,
         machine: &str,
@@ -1270,9 +1269,9 @@ enum Writer {
     /// all there is, until a prompt attaches it.
     Ended,
     /// The person, whose prompt waits for the attach that makes it theirs
-    /// ([`MachineLink::join`]); `requested` once a connection asked for
-    /// that attach.
-    Joining { requested: bool },
+    /// ([`MachineLink::join`]): `requested` once a connection asked for
+    /// that attach, and `waiting` while the prompt does.
+    Joining { requested: bool, waiting: bool },
 }
 
 impl Writer {
@@ -1314,7 +1313,8 @@ pub(crate) type Refollow = (String, Option<Cursor>, Follow);
 /// the daemon for yet, as the prompt it was for ends, sent or not: the
 /// session is observed again, from its next connection, as rho-ui's
 /// desktop takes back a follow-up (`subagent.rs` `withdraw_follow_up`,
-/// `unjoin`). An attach a connection asked for settles it by its answer.
+/// `unjoin`). An attach a connection asked for settles it by its answer,
+/// but isn't asked again for no prompt once its connection closed.
 struct Unjoin {
     link: Arc<MachineLink>,
     session: String,
@@ -1324,9 +1324,15 @@ impl Drop for Unjoin {
     fn drop(&mut self) {
         let mut state = self.link.state();
         if let Some(open) = state.sessions.get_mut(&self.session) {
-            if open.writer == (Writer::Joining { requested: false }) {
-                open.writer = Writer::Run;
+            match &mut open.writer {
+                Writer::Joining {
+                    requested: false, ..
+                } => open.writer = Writer::Run,
+                Writer::Joining { waiting, .. } => *waiting = false,
+                _ => return,
             }
+            drop(state);
+            self.link.touch();
         }
     }
 }
@@ -1414,9 +1420,9 @@ impl LinkState {
     }
 
     /// Opens `session` to follow whenever the machine connects, as `role`
-    /// says, and returns
-    /// the connection open now, if one is. One already followed stays as it
-    /// is: its attach, or its next connection's, follows it. Not on a
+    /// says, and returns the connection open now, if one is. One already
+    /// followed stays as it is: its attach, or its next connection's,
+    /// follows it. Not on a
     /// machine removed meanwhile, which tells the app nothing more.
     fn follow(
         &mut self,
@@ -1488,6 +1494,11 @@ impl MachineLink {
                 let waiting_for_attach = match (followed, state.sessions.get_mut(session)) {
                     (SendSession::Loose, _) => false,
                     (SendSession::Followed, None) => return Err(not_attached()),
+                    (SendSession::Followed, Some(open))
+                        if open.attach_failed_on == Some(generation) =>
+                    {
+                        return Err(not_attached());
+                    }
                     // Observed, it takes nothing; once the attach its prompt
                     // asked for was refused, the prompt fails with why.
                     (SendSession::Followed, Some(open)) if open.writer.observes() => {
@@ -1500,9 +1511,6 @@ impl MachineLink {
                         });
                     }
                     (SendSession::Followed, Some(open)) => {
-                        if open.attach_failed_on == Some(generation) {
-                            return Err(not_attached());
-                        }
                         // As rho-ui's desktop: a send goes once the
                         // session's attach on this connection answered, so
                         // its daemon has it loaded.
@@ -1556,25 +1564,26 @@ impl MachineLink {
     /// no turn running may have ended just now, before the daemon said:
     /// it is tried too. Nothing for any other session: one a run writes
     /// takes no prompt ([`Self::send_ready`]).
-    /// Hold the guard across the prompt: a prompt that ends before any
-    /// connection asked for the attach takes the join back.
+    /// Hold the guard it returns, for a join, across the prompt: a prompt
+    /// that ends before any connection asked for the attach takes the join
+    /// back.
     ///
     /// # Errors
     ///
     /// [`ClientError::Unsupported`] for a subagent whose runtime isn't rho's,
     /// which rho can't continue.
-    fn join(self: &Arc<Self>, inner: &Arc<Inner>, session: &str) -> Result<Unjoin, ClientError> {
-        let unjoin = Unjoin {
-            link: Arc::clone(self),
-            session: session.to_owned(),
-        };
+    fn join(
+        self: &Arc<Self>,
+        inner: &Arc<Inner>,
+        session: &str,
+    ) -> Result<Option<Unjoin>, ClientError> {
         // Asked first, as the lock order has it.
         let continues = lock(&inner.machines).sessions.continues(&self.id, session);
         let attach = {
             let mut state = self.state();
             let (generation, daemon) = (state.generation, state.daemon.clone());
             let Some(open) = state.sessions.get_mut(session) else {
-                return Ok(unjoin);
+                return Ok(None);
             };
             let ended = match open.writer {
                 Writer::Ended => true,
@@ -1588,7 +1597,7 @@ impl MachineLink {
                 Writer::Person | Writer::Joining { .. } => false,
             };
             if !ended {
-                return Ok(unjoin);
+                return Ok(None);
             }
             if !continues {
                 return Err(ClientError::Unsupported {
@@ -1597,6 +1606,7 @@ impl MachineLink {
             }
             open.writer = Writer::Joining {
                 requested: daemon.is_some(),
+                waiting: true,
             };
             open.join_refused = None;
             open.attached_on = None;
@@ -1622,7 +1632,10 @@ impl MachineLink {
                 .await;
             });
         }
-        Ok(unjoin)
+        Ok(Some(Unjoin {
+            link: Arc::clone(self),
+            session: session.to_owned(),
+        }))
     }
 
     /// Sends one request until its daemon answers, it fails, or a followed
@@ -1930,7 +1943,7 @@ impl MachineLink {
             .iter_mut()
             .filter_map(|(id, open)| {
                 let how = open.writer.follow()?;
-                if let Writer::Joining { requested } = &mut open.writer {
+                if let Writer::Joining { requested, .. } = &mut open.writer {
                     *requested = true;
                 }
                 Some((id.clone(), open.cursor.clone(), how))
@@ -2096,29 +2109,41 @@ impl MachineLink {
             let observe = {
                 let mut state = self.state();
                 let current = state.generation == generation;
-                let subagent =
-                    |open: &Open| current && how == Follow::Attach && open.role == Role::Subagent;
-                match state.sessions.get_mut(session) {
-                    // The next connection asks for it again.
-                    Some(open)
-                        if error == ClientError::Closed
-                            && subagent(open)
-                            && matches!(open.writer, Writer::Joining { .. }) =>
-                    {
-                        open.writer = Writer::Joining { requested: false };
-                        return;
+                let Some(open) = state.sessions.get_mut(session).filter(|_| current) else {
+                    // A connection since follows it again.
+                    if error != ClientError::Closed {
+                        drop(state);
+                        self.report_detach(
+                            session,
+                            DetachReason::Failed {
+                                message: error.to_string(),
+                            },
+                        );
                     }
-                    _ if error == ClientError::Closed => return,
-                    Some(open) if subagent(open) => {
-                        open.writer = Writer::Run;
-                        open.join_refused = Some(error.clone());
-                        Some(open.session.reattach())
+                    return;
+                };
+                if error == ClientError::Closed {
+                    // The next connection asks for its attach again, if its
+                    // prompt still waits; else it observes it.
+                    match open.writer {
+                        Writer::Joining { waiting: true, .. } => {
+                            open.writer = Writer::Joining {
+                                requested: false,
+                                waiting: true,
+                            };
+                        }
+                        Writer::Joining { waiting: false, .. } => open.writer = Writer::Run,
+                        _ => {}
                     }
-                    Some(open) if current => {
-                        open.attach_failed_on = Some(generation);
-                        None
-                    }
-                    _ => None,
+                    return;
+                }
+                if how == Follow::Attach && open.role == Role::Subagent {
+                    open.writer = Writer::Run;
+                    open.join_refused = Some(error.clone());
+                    Some(open.session.reattach())
+                } else {
+                    open.attach_failed_on = Some(generation);
+                    None
                 }
             };
             let Some(observed_from) = observe else {
@@ -2212,14 +2237,15 @@ impl MachineLink {
                 }
                 // Only an observer hears it, once nothing writes the
                 // session: a subagent's run ended. Not followed again, as
-                // the desktop has it (`SessionView::unload`), until a send
-                // attaches it.
+                // the desktop has it (`SessionView::unload`), until a
+                // prompt attaches it.
                 Detached::Unloaded => {
                     let mut state = self.state();
                     if let Some(open) = (state.sessions.get_mut(session.as_str()))
                         .filter(|open| open.writer == Writer::Run)
                     {
                         open.writer = Writer::Ended;
+                        open.join_refused = None;
                     }
                 }
                 // The connection closes next, and a redial attaches it
