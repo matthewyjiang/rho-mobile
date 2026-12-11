@@ -57,7 +57,7 @@ struct TranscriptView: View {
 
     @ViewBuilder private func row(_ ix: Int) -> some View {
         switch timeline.rows[ix] {
-        case let .user(entry, text, images):
+        case let .user(entry, text, images, _):
             // Its images in a row against its edge, above its text, as the
             // desktop draws a prompt's attachments. The prose is at the work
             // lines' size, as the desktop sets them: at body size it read

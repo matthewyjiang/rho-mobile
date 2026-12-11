@@ -400,9 +400,9 @@ extension Fixtures {
         }
         return rows.map { row in
             switch row {
-            case let .user(_, text, images):
+            case let .user(_, text, images, origin):
                 let entry = take()
-                return .user(entry: entry, text: text, images: images.map { $0.held(by: entry) })
+                return .user(entry: entry, text: text, images: images.map { $0.held(by: entry) }, origin: origin)
             case let .agent(_, text):
                 return .agent(entry: take(), text: text)
             case var .work(work):
@@ -430,7 +430,7 @@ extension Fixtures {
 
     /// A prompt, with the images attached to it, numbered by `timeline`.
     static func user(_ text: String, images: [ImageRef] = []) -> TimelineRow {
-        .user(entry: 0, text: text, images: images)
+        .user(entry: 0, text: text, images: images, origin: nil)
     }
 
     /// A reply, numbered by `timeline`.
