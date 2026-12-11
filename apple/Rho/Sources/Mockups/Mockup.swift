@@ -179,7 +179,24 @@ struct Mockup: Identifiable {
         // then opened, its body under it.
         Mockup(id: "04-session-report", path: [.session(Fixtures.shipLead)]),
         Mockup(id: "04-session-report-open", path: [.session(Fixtures.shipLead)], seed: Seed(folds: reportOpen)),
+        // A subagent's session while its run writes it: no composer, only
+        // its status line; then with a follow-up kept while its parent
+        // writes. After the run, rho's own subagent takes a follow-up;
+        // another runtime's does not.
+        Mockup(id: "04-subagent-running", path: [.session(Fixtures.subagent)], change: subagenting(Fixtures.subagentRunning)),
+        Mockup(id: "04-subagent-running-kept", path: [.session(Fixtures.subagent)], seed: Seed(draft: "Look further"), change: subagenting(Fixtures.subagentKept)),
+        Mockup(id: "04-subagent-ended-rho", path: [.session(Fixtures.subagent)], change: subagenting(Fixtures.subagentEnded)),
+        Mockup(id: "04-subagent-ended-non-rho", path: [.session(Fixtures.subagent)], change: subagenting(Fixtures.subagentEndedNonRho)),
     ]
+
+    /// Shows subagent fixture `timeline`: its row only in the list's row
+    /// table, as the session list hides the subagents themselves.
+    static func subagenting(_ timeline: SessionTimeline) -> @MainActor (Store) -> Void {
+        { store in
+            store.list.rows.append(Fixtures.subagentRow)
+            store.timelines[Fixtures.subagent] = timeline
+        }
+    }
 
     /// The Ship lead's report, open.
     static let reportOpen = Folds(open: Set(Fixtures.shipReported.rows.compactMap { row in

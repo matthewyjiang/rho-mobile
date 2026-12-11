@@ -21,6 +21,7 @@ enum Fixtures {
     static let blog = SessionKey(machine: devbox, id: "s-blog")
     static let tally = SessionKey(machine: workstation, id: "s-tally")
     static let tool = SessionKey(machine: workstation, id: "s-tool")
+    static let subagent = SessionKey(machine: workstation, id: "sub-1")
 
     // MARK: Timelines
 
@@ -297,6 +298,50 @@ enum Fixtures {
     - Merge #12 first? Its rebase is clean.
     - Or hold it for the signing PR, which touches the same project file.
     """
+
+    /// The parser subagent's session while its run writes it: its prompt
+    /// and the file it is reading. `writer` says who writes it, as the
+    /// core's `Composing` does once it observes the session.
+    static func subagentTimeline(
+        writer: SessionWriter,
+        ended: Bool,
+        model: String? = "Huge",
+        reasoning: String? = "High"
+    ) -> SessionTimeline {
+        let reading = tool(
+            "read_file(src/parser.rs)",
+            .read,
+            status: ended ? .done : .running,
+            facts: [.stat("212 lines")]
+        )
+        var rows: [TimelineRow] = [
+            user("Read the parser"),
+            work("Read 1 file", lead: .tool(.read), [reading]),
+        ]
+        if ended { rows.append(agent("Found the parser.")) }
+        var timeline = timeline(rows, state: ended ? .idle : .running, since: ended ? nil : 12, took: ended ? [21] : [])
+        timeline.composing = Composing(
+            writer: writer,
+            agent: "worker",
+            model: model,
+            reasoning: reasoning,
+            context: ContextUse(used: 52_000, size: 200_000)
+        )
+        return timeline
+    }
+
+    static let subagentRunning = subagentTimeline(writer: .run(continuable: true, kept: false), ended: false)
+    static let subagentKept = subagentTimeline(writer: .run(continuable: true, kept: true), ended: false)
+    static let subagentEnded = subagentTimeline(writer: .ended(continuable: true), ended: true)
+    static let subagentEndedNonRho = subagentTimeline(
+        writer: .ended(continuable: false),
+        ended: true,
+        model: "Claude Sonnet 4.5",
+        reasoning: nil
+    )
+    /// Its row, which the session screen reads for its title. A subagent
+    /// has no line in the session list itself.
+    static let subagentRow = row(subagent, ["rho-ui"], "Read the parser", .working, ago: 4)
 
     static let timelines: [SessionKey: SessionTimeline] = [
         shipLead: shipReported,

@@ -127,7 +127,7 @@ struct SessionView: View {
         // keyboard and nothing could put the keyboard away for it.
         .safeAreaInset(edge: .bottom) {
             VStack {
-                if let input = asking, !composing {
+                if personWrites, let input = asking, !composing {
                     InputCard(key: key, input: input, state: card(input), headerHeight: height * CardLayout.headerHeightShare)
                     // A fresh card for each request: focus doesn't carry to
                     // the next.
@@ -139,7 +139,7 @@ struct SessionView: View {
                         .padding(.horizontal)
                         .glassEffect(.regular, in: .rect(cornerRadius: Radius.card.points))
                 }
-                composer
+                composerArea
             }
             .padding([.horizontal, .bottom])
             .padding(.top, layout[Space.paneInset])
@@ -225,10 +225,37 @@ struct SessionView: View {
         return (row.projects + [label].compactMap(\.self)).joined(separator: " · ")
     }
 
+    /// Who writes the session, as the core last said; until its replay is
+    /// in, the person, as every session but a subagent's is.
+    private var writer: SessionWriter {
+        timeline?.composing.writer ?? .person
+    }
+
+    /// Whether the person writes the session, so its questions can be
+    /// answered here. An observed subagent's run takes no answer, as the
+    /// desktop shows it no input card.
+    private var personWrites: Bool {
+        if case .person = writer { true } else { false }
+    }
+
+    /// The composer, or the line that takes its place while a subagent's
+    /// run writes the session and after one rho can't continue.
+    @ViewBuilder private var composerArea: some View {
+        if let composing = timeline?.composing {
+            switch composing.writer {
+            case .person, .ended(continuable: true):
+                composer
+            case .run, .ended(continuable: false):
+                SubagentStatusLine(composing: composing)
+            }
+        } else {
+            composer
+        }
+    }
+
     private var composer: some View {
-        let running = timeline?.state.runningTurn != nil
-        return Composer(
-            hint: running ? "Steer" : "Ask Rho to do something",
+        Composer(
+            hint: composerHint,
             text: $draft,
             focus: $composing,
             attachments: attachments,
@@ -236,6 +263,19 @@ struct SessionView: View {
             attachDisabled: running && (!connected || machine?.steersWithAttachments == false),
             action: composerAction
         )
+    }
+
+    private var running: Bool {
+        timeline?.state.runningTurn != nil
+    }
+
+    /// The empty box's text: who a follow-up goes to once a subagent's run
+    /// ended, else Send or Steer as before.
+    private var composerHint: String {
+        if case .ended(continuable: true) = writer, let composing = timeline?.composing {
+            return composing.followUpHint
+        }
+        return running ? "Steer" : "Ask Rho to do something"
     }
 
     /// The composer's one action: Send before a turn, Stop while one runs
@@ -282,6 +322,7 @@ struct SessionView: View {
     private func send() {
         let sent = draft
         let sentAttachments = attachments.items
+        let followingUp = if case .ended(continuable: true) = writer { true } else { false }
         sending = true
         problem = nil
         Task {
@@ -298,6 +339,14 @@ struct SessionView: View {
                     putKeyboardAway()
                 }
                 attachments.removeSent(sentAttachments)
+            } catch let error as ClientError {
+                // A follow-up the daemon refused as busy is kept in the
+                // box, as on the desktop; the status line says why.
+                if case .Busy = error, followingUp {
+                    problem = nil
+                } else {
+                    problem = store.words(of: error)
+                }
             } catch {
                 problem = store.words(of: error)
             }

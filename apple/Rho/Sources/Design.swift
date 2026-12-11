@@ -241,6 +241,17 @@ enum TranscriptLayout {
     static let bottomFollowTolerance = LayoutLength(32)
 }
 
+/// A subagent session's status line, in place of the composer while the
+/// person writes nothing there.
+enum StatusLayout {
+    /// The usage ring's side, rho-ui's small progress circle at the
+    /// footer text's size.
+    static let usageRing = LayoutLength(16)
+    /// The usage ring's stroke, growing with it rather than fixed as a
+    /// hairline because it is the ring's own shape.
+    static let usageRingLine = LayoutLength(2)
+}
+
 /// A request card above the composer.
 enum CardLayout {
     /// From a floating card's edge to the content it holds: narrower than
