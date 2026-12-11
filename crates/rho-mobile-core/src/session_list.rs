@@ -298,6 +298,15 @@ impl Sessions {
         (self.list.row(&session_key(machine, session))).is_some_and(Row::is_delegated)
     }
 
+    /// Whether rho continues session `session` of `machine`, a subagent's
+    /// whose run ended, as its row says: only its own loop does, and one
+    /// whose runtime the row doesn't say yet counts as one that doesn't, as
+    /// rho-ui's desktop has it (`subagent.rs` `continuable`).
+    pub(crate) fn continues(&self, machine: &str, session: &str) -> bool {
+        (self.list.row(&session_key(machine, session)))
+            .is_some_and(|row| row.runtime == Some(Runtime::Rho))
+    }
+
     /// Puts session `key` on screen, the one the person sees, whose Done
     /// [`Self::see_on_screen`] clears, or with `None` none. Putting the one
     /// there on screen again changes nothing, so a fold the person closed

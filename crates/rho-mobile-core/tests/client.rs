@@ -3122,6 +3122,22 @@ async fn start_subagent(client: &Client) -> String {
         .clone()
 }
 
+/// Returns once the client heard that subagent session `sub`'s run ended,
+/// which ended its observe: a steer to it then finds no run to say writes
+/// it.
+async fn run_ended(client: &Client, sub: &str) {
+    within("the observe's end", async {
+        while client.steer("devbox", sub, "wait", Vec::new()).await
+            != Err(ClientError::NotAttached {
+                session: sub.to_owned(),
+            })
+        {
+            smol::future::yield_now().await;
+        }
+    })
+    .await;
+}
+
 /// The last agent reply of `session`'s timeline once its turn is idle,
 /// failing the test if the client lets go of it meanwhile.
 async fn idle_reply_followed(client: &Client, session: &str) -> String {
@@ -3149,9 +3165,9 @@ async fn idle_reply_followed(client: &Client, session: &str) -> String {
 /// A subagent's session opened from its parent's Agents list while its
 /// run writes it, which can't be attached to then, is observed, as the
 /// desktop opens it: what the run wrote shows, and what it writes comes.
-/// A send to it meanwhile fails in the daemon's words, and it is observed
-/// on. Its run's end ends the observe, with nothing failed, and nothing
-/// attached it.
+/// It takes nothing meanwhile, as the desktop's takes no message, and is
+/// observed on. Its run's end ends the observe, with nothing failed, and
+/// nothing attached it.
 #[test]
 fn a_subagents_session_is_observed_while_its_run_writes_it() {
     let machine = Machine1::start(Script::default());
@@ -3174,19 +3190,17 @@ fn a_subagents_session_is_observed_while_its_run_writes_it() {
             "{timeline:#?}"
         );
 
-        let refused = client
-            .prompt("devbox", &sub, "move", Vec::new(), &PromptKey::new())
-            .await
-            .expect_err("its run writes it");
+        let run_writes = Err(ClientError::Busy {
+            message: "the subagent's run is writing this session".to_owned(),
+        });
         assert_eq!(
-            refused,
-            ClientError::Busy {
-                message: format!("job job-{sub} is writing session {sub}"),
-            }
+            client.steer("devbox", &sub, "wait", Vec::new()).await,
+            run_writes
         );
-        // Observed again from where it left off.
-        let (resume, _) = replaced(&client, &sub).await;
-        assert_eq!(resume, Resume::Tail);
+        assert_eq!(
+            (client.prompt("devbox", &sub, "move", Vec::new(), &PromptKey::new())).await,
+            run_writes
+        );
 
         machine.fake.finish_subagent(&SessionId::from("s1"));
         assert_eq!(
@@ -3221,6 +3235,7 @@ fn a_send_to_a_subagent_whose_run_ended_attaches_it() {
             idle_reply_followed(&client, &sub).await,
             "Found the parser."
         );
+        run_ended(&client, &sub).await;
 
         client
             .prompt("devbox", &sub, "move", Vec::new(), &PromptKey::new())
@@ -3229,6 +3244,105 @@ fn a_send_to_a_subagent_whose_run_ended_attaches_it() {
         assert_eq!(idle_reply_followed(&client, &sub).await, "Moved.");
         assert_eq!(machine.fake.attaches(&sub), 1);
         assert_eq!(machine.fake.prompts(&sub), 1);
+    });
+}
+
+/// A subagent's session the person followed up, which its parent follows
+/// up in turn while the phone is away, is observed once it connects again,
+/// as it can't be attached to then, rather than failing; and its prompt
+/// meanwhile fails in the daemon's words.
+#[test]
+fn a_followed_up_subagent_its_parent_follows_up_meanwhile_is_observed() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        let sub = start_subagent(&client).await;
+        client
+            .attach("devbox", &sub)
+            .await
+            .expect("the subagent's session is followed");
+        replaced(&client, &sub).await;
+        machine.fake.finish_subagent(&SessionId::from("s1"));
+        idle_reply_followed(&client, &sub).await;
+        run_ended(&client, &sub).await;
+        client
+            .prompt("devbox", &sub, "move", Vec::new(), &PromptKey::new())
+            .await
+            .expect("the follow-up's turn begins");
+        idle_reply_followed(&client, &sub).await;
+
+        client.suspend_now();
+        until(&client, "suspended", |event| match event {
+            ClientEvent::Connection {
+                state: ConnectionState::Suspended,
+                ..
+            } => Some(()),
+            _ => None,
+        })
+        .await;
+        machine
+            .fake
+            .follow_up_subagent(&SessionId::from(sub.as_str()));
+        client.resume_now();
+        let (resume, _) = replaced(&client, &sub).await;
+        assert_eq!(resume, Resume::Tail, "observed from where it left off");
+        assert_eq!(
+            (client.prompt("devbox", &sub, "move", Vec::new(), &PromptKey::new())).await,
+            Err(ClientError::Busy {
+                message: format!("job job-{sub} is writing session {sub}"),
+            })
+        );
+        machine
+            .fake
+            .end_subagent_follow_up(&SessionId::from(sub.as_str()));
+        assert_eq!(idle_reply_followed(&client, &sub).await, "Looked further.");
+        assert_eq!(machine.fake.attaches(&sub), 1, "the person's follow-up");
+    });
+}
+
+/// A prompt to a subagent's session given up while the machine is away
+/// takes back its attach, which no connection asked for: the next
+/// connection observes the session again, and holds nothing of it.
+#[test]
+fn a_prompt_given_up_offline_leaves_a_subagent_observed() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        let sub = start_subagent(&client).await;
+        client
+            .attach("devbox", &sub)
+            .await
+            .expect("the subagent's session is followed");
+        replaced(&client, &sub).await;
+        machine.fake.finish_subagent(&SessionId::from("s1"));
+        idle_reply_followed(&client, &sub).await;
+        run_ended(&client, &sub).await;
+
+        client.suspend_now();
+        until(&client, "suspended", |event| match event {
+            ClientEvent::Connection {
+                state: ConnectionState::Suspended,
+                ..
+            } => Some(()),
+            _ => None,
+        })
+        .await;
+        let given_up = client
+            .prompt("devbox", &sub, "move", Vec::new(), &PromptKey::new())
+            .now_or_never();
+        assert!(given_up.is_none(), "it waits for a connection");
+        client.resume_now();
+        replaced(&client, &sub).await;
+        assert_eq!(machine.fake.attaches(&sub), 0, "observed again");
+        assert_eq!(machine.fake.prompts(&sub), 0);
     });
 }
 
