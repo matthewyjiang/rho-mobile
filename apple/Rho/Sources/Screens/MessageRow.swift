@@ -45,7 +45,9 @@ struct MessageRow: View {
     /// someone's words, which read in the transcript's body color.
     private var line: MessageLine {
         // rho-ui-core: rail message wording, plain leads and sender titles
-        // aren't shared yet; mirror rho-ui's rail.rs exactly here.
+        // aren't shared yet; mirror rho-ui's rail.rs here. Textual doesn't
+        // say whether an equation was a block, so one leads as its formula
+        // where markdown-rs drops the block.
         switch origin {
         case let .session(id, title):
             return .words(
