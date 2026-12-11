@@ -98,7 +98,7 @@ jobs:
           When CI fails here, push the adaptation onto \`$BRANCH\`. While this pull request is open, a newer rho-ui commit lands on top of the branch as one more commit, and the title follows it. When main changes \`Cargo.lock\` or \`scripts/track-rho-ui.sh\`, merge main into the branch.
           EOF
           if ! gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$body"; then
-            echo "::error title=No pull request for $BRANCH::Could not open the pull request (gh's error above). If GitHub refused it, check Settings > Actions > General > \"Allow GitHub Actions to create and approve pull requests\"; or open it from $BRANCH by hand."
+            echo "::error title=No pull request for $BRANCH::Could not open the pull request (gh's error above). If GitHub refused it, check Settings > Actions > General > \"Allow GitHub Actions to create and approve pull requests\"; or open it from $BRANCH by hand before the next run, which otherwise starts the branch again from main."
             exit 1
           fi
       # A push with this workflow's token starts no other workflow; a
