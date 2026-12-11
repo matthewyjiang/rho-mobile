@@ -38,11 +38,11 @@ final class SubagentUITests: XCTestCase {
             XCTAssertFalse(app.buttons["Send"].exists, "no Send while its run writes")
             XCTAssertFalse(app.buttons["Steer"].exists, "no Steer while its run writes")
             XCTAssertFalse(app.buttons["Stop"].exists, "no Stop while its run writes")
-            XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "Composer bar").firstMatch.exists, "no composer")
+            XCTAssertFalse(app.otherElements["Composer bar"].exists, "no composer")
             XCTAssertFalse(app.staticTexts["Which file?"].exists, "an observed run's question takes no answer here")
 
             fake.finishSubagent(parent: "s1")
-            let composer = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
+            let composer = app.textFields["Composer"]
             XCTAssertTrue(composer.waitForExistence(timeout: wait), "the composer returns: \(app.debugDescription)")
             XCTAssertEqual(composer.label, "Message worker", "the follow-up hint")
             XCTAssertTrue(app.buttons["Send"].exists, "it takes a follow-up")

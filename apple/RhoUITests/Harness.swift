@@ -162,7 +162,7 @@ extension XCTestCase {
 
     /// The composer's glass: the field and its controls.
     func composerBar(_ app: XCUIApplication) -> XCUIElement {
-        let bar = app.descendants(matching: .any).matching(identifier: "Composer bar").firstMatch
+        let bar = app.otherElements["Composer bar"]
         XCTAssertTrue(bar.waitForExistence(timeout: wait), "the composer")
         return bar
     }
@@ -218,7 +218,7 @@ extension XCTestCase {
 
     /// Types `text` in the composer, once it shows.
     func compose(_ app: XCUIApplication, _ text: String) {
-        let composer = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
+        let composer = app.textFields["Composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: wait), "the composer")
         composer.tap()
         typeText(text, into: composer)
