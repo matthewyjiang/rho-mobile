@@ -70,4 +70,10 @@ gh workflow run testflight.yml -f testers=true   # the latest main, to the group
 
 After that first one, `main` also sends it the first build of each new version: bump `MARKETING_VERSION` in `apple/project.yml` (and regenerate the project). A build for the group is added to it and sent to beta review, which takes about a day for a version's first build and is usually immediate after that. Its What to Test lists the commits since the last build the group got, which a `testflight/<version>-<build>` tag on `main` marks.
 
+To prove a branch's signing without spending a TestFlight build, as a new target, bundle ID or entitlement needs, run it by hand with `upload` off. It archives and signs in the cloud as an upload does, making any profile the build needs, but exports the `.ipa` instead of uploading it, so it uploads no build and hands nothing to testers. The run's summary lists each bundle it signed (the app and its extensions): the bundle ID and versions, the signing certificate and the entitlements, with the team ID shown as `TEAM`. It proves the signing, not everything App Store Connect checks on upload.
+
+```bash
+gh workflow run testflight.yml --ref <branch> -f upload=false
+```
+
 [AGENTS.md](AGENTS.md) has the rules for changes.
