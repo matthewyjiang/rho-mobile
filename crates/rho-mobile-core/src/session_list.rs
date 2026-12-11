@@ -131,22 +131,23 @@ impl Sessions {
     /// Replaces `machine`'s saved sessions with a fresh listing. A session
     /// one of another machine's started folds under that one while its own
     /// daemon's job names it (`parent_address`); the sessions `machine`'s
-    /// started elsewhere lay over their own daemons' rows as rho-ui-core's
-    /// `set_remote` merges them.
+    /// sessions or outside agents started elsewhere lay over their own
+    /// daemons' rows as rho-ui-core's `set_remote` merges them, those of an
+    /// outside agent under a row of its holder, the MCP server token it
+    /// called with ([`ListItem::Holder`]).
     fn set_saved(&mut self, machine: &MachineId, listing: rho_ui_core::SessionListing) {
         let rho_ui_core::SessionListing {
             sessions,
             remote,
-            // The sessions `machine`'s outside agents started elsewhere stay
-            // out: the phone has no line for the holder they fold under,
-            // rho-ui's row of the agent's MCP server token. Each lists on its
-            // own where the phone reaches its machine, whose daemon names
-            // `machine` as what started it (`started_by`), as its row's
-            // origin says (`ListRow::origin`).
-            by_holder: _,
+            by_holder,
         } = listing;
         let key = |id: &SessionId| SessionKey::new(machine.clone(), id.clone());
-        let remote = remote
+        let unix = |seconds: u64| i64::try_from(seconds).unwrap_or(i64::MAX);
+        // rho-ui-core: these `RemoteSession`s of a listing's `remote` and
+        // `by_holder` are rho-ui's (`sidebar.rs` `set_saved`), restated
+        // here as each machine's other rows are: asked for as one
+        // conversion in rho-ui-core, given the workspace index.
+        let mut remote: Vec<RemoteSession> = remote
             .into_iter()
             .map(|session| {
                 let there = self.list.machine_of(&session.address.machine);
@@ -155,15 +156,26 @@ impl Sessions {
                     by: StartedBy::Session(key(&SessionId::from(session.parent.clone()))),
                     machine: Arc::from(session.machine.as_str()),
                     title: session.title.as_deref().map(Arc::from),
-                    updated: i64::try_from(session.updated_at).unwrap_or(i64::MAX),
-                    detached_since: session
-                        .detached_since
-                        .map(|since| i64::try_from(since).unwrap_or(i64::MAX)),
+                    updated: unix(session.updated_at),
+                    detached_since: session.detached_since.map(unix),
                     address: session.address,
                     cwd: session.cwd,
                 }
             })
             .collect();
+        remote.extend(by_holder.into_iter().map(|session| {
+            let there = self.list.machine_of(&session.address.machine);
+            RemoteSession {
+                workspace: self.workspaces.index(&there, &session.cwd),
+                by: StartedBy::Holder(Arc::from(session.holder.as_str())),
+                machine: Arc::from(session.machine.as_str()),
+                title: session.title.as_deref().map(Arc::from),
+                updated: unix(session.updated_at),
+                detached_since: session.detached_since.map(unix),
+                address: session.address,
+                cwd: session.cwd,
+            }
+        }));
         self.list.set_remote(machine, remote);
         let saved = sessions
             .into_iter()
@@ -175,7 +187,7 @@ impl Sessions {
                     .collect(),
                 cwd: session.cwd().to_path_buf(),
                 title: session.title().map(Arc::from),
-                updated: i64::try_from(session.updated_at()).unwrap_or(i64::MAX),
+                updated: unix(session.updated_at()),
                 mark: session.mark(),
                 parent: session.parent().map(key),
                 parent_address: session.parent_address().cloned(),

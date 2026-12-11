@@ -135,20 +135,24 @@ pub struct ListRow {
     /// one its daemon saved nothing of.
     pub moves: Vec<SessionMove>,
     /// What the machine that started it last heard of it, when a session
-    /// of another machine started it: rho-ui's sidebar tags such a row with
-    /// the machine it runs on, "on mac", by the app's name for
-    /// [`Self::machine`], else this one's, and says when the two machines
-    /// were unlinked.
+    /// or an outside agent of another machine started it: rho-ui's sidebar
+    /// tags such a row with the machine it runs on, "on mac", by the app's
+    /// name for [`Self::machine`], else this one's, and says when the two
+    /// machines were unlinked; a [`ListItem::Held`] session says it on its
+    /// second line.
     pub heard: Option<Heard>,
     /// Where it came from, when a linked machine started it for an outside
     /// agent there, such as an MCP client: rho-ui's sidebar tags such a
-    /// row "from node0 · grok" while it folds under nothing.
+    /// row "from node0 · grok" on a [`ListItem::Session`] line alone, as
+    /// it draws it only on an active session folded under nothing: not
+    /// under a holder, whose line says it. Its session's header says it
+    /// either way.
     pub origin: Option<SessionOrigin>,
 }
 
-/// What the machine whose session started a session on another machine
-/// last heard of it: rho-ui-core's `session_list::Heard`, whose `only` is
-/// [`ListRow::heard_only`].
+/// What the machine whose session or outside agent started a session on
+/// another machine last heard of it: rho-ui-core's `session_list::Heard`,
+/// whose `only` is [`ListRow::heard_only`].
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Heard {
     /// What the starting machine calls the session's machine.
@@ -300,9 +304,9 @@ pub enum ListItem {
         /// The session.
         row: u32,
     },
-    /// Under a session that started others: what they come to, and
-    /// whether they show under it as [`ListItem::Child`] or
-    /// [`ListItem::Shelved`].
+    /// Under a session that started others, or a holder: what they come
+    /// to, and whether they show under it as [`ListItem::Child`] (or
+    /// [`ListItem::Held`] under a holder) or [`ListItem::Shelved`].
     Fold {
         /// Every one that shows.
         agents: u32,
@@ -323,7 +327,8 @@ pub enum ListItem {
         row: u32,
     },
     /// The line over the sessions of an active family settled or snoozed
-    /// on their own, which follow it as [`ListItem::Child`] while open.
+    /// on their own, which follow it as [`ListItem::Child`] (or
+    /// [`ListItem::Held`] under a holder) while open.
     Settled {
         /// How many it holds.
         count: u32,
@@ -331,6 +336,32 @@ pub enum ListItem {
         fold: ListFold,
         /// What a tap on it toggles.
         toggle: ListToggle,
+    },
+    /// The line of an outside agent of a machine's, such as an MCP client
+    /// of its `rho mcp serve`, over the sessions it started on linked
+    /// machines, as a session is over those it started: rho-ui's "grok via
+    /// MCP", with its machine's tag when there is more than one machine.
+    /// It is no session, so no row: it opens none and offers no move, and
+    /// a tap opens or closes the [`ListItem::Fold`] under it, when there is
+    /// one: there is none while all its sessions are settled or snoozed on
+    /// their own, under its [`ListItem::Settled`] line.
+    Holder {
+        /// The name of the MCP server token the agent called with: "grok".
+        name: String,
+        /// The machine whose agent it is, as the app named it in
+        /// [`crate::Machine::id`].
+        machine: String,
+        /// What a tap on it toggles: the fold under it.
+        toggle: ListToggle,
+    },
+    /// A session under a holder's fold or settled line on the active shelf,
+    /// on two lines: a child's, then the machine it runs on
+    /// ([`ListRow::machine`], or as the starting machine calls it,
+    /// [`ListRow::heard`]). On the other shelves a holder's sessions are
+    /// [`ListItem::Shelved`] lines, nested.
+    Held {
+        /// The session.
+        row: u32,
     },
     /// A snoozed or settled session, on one line.
     Shelved {
@@ -353,18 +384,18 @@ pub enum ListItem {
 pub enum ListToggle {
     /// The leads' cards, under their header.
     Leads,
-    /// The fold under a session that started others.
+    /// The fold under a session that started others, or under a holder.
     Fold {
         /// The starter's machine.
         machine: String,
-        /// The starter.
+        /// The starter, or a holder, as `holder:<name>`.
         session: String,
     },
     /// The settled line of a starter's fold, or a lead's done line.
     Settled {
         /// The starter's machine.
         machine: String,
-        /// The starter, or the lead.
+        /// The starter, the lead, or a holder, as `holder:<name>`.
         session: String,
     },
     /// A shelf, by its header.
@@ -550,8 +581,8 @@ pub(super) fn list_row<'a>(
 
 /// A line's item `item`, its rows by `at`, under its ID; `None` for an
 /// item that heads or ends a section, and for what the phone never lists:
-/// drafts, which it makes none of, holders, which it gives the list none
-/// of, and the gap the desktop stretches above the shelves.
+/// drafts, which it makes none of, and the gap the desktop stretches above
+/// the shelves.
 fn line(
     list: &SessionList,
     item: Item,
@@ -565,10 +596,7 @@ fn line(
         | Item::Leads(_)
         | Item::Sessions
         | Item::Header(_)
-        | Item::LeadEnd
-        // No holder rows (`Sessions::set_saved`), so no sessions under one.
-        | Item::Holder(_)
-        | Item::Held(_) => return None,
+        | Item::LeadEnd => return None,
         Item::Lead(ix) => (format!("lead-{}", key(ix)), ListItem::Lead { row: at(ix)? }),
         Item::Ask(line) => {
             let asked = asked(list, line)?;
@@ -615,16 +643,23 @@ fn line(
                 done: count(line.counts.done),
                 working: count(line.counts.working),
                 fold: list_fold(line.fold),
-                toggle: ListToggle::Fold {
-                    machine: machine_of(list, line.starter),
-                    session: session_of(list, line.starter),
-                },
+                toggle: fold_toggle(list, line.starter),
             },
         ),
         Item::Child(ix) => (
             format!("child-{}", key(ix)),
             ListItem::Child { row: at(ix)? },
         ),
+        Item::Holder(ix) => (
+            format!("holder-{}", key(ix)),
+            ListItem::Holder {
+                // A holder's row is titled with its name.
+                name: list.row_at(ix).title().to_string(),
+                machine: machine_of(list, ix),
+                toggle: fold_toggle(list, ix),
+            },
+        ),
+        Item::Held(ix) => (format!("held-{}", key(ix)), ListItem::Held { row: at(ix)? }),
         Item::Settled(line) => (
             format!("settled-{}", key(line.starter)),
             ListItem::Settled {
@@ -653,6 +688,14 @@ fn line(
         ),
     };
     Some(ListLine { id, item })
+}
+
+/// The toggle of the fold under row `ix`, a session's or a holder's.
+fn fold_toggle(list: &SessionList, ix: usize) -> ListToggle {
+    ListToggle::Fold {
+        machine: machine_of(list, ix),
+        session: session_of(list, ix),
+    }
 }
 
 /// The toggle of the settled line of row `ix`'s fold, or of its card's

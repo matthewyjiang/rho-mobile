@@ -2403,15 +2403,15 @@ fn a_worker_only_heard_on_an_unpaired_machine_opens_nothing() {
     });
 }
 
-/// A session a machine started on another for an outside agent there, such
-/// as an MCP client, lists on its own as its machine's daemon lists it,
-/// though the starting machine's daemon lists it under the agent's holder:
-/// the phone has no line for a holder, under which rho-ui's desktop folds
-/// it, so no closed fold hides it. Its row says where it came from: the
-/// starting machine, as the app and that machine's daemon name it, and the
-/// agent's MCP server token.
+/// The sessions a machine started on others for an outside agent there,
+/// such as an MCP client, fold under a line of the agent's holder, the MCP
+/// server token it called with, as rho-ui's sidebar folds them: one line
+/// per holder, over its fold, which opens to each session on two lines, a
+/// child's and the machine it runs on. A held session's row says where it
+/// came from: the starting machine, as the app and that machine's daemon
+/// name it, and the token.
 #[test]
-fn a_session_an_outside_agent_started_lists_on_its_own() {
+fn an_outside_agents_sessions_fold_under_its_holder() {
     let workstation = Machine1::start(Script::default());
     let mac = Machine1::start(Script::default());
     let workstation_id =
@@ -2435,19 +2435,60 @@ fn a_session_an_outside_agent_started_lists_on_its_own() {
         })
         .expect("a valid machine");
     block_on(async {
-        let origin = |list: &SessionListing| {
-            let row = list
-                .rows
-                .iter()
-                .find(|row| (row.machine.as_str(), row.id.as_str()) == ("mac", "w1"))?;
-            row.origin.clone().filter(|origin| origin.name.is_some())
-        };
-        let list = listed(&client, "the agent's session on its own", |list| {
-            lines(list, "sessions").contains(&"session-mac/w1".to_owned()) && origin(list).is_some()
+        let holder = "devbox/holder:grok";
+        let list = listed(&client, "the holder's line", |list| {
+            lines(list, "sessions").contains(&format!("holder-{holder}"))
         })
         .await;
         assert_eq!(
-            origin(&list),
+            lines(&list, "sessions"),
+            [format!("holder-{holder}"), format!("fold-{holder}")],
+            "the session folds under its holder, not on its own: {list:#?}"
+        );
+        let line = |list: &SessionListing, id: &str| {
+            (list.sections.iter())
+                .flat_map(|section| &section.lines)
+                .find(|line| line.id == id)
+                .map(|line| line.item.clone())
+                .expect("the line")
+        };
+        let toggle = ListToggle::Fold {
+            machine: "devbox".to_owned(),
+            session: "holder:grok".to_owned(),
+        };
+        assert_eq!(
+            line(&list, &format!("holder-{holder}")),
+            ListItem::Holder {
+                name: "grok".to_owned(),
+                machine: "devbox".to_owned(),
+                toggle: toggle.clone(),
+            }
+        );
+        client.toggle(&toggle);
+        let named = |list: &SessionListing| {
+            list.rows
+                .iter()
+                .find(|row| (row.machine.as_str(), row.id.as_str()) == ("mac", "w1"))
+                .is_some_and(|row| row.origin.as_ref().is_some_and(|o| o.name.is_some()))
+        };
+        let list = listed(&client, "the holder's fold open", |list| {
+            lines(list, "sessions").len() == 3 && named(list)
+        })
+        .await;
+        assert_eq!(lines(&list, "sessions")[2], "held-mac/w1");
+        let ListItem::Held { row } = line(&list, "held-mac/w1") else {
+            panic!("a held session's line: {list:#?}");
+        };
+        let held = &list.rows[usize::try_from(row).expect("an index")];
+        assert_eq!(
+            held.heard,
+            Some(Heard {
+                machine: "mac".to_owned(),
+                detached_since: None,
+            })
+        );
+        assert_eq!(
+            held.origin,
             Some(SessionOrigin {
                 machine: "devbox".to_owned(),
                 name: Some("workstation".to_owned()),
