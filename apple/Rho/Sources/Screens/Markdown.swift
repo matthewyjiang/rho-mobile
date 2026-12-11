@@ -67,15 +67,19 @@ struct Markdown: View {
     static func lead(_ text: String) -> String {
         guard let markdown = try? MessageParser().attributedString(for: text) else { return "" }
         var chosen: PresentationIntent?
+        var previous: PresentationIntent?
         var lead = ""
         for run in markdown.runs {
-            guard let intent = run.presentationIntent, leadsWords(intent) else {
-                if chosen != nil { break }
-                continue
+            guard let intent = run.presentationIntent, leadsWords(intent) else { continue }
+            if let chosen, !sameLead(intent, as: chosen) { break }
+            // Foundation drops the newlines between blocks; rho-ui's plain
+            // text normalizes them to the one space they join as.
+            if let previous, previous != intent, !lead.isEmpty, lead.last?.isWhitespace == false {
+                lead += " "
             }
-            if let chosen, intent != chosen { break }
             if chosen == nil { chosen = intent }
             lead += words(in: run, of: markdown)
+            previous = intent
         }
         return lead.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
@@ -117,6 +121,34 @@ private func words(in run: AttributedString.Runs.Run, of markdown: AttributedStr
     let dollars = source.hasPrefix("$$") ? 2 : source.hasPrefix("$") ? 1 : 0
     guard dollars > 0, source.count > dollars * 2 else { return source }
     return String(source.dropFirst(dollars).dropLast(dollars))
+}
+
+/// Whether `intent` belongs to the block `chosen` began. A quote keeps its
+/// paragraphs and nested list, and a first list item its paragraphs, nested
+/// quotes and nested list, as the Markdown node rho-ui stringifies does;
+/// each run's presentation intent names a different paragraph. Components
+/// run inward out, so the outer list item or quote is the lead's container.
+private func sameLead(_ intent: PresentationIntent, as chosen: PresentationIntent) -> Bool {
+    if intent == chosen { return true }
+    guard let container = leadContainer(in: chosen), let other = leadContainer(in: intent) else { return false }
+    return container == other
+}
+
+/// The outermost list item or quote `intent` is in, if either contains the
+/// block a lead chose.
+private func leadContainer(in intent: PresentationIntent) -> PresentationIntent.IntentType? {
+    let quote = intent.components.lastIndex { $0.kind == .blockQuote }
+    let item = intent.components.lastIndex { if case .listItem = $0.kind { true } else { false } }
+    switch (quote, item) {
+    case let (quote?, item?):
+        return intent.components[max(quote, item)]
+    case let (quote?, nil):
+        return intent.components[quote]
+    case let (nil, item?):
+        return intent.components[item]
+    case (nil, nil):
+        return nil
+    }
 }
 
 /// Whether `intent` is a block rho-ui's `Lead::Words` takes, and not a
