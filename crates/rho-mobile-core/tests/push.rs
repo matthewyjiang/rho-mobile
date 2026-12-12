@@ -269,49 +269,14 @@ fn pushes(listed: &PairedDevices) -> Vec<(&str, Option<PushEnvironment>)> {
 #[test]
 fn replacing_a_pairing_unregisters_its_old_device() {
     const REPLACEMENT_TOKEN: &str = "replacement-device-token";
-
-    let fake = FakeMachine::start();
-    let reader = connected(&fake.machine("reader".to_owned()));
-    let first = block_on(within(
-        "the first pairing",
-        pair(fake.pairing_code("devbox"), "iPhone".to_owned()),
-    ))
-    .expect("the first code pairs");
-    let client = connected(&Machine {
-        id: "devbox".to_owned(),
-        address: first.address,
-        token: first.token,
-    });
+    let (fake, reader, client) = paired_phone();
     block_on(async {
         assert_eq!(
             register(&client, PushEnvironment::Production).await,
-            Ok(registered("iPhone", None))
+            Ok(registered("iPhone", None)),
+            "the original phone registers"
         );
-
-        let replacement = within(
-            "the replacement pairing",
-            pair(fake.pairing_code("devbox"), "iPhone".to_owned()),
-        )
-        .await
-        .expect("the replacement code pairs");
-        client
-            .connect(&Machine {
-                id: "devbox".to_owned(),
-                address: replacement.address,
-                token: replacement.token,
-            })
-            .expect("a valid replacement");
-        within("the replacement connects", async {
-            loop {
-                if let ClientEvent::Connection { state, .. } = client.next_event().await {
-                    if state == ConnectionState::Connected {
-                        break;
-                    }
-                }
-            }
-        })
-        .await;
-
+        replace_phone(&client, &fake).await;
         within("the old device unregisters", async {
             loop {
                 let listed = within("a device list", reader.devices("reader"))
@@ -333,6 +298,89 @@ fn replacing_a_pairing_unregisters_its_old_device() {
             "the replacement's registration is its own"
         );
     });
+}
+
+/// The daemon moves an APNs token to its last writer. Leave the first
+/// registration's answer unconsumed until the second starts: if the second
+/// skips the cleanup queue it moves the token directly from the old device.
+#[test]
+fn replacement_waits_for_the_previous_registration_of_the_same_token() {
+    let (fake, reader, client) = paired_phone();
+    block_on(async {
+        let mut old = std::pin::pin!(register(&client, PushEnvironment::Production));
+        assert!(
+            futures::poll!(&mut old).is_pending(),
+            "the first write is in flight"
+        );
+        within("the first registration", async {
+            loop {
+                let listed = reader.devices("reader").await.expect("the devices");
+                if pushes(&listed).contains(&("iPhone", Some(PushEnvironment::Production))) {
+                    break;
+                }
+                smol::future::yield_now().await;
+            }
+        })
+        .await;
+        replace_phone(&client, &fake).await;
+        let mut new = std::pin::pin!(register(&client, PushEnvironment::Production));
+        assert!(
+            futures::poll!(&mut new).is_pending(),
+            "the replacement waits"
+        );
+        assert_eq!(
+            old.await,
+            Ok(registered("iPhone", None)),
+            "the first write settles"
+        );
+        assert_eq!(
+            new.await,
+            Ok(registered("iPhone-2", None)),
+            "cleanup precedes the new write"
+        );
+    });
+}
+
+fn paired_phone() -> (FakeMachine, Client, Client) {
+    let fake = FakeMachine::start();
+    let reader = connected(&fake.machine("reader".to_owned()));
+    let first = block_on(within(
+        "the first pairing",
+        pair(fake.pairing_code("devbox"), "iPhone".to_owned()),
+    ))
+    .expect("the first code pairs");
+    let client = connected(&Machine {
+        id: "devbox".to_owned(),
+        address: first.address,
+        token: first.token,
+    });
+    (fake, reader, client)
+}
+
+async fn replace_phone(client: &Client, fake: &FakeMachine) {
+    let replacement = within(
+        "the replacement pairing",
+        pair(fake.pairing_code("devbox"), "iPhone".to_owned()),
+    )
+    .await
+    .expect("the replacement code pairs");
+    client
+        .connect(&Machine {
+            id: "devbox".to_owned(),
+            address: replacement.address,
+            token: replacement.token,
+        })
+        .expect("a valid replacement");
+    within("the replacement connects", async {
+        loop {
+            if let ClientEvent::Connection { state, .. } = client.next_event().await {
+                if state == ConnectionState::Connected {
+                    break;
+                }
+            }
+        }
+    })
+    .await;
 }
 
 /// Replacing a connection with the same bridge device token is not

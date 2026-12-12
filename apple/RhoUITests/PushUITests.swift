@@ -44,8 +44,7 @@ final class PushUITests: XCTestCase {
         }
     }
 
-    /// Denied permission leaves the choice off and never registers, while
-    /// the machine itself keeps working.
+    /// Denied permission blocks delivery, not editing the saved choice.
     func testDeniedPermissionDoesNotRegister() async throws {
         let fake = FakeMachine.start()
         defer { withExtendedLifetime(fake) {} }
@@ -59,7 +58,88 @@ final class PushUITests: XCTestCase {
         let reader = try await connectedReader(fake)
         tap(toggle)
         await assertNoRegistration(reader, "denied permission registered")
-        XCTAssertEqual(toggle.value as? String, "0", "denied permission keeps the toggle off")
+        XCTAssertEqual(toggle.value as? String, "1", "the switch shows the saved choice")
+    }
+
+    func testPermissionRestorationRegistersOnlyMachinesStillEnabled() async throws {
+        let first = FakeMachine.start()
+        let second = FakeMachine.start()
+        defer { withExtendedLifetime((first, second)) {} }
+        let devbox = try await connectedReader(first)
+        let laptop = try await connectedReader(second)
+        let app = launchWithPush()
+        let toggle = app.switches["Notifications"]
+        let settings = app.descendants(matching: .any).matching(identifier: "Settings").firstMatch
+
+        func openFromMachines(_ label: String) {
+            let row = app.staticTexts[label]
+            XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: wait), "the machine is listed")
+            row.tap()
+            expectConnected(app)
+        }
+
+        func restart(_ permission: String) {
+            app.terminate()
+            app.launchArguments = ["-push-token", token, "-push-permission", permission]
+            app.launch()
+            openMachine(app, "devbox")
+            expectConnected(app)
+        }
+
+        func expectSwitch(_ value: String) {
+            XCTAssertTrue(toggle.waitForExistence(timeout: wait), "push is offered")
+            eventually("the saved notification choice is shown") { toggle.value as? String == value }
+        }
+
+        pair(app, first.pairingCode(name: "devbox"))
+        openMachine(app, "devbox")
+        expectSwitch("0")
+        tap(toggle)
+        expectSwitch("1")
+        app.navigationBars.buttons.firstMatch.tap()
+        pairAgain(app, second.pairingCode(name: "laptop"))
+        openFromMachines("laptop")
+        expectSwitch("0")
+        tap(toggle)
+        expectSwitch("1")
+        await eventuallyAsync("both devices register") {
+            let a = await pushRegistration(devbox)
+            let b = await pushRegistration(laptop)
+            return a.environments == [.sandbox] && b.environments == [.sandbox]
+        }
+
+        restart("denied")
+        expectSwitch("1")
+        XCTAssertTrue(settings.waitForExistence(timeout: wait), "Settings is available while denied")
+        await eventuallyAsync("denial unregisters both devices") {
+            let a = await pushRegistration(devbox)
+            let b = await pushRegistration(laptop)
+            return a.read && b.read && a.environments.isEmpty && b.environments.isEmpty
+        }
+        tap(toggle)
+        expectSwitch("0")
+        app.navigationBars.buttons.firstMatch.tap()
+        openFromMachines("laptop")
+        expectSwitch("1")
+
+        restart("denied")
+        expectSwitch("0")
+        app.navigationBars.buttons.firstMatch.tap()
+        openFromMachines("laptop")
+        expectSwitch("1")
+        await assertNoRegistration(laptop, "the enabled machine registered while denied")
+
+        restart("granted")
+        expectSwitch("0")
+        app.navigationBars.buttons.firstMatch.tap()
+        openFromMachines("laptop")
+        expectSwitch("1")
+        XCTAssertFalse(settings.exists, "Settings is only needed while denied")
+        await eventuallyAsync("only the enabled device resumes") {
+            let registration = await pushRegistration(laptop)
+            return registration.environments == [.sandbox]
+        }
+        await assertNoRegistration(devbox, "the disabled machine registered after permission returned")
     }
 
     /// A device revoked elsewhere loses its push intent and key locally,
@@ -191,6 +271,7 @@ final class PushUITests: XCTestCase {
         expectConnected(app)
         XCTAssertTrue(toggle.waitForExistence(timeout: wait), "push is offered again")
         XCTAssertEqual(toggle.value as? String, "0", "a keyless stale intent is not inherited")
+        XCTAssertFalse(app.staticTexts["simulated persistence failure"].exists, "the old pairing’s error is gone")
         await assertNoRegistration(reader, "a keyless stale intent registered again")
     }
 

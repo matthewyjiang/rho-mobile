@@ -94,10 +94,6 @@ final class Store {
     /// completions.
     @ObservationIgnored private var pushInFlight: Set<PushOperationKey> = []
     @ObservationIgnored private var pushAgain: Set<PushOperationKey> = []
-    /// How many times the person has changed each machine's choice. A
-    /// permission answer that arrives after a later change is stale and
-    /// must not resurrect the earlier intent.
-    @ObservationIgnored private var pushChoiceGenerations: [String: UInt64] = [:]
     /// Push failures by what failed, so a later network success can't
     /// erase an unresolved write or Keychain failure.
     private var pushProblemSets: [String: PushProblemSet] = [:]
@@ -346,17 +342,19 @@ final class Store {
     /// connects.
     private func attach(_ key: SessionKey) {
         guard let client, watched.contains(key), detached[key] != .deleted else { return }
+        guard let pairing = machinePairings[key.machine] else { return }
         Task {
+            guard currentPairing(pairing, machine: key.machine) else { return }
             do {
                 try await client.attach(machine: key.machine, session: key.id)
             } catch {
-                if watched.contains(key) {
+                if currentPairing(pairing, machine: key.machine), watched.contains(key) {
                     detached[key] = .failed(message: words(of: error))
                 }
                 return
             }
             // The screen went while it attached.
-            if !watched.contains(key) { detach(key) }
+            if currentPairing(pairing, machine: key.machine), !watched.contains(key) { detach(key) }
         }
     }
 
@@ -391,57 +389,37 @@ final class Store {
     // Without a client, those not sent to it yet change the fixtures as its
     // events would.
 
-    /// Turns notifications from `machine` on or off. The durable choice is
-    /// written first: if the file refuses it, the in-memory choice doesn't
-    /// move and no daemon write makes a state restart would undo. The
-    /// mockups, which have no client, take the state their fixtures ask for
-    /// directly.
+    /// The switch is the saved per-machine choice. System permission gates
+    /// delivery, never the choice, even if the prompt answers much later.
     func setPush(_ on: Bool, machine: String) {
         guard let index = machines.firstIndex(where: { $0.id == machine }) else { return }
-        pushChoiceGenerations[machine, default: 0] += 1
         guard client != nil else {
             machines[index].pushOn = on
             return
         }
-        if !on {
-            guard persistPush(false, machine: machine) else { return }
-            machines[index].pushOn = false
-            reconcilePush(machine: machine)
-            return
-        }
-        guard let pairing = machinePairings[machine] else { return }
-        let choice = pushChoiceGenerations[machine] ?? 0
-        Task {
-            let granted: Bool
+        if on {
             do {
-                granted = try await pushCenter.askForNotifications()
-                if currentPairing(pairing, machine: machine), choice == pushChoiceGenerations[machine] {
-                    setPushProblem(.permission, machine: machine, problem: nil)
-                }
-            } catch {
-                if currentPairing(pairing, machine: machine), choice == pushChoiceGenerations[machine] {
-                    setPushProblem(.permission, machine: machine, problem: words(of: error))
-                }
-                return
-            }
-            guard granted, currentPairing(pairing, machine: machine),
-                  choice == pushChoiceGenerations[machine],
-                  let index = machines.firstIndex(where: { $0.id == machine })
-            else { return }
-            do {
-                // The machine's key is made on this first turn-on, whether
-                // APNs or the daemon can register it just yet.
                 _ = try PushKeychain.publicKey(for: machine)
                 setPushProblem(.keychain, machine: machine, problem: nil)
             } catch {
                 setPushProblem(.keychain, machine: machine, problem: words(of: error))
                 return
             }
-            guard persistPush(true, machine: machine),
-                  currentPairing(pairing, machine: machine)
-            else { return }
-            machines[index].pushOn = true
-            reconcilePush(machine: machine)
+        }
+        guard persistPush(on, machine: machine) else { return }
+        machines[index].pushOn = on
+        setPushProblem(.permission, machine: machine, problem: nil)
+        reconcilePush(machine: machine)
+        guard on, let pairing = machinePairings[machine],
+              pushCenter.permission == .unknown || pushCenter.permission == .notDetermined
+        else { return }
+        Task {
+            do {
+                _ = try await pushCenter.askForNotifications()
+            } catch {
+                guard currentPairing(pairing, machine: machine), self.machine(machine)?.pushOn == true else { return }
+                setPushProblem(.permission, machine: machine, problem: words(of: error))
+            }
         }
     }
 
@@ -466,7 +444,6 @@ final class Store {
         guard currentPairing(pairing, machine: machine),
               let index = machines.firstIndex(where: { $0.id == machine })
         else { return }
-        pushChoiceGenerations[machine, default: 0] += 1
         if persistPush(false, machine: machine) {
             machines[index].pushOn = false
         }
@@ -519,7 +496,7 @@ final class Store {
     /// only once the machine is connected to a daemon that serves push.
     private func pushAction(for summary: MachineSummary) -> PushAction? {
         guard summary.state.isConnected, summary.canPush else { return nil }
-        guard summary.pushOn else { return .unregister }
+        guard summary.pushOn, !pushCenter.notificationsDenied else { return .unregister }
         guard pushCenter.permission == .granted,
               let token = pushCenter.deviceToken
         else { return nil }
@@ -611,6 +588,7 @@ final class Store {
         }
         let summary = MachineSummary(saved, state: .connecting)
         // Its devices are read afresh: this device may be another now.
+        clearPushProblems(machine: saved.id)
         devices[saved.id] = nil
         if let index = machines.firstIndex(where: { $0.id == saved.id }) {
             machines[index] = summary
@@ -618,6 +596,15 @@ final class Store {
             machines.append(summary)
         }
         connect(Machine(id: saved.id, address: saved.address, token: paired.token), with: client)
+        // Machines can sit above a session after a notification tap. The
+        // route hasn't changed, but its new link has no subscriptions.
+        for key in watched where key.machine == saved.id {
+            timelines[key] = nil
+            detached[key] = nil
+            pictures.forget(key)
+            readAgents(key)
+            attach(key)
+        }
     }
 
     /// Forgets `machine`, its token, push key and sessions, and disconnects
@@ -635,7 +622,6 @@ final class Store {
         detached = detached.filter { $0.key.machine != machine }
         agents = agents.filter { $0.key.machine != machine }
         machinePairings[machine] = nil
-        pushChoiceGenerations[machine] = nil
         pushAgain = pushAgain.filter { $0.machine != machine }
         guard let client else { return }
         MachineBook.forget(machine)

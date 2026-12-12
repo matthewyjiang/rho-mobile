@@ -77,6 +77,10 @@ struct Mockup: Identifiable {
         Mockup(id: "02-machine-push-denied", path: [.machines, .machine(Fixtures.devbox)]) {
             $0.pushCenter.notificationsDenied = true
         },
+        Mockup(id: "02-machine-push-denied-on", path: [.machines, .machine(Fixtures.devbox)]) {
+            $0.setPush(true, machine: Fixtures.devbox)
+            $0.pushCenter.notificationsDenied = true
+        },
         Mockup(id: "02-machine-push-unavailable", path: [.machines, .machine(Fixtures.devbox)]) {
             $0.machines[1].canPush = false
         },

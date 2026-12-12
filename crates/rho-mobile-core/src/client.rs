@@ -280,7 +280,7 @@ impl Client {
             machines.remove(machine)
         };
         if let Some(link) = removed {
-            link.retire_unregistering_push(&self.inner);
+            link.retire_unregistering_push(&self.inner, None);
         }
         true
     }
@@ -874,9 +874,22 @@ impl Client {
         let mut machines = lock(&self.inner.machines);
         // One step, so two connects of one ID can't both keep a machine.
         let replaced = machines.remove(id);
-        let same_device = replaced.as_ref().is_some_and(
-            |link| matches!(&link.target, DaemonTarget::Bridge(old) if old == &target),
-        );
+        // A token belongs to its last writer on the bridge. Block the new
+        // pairing's first write until the old pairing's bounded cleanup ends.
+        let mut push_writes = Arc::new(AsyncMutex::new(()));
+        let retirement = replaced.and_then(|link| {
+            if matches!(&link.target, DaemonTarget::Bridge(old) if old == &target) {
+                // A reconnect of the same device must not unregister it.
+                push_writes = Arc::clone(&link.push_writes);
+                link.retire();
+                None
+            } else {
+                let gate = Arc::clone(&push_writes)
+                    .try_lock_owned()
+                    .expect("the new pairing is not yet published");
+                Some((link, gate))
+            }
+        });
         let (changes, _) = watch::channel(0);
         let machine = Arc::new(MachineLink {
             id: id.to_owned(),
@@ -889,7 +902,7 @@ impl Client {
             state: Mutex::new(LinkState::new(machines.link_events())),
             changes,
             reads: AsyncMutex::new(()),
-            push_writes: AsyncMutex::new(()),
+            push_writes,
         });
         let task = self.inner.spawn(link::drive(
             Arc::clone(&self.inner),
@@ -905,15 +918,8 @@ impl Client {
             },
         );
         drop(machines);
-        if let Some(link) = replaced {
-            if same_device {
-                // Replacing the connection object isn't re-pairing the
-                // bridge device: unregistering it would unregister the
-                // replacement too.
-                link.retire();
-            } else {
-                link.retire_unregistering_push(&self.inner);
-            }
+        if let Some((link, gate)) = retirement {
+            link.retire_unregistering_push(&self.inner, Some(gate));
         }
     }
 }
@@ -1458,7 +1464,7 @@ pub(crate) struct MachineLink {
     /// on, as removal's unregister depends on a registration under way,
     /// can't pass it on a daemon that runs one connection's requests
     /// concurrently.
-    push_writes: AsyncMutex<()>,
+    push_writes: Arc<AsyncMutex<()>>,
 }
 
 /// What a machine's connection knows, whose events go out under its lock.
@@ -1965,7 +1971,11 @@ impl MachineLink {
     /// for that write and the unregister share the first-connect transport
     /// budget: a stalled answer can't keep the old link open, which closes
     /// either way.
-    fn retire_unregistering_push(self: &Arc<Self>, inner: &Inner) {
+    fn retire_unregistering_push(
+        self: &Arc<Self>,
+        inner: &Inner,
+        replacement: Option<tokio::sync::OwnedMutexGuard<()>>,
+    ) {
         if let Some(task) = lock(&self.task).take() {
             task.abort();
         }
@@ -1980,6 +1990,7 @@ impl MachineLink {
                 };
                 let _ = tokio::time::timeout(budget, unregister).await;
                 daemon.close();
+                drop(replacement);
             });
         }
     }

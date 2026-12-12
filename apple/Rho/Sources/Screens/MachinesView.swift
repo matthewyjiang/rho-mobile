@@ -101,7 +101,7 @@ struct MachineView: View {
                 if machine.canPush {
                     Section {
                         Toggle("Notifications", isOn: Binding {
-                            machine.pushOn && !store.pushCenter.notificationsDenied
+                            machine.pushOn
                         } set: { on in
                             store.setPush(on, machine: id)
                         })
