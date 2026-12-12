@@ -261,9 +261,10 @@ impl Client {
     /// Disconnects pairing `pairing` of machine `id` and forgets it at
     /// once, with its sessions, while unregistering its push registration
     /// on that pairing's own connection in the background. The unregister
-    /// is best-effort: it waits on no timeout of the app's, and a machine
-    /// re-paired under the same ID is another pairing the late write can't
-    /// touch. Returns whether that pairing was connected.
+    /// is best-effort: it waits on no timeout of the app's, but does wait
+    /// for a push write already under way so that write can't win after it.
+    /// A machine re-paired under the same ID is another pairing the late
+    /// write can't touch. Returns whether that pairing was connected.
     pub fn remove_unregistering_push(&self, machine: &str, pairing: u64) -> bool {
         // Bound first, so the machines lock is released before retiring.
         let removed = {
@@ -856,14 +857,15 @@ impl Client {
         &self,
         id: &str,
         pairing: u64,
-    ) -> Result<(Daemon, WriteLease), ClientError> {
+    ) -> Result<(Arc<MachineLink>, Daemon, WriteLease), ClientError> {
         let link = self.inner.machine(id)?;
         if link.pairing != pairing {
             return Err(ClientError::UnknownMachine {
                 machine: id.to_owned(),
             });
         }
-        link.daemon_for_write(id)
+        let (daemon, write) = link.daemon_for_write(id)?;
+        Ok((link, daemon, write))
     }
 
     fn connect_target(&self, id: &str, target: BridgeTarget) {
@@ -883,6 +885,7 @@ impl Client {
             state: Mutex::new(LinkState::new(machines.link_events())),
             changes,
             reads: AsyncMutex::new(()),
+            push_writes: AsyncMutex::new(()),
         });
         let task = self.inner.spawn(link::drive(
             Arc::clone(&self.inner),
@@ -1440,6 +1443,11 @@ pub(crate) struct MachineLink {
     changes: watch::Sender<u64>,
     /// Held by the file read under way ([`Client::image`]).
     reads: AsyncMutex<()>,
+    /// Orders this machine's push writes. One whose answer another depends
+    /// on, as removal's unregister depends on a registration under way,
+    /// can't pass it on a daemon that runs one connection's requests
+    /// concurrently.
+    push_writes: AsyncMutex<()>,
 }
 
 /// What a machine's connection knows, whose events go out under its lock.
@@ -1941,17 +1949,28 @@ impl MachineLink {
     /// Ends a removed machine's connection task, but keeps its connection
     /// open only until its own unregister is answered or fails. The write
     /// holds the connection object itself, so re-pairing the machine's ID
-    /// can't make it unregister the replacement.
-    fn retire_unregistering_push(&self, inner: &Inner) {
+    /// can't make it unregister the replacement, and the push order keeps
+    /// it behind a registration already under way on that pairing.
+    fn retire_unregistering_push(self: &Arc<Self>, inner: &Inner) {
         if let Some(task) = lock(&self.task).take() {
             task.abort();
         }
         if let Some(daemon) = self.state().daemon.take() {
+            let link = Arc::clone(self);
             inner.spawn(async move {
+                let push_order = link.push_write_order().await;
                 let _ = daemon.unregister_push().await;
+                drop(push_order);
                 daemon.close();
             });
         }
+    }
+
+    /// The turn to write this machine's push registration. rho's daemon
+    /// runs concurrent requests concurrently, so only an answered earlier
+    /// write orders a later one after it.
+    pub(crate) async fn push_write_order(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.push_writes.lock().await
     }
 
     fn daemon(&self, id: &str) -> Result<Daemon, ClientError> {

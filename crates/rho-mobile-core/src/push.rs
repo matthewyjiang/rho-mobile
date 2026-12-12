@@ -101,8 +101,14 @@ impl Client {
         environment: PushEnvironment,
         key: &str,
     ) -> Result<PushRegistration, ClientError> {
-        let (daemon, _write) = self.daemon_for_pairing_write(machine, pairing)?;
+        let (link, daemon, _write) = self.daemon_for_pairing_write(machine, pairing)?;
         let registration = DevicePushRegisterParams::new(token, environment.into(), key);
+        let _push_order = link.push_write_order().await;
+        if self.machine_pairing(machine) != Some(pairing) {
+            return Err(ClientError::UnknownMachine {
+                machine: machine.to_owned(),
+            });
+        }
         Ok(PushRegistration::of(
             daemon.register_push(&registration).await?,
         ))
@@ -118,7 +124,13 @@ impl Client {
     ///
     /// As [`Self::register_push`], bar a refused token, environment or key.
     pub async fn unregister_push(&self, machine: &str, pairing: u64) -> Result<bool, ClientError> {
-        let (daemon, _write) = self.daemon_for_pairing_write(machine, pairing)?;
+        let (link, daemon, _write) = self.daemon_for_pairing_write(machine, pairing)?;
+        let _push_order = link.push_write_order().await;
+        if self.machine_pairing(machine) != Some(pairing) {
+            return Err(ClientError::UnknownMachine {
+                machine: machine.to_owned(),
+            });
+        }
         Ok(daemon.unregister_push().await?)
     }
 }

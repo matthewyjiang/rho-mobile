@@ -470,8 +470,9 @@ final class Store {
               let index = machines.firstIndex(where: { $0.id == machine })
         else { return }
         pushChoiceGenerations[machine, default: 0] += 1
-        _ = persistPush(false, machine: machine)
-        machines[index].pushOn = false
+        if persistPush(false, machine: machine) {
+            machines[index].pushOn = false
+        }
         do {
             try PushKeychain.delete(machine)
             setPushProblem(.keychain, machine: machine, problem: nil)

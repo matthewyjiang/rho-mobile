@@ -59,7 +59,7 @@ final class PushUITests: XCTestCase {
         let reader = try await connectedReader(fake)
         tap(toggle)
         await assertNoRegistration(reader, "denied permission registered")
-        XCTAssertFalse(toggle.value as? String == "1", "denied permission keeps the toggle off")
+        XCTAssertEqual(toggle.value as? String, "0", "denied permission keeps the toggle off")
     }
 
     /// A device revoked elsewhere loses its push intent and key locally,
