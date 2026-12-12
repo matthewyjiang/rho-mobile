@@ -116,7 +116,7 @@ enum MachineBook {
     /// Keeps the machine `paired` names, with its token. One paired before
     /// at the same address keeps its ID and place, and takes the new name
     /// and token.
-    static func keep(_ paired: PairedMachine) throws -> SavedMachine {
+    static func keep(_ paired: PairedMachine, registration: (String) -> Bool?) throws -> SavedMachine {
         // A file that doesn't read isn't written over.
         var machines = try read() ?? []
         let index = machines.firstIndex { $0.address == paired.address }
@@ -139,7 +139,7 @@ enum MachineBook {
         // One that doesn't read is as good as none.
         let before = try? TokenKeychain.token(for: machine.id)
         if let index, before == paired.token {
-            machine.pushRegistered = machines[index].pushRegistered
+            machine.pushRegistered = registration(id) ?? machines[index].pushRegistered
         }
         try TokenKeychain.save(paired.token, for: machine.id)
         if let index {
