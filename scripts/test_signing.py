@@ -1,8 +1,11 @@
 """Synthetic TestFlight gate and signature checks. No signing tools or credentials."""
 
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from signing import Failure, mode, validate_claims, validate_settings
+from signing import Failure, cleanup, mode, validate_claims, validate_settings
 
 
 class Gate(unittest.TestCase):
@@ -36,6 +39,25 @@ class Gate(unittest.TestCase):
 
 
 class Signing(unittest.TestCase):
+    def test_cleanup_owns_only_a_fresh_profile_directory(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict('os.environ', HOME=root):
+            profiles = Path(root) / 'Library/Developer/Xcode/UserData/Provisioning Profiles'
+            profiles.mkdir(parents=True)
+            work = Path(root) / 'rho-signing'
+            work.mkdir()
+            existing = profiles / 'existing.mobileprovision'
+            existing.touch()
+            cleanup(work)
+            self.assertTrue(existing.exists())
+            existing.unlink()
+            work.mkdir()
+            (work / 'owns-profiles').touch()
+            (profiles / 'supplied.mobileprovision').touch()
+            (profiles / 'downloaded.mobileprovision').touch()
+            cleanup(work)
+            cleanup(work)
+            self.assertFalse(list(profiles.glob('*.mobileprovision')))
+
     def test_both_release_targets_required(self):
         common = dict(CONFIGURATION='Release', PLATFORM_NAME='iphoneos', DEVELOPMENT_TEAM='fixture',
                       CODE_SIGN_STYLE='Automatic', CODE_SIGNING_ALLOWED='YES')

@@ -120,6 +120,10 @@ def verify(app, team, development):
             print('- ' + message, file=summary)
 
 
+def profile_directory():
+    return Path.home() / 'Library/Developer/Xcode/UserData/Provisioning Profiles'
+
+
 def install(work):
     keychain = work / 'signing.keychain-db'
     password = secrets.token_hex()
@@ -139,9 +143,11 @@ def install(work):
     matches = re.findall(rb'\d+\) ([\dA-F]{40}) "([^"]*)"', identities)
     require(len(matches) == 1 and matches[0][1].startswith(b'Apple Development:'),
             'expected one valid Apple Development identity')
-    profiles = Path.home() / 'Library/Developer/Xcode/UserData/Provisioning Profiles'
+    profiles = profile_directory()
     profiles.mkdir(parents=True, exist_ok=True)
     require(not any(profiles.iterdir()), 'expected a fresh Xcode profile directory')
+    # Distribution may install additional profiles on this disposable runner.
+    (work / 'owns-profiles').touch()
     for target, name in [('Rho', 'IOS_APP_PROFILE_BASE64'), ('RhoNotifications', 'IOS_NSE_PROFILE_BASE64')]:
         source = work / (target + '.mobileprovision')
         source.write_bytes(base64.b64decode(os.environ.pop(name), validate=True))
@@ -152,7 +158,6 @@ def install(work):
         uuid = profile['UUID']
         require(re.fullmatch('[0-9a-fA-F-]+', uuid), f'{target}: invalid profile identifier')
         destination = profiles / (uuid + '.mobileprovision')
-        (work / (target + '.installed')).write_text(uuid)
         with destination.open('xb') as output:
             output.write(source.read_bytes())
 
@@ -215,9 +220,9 @@ def cleanup(work):
         keychain = work / 'signing.keychain-db'
         if keychain.exists():
             stack.callback(run, 'cannot delete temporary keychain', 'security', 'delete-keychain', keychain)
-        for marker in work.glob('*.installed'):
-            profiles = Path.home() / 'Library/Developer/Xcode/UserData/Provisioning Profiles'
-            stack.callback((profiles / (marker.read_text() + '.mobileprovision')).unlink, missing_ok=True)
+        if (work / 'owns-profiles').exists():
+            for profile in profile_directory().glob('*.mobileprovision'):
+                stack.callback(profile.unlink, missing_ok=True)
 
 
 if __name__ == '__main__':
