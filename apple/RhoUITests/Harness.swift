@@ -32,11 +32,12 @@ extension XCTestCase {
 
     /// Launches the app, at `textSize` when one is given, as Settings'
     /// Larger Text sets it.
-    func launch(forgetting: Bool, textSize: UIContentSizeCategory? = nil) -> XCUIApplication {
+    func launch(forgetting: Bool, textSize: UIContentSizeCategory? = nil, mockup: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         terminateBeforeLaunching(app)
         app.launchArguments = forgetting ? ["-forget-machines", "YES"] : []
         if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize.rawValue] }
+        if let mockup { app.launchArguments += ["-mockup", mockup] }
         app.launch()
         return app
     }
