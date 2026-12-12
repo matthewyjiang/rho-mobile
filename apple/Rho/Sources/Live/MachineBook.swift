@@ -14,8 +14,12 @@ struct SavedMachine: Codable, Hashable {
     /// Whether this device registers for its push notifications.
     var pushOn: Bool = false
 
+    /// Only a confirmed registration on this bridge device authorizes
+    /// cleanup after a restart. Neither a key nor the switch implies it.
+    var pushRegistered = false
+
     private enum CodingKeys: String, CodingKey {
-        case id, label, address, pushOn
+        case id, label, address, pushOn, pushRegistered
     }
 
     init(id: String, label: String, address: String, pushOn: Bool = false) {
@@ -32,6 +36,7 @@ struct SavedMachine: Codable, Hashable {
         label = try container.decode(String.self, forKey: .label)
         address = try container.decode(String.self, forKey: .address)
         pushOn = try container.decodeIfPresent(Bool.self, forKey: .pushOn) ?? false
+        pushRegistered = try container.decodeIfPresent(Bool.self, forKey: .pushRegistered) ?? false
     }
 }
 
@@ -100,6 +105,14 @@ enum MachineBook {
         case refused(BridgeRefusal)
     }
 
+    static func recordRegistration(_ registered: Bool, machine id: String) throws {
+        var machines = try read() ?? []
+        guard let index = machines.firstIndex(where: { $0.id == id }),
+              machines[index].pushRegistered != registered else { return }
+        machines[index].pushRegistered = registered
+        try write(machines)
+    }
+
     /// Keeps the machine `paired` names, with its token. One paired before
     /// at the same address keeps its ID and place, and takes the new name
     /// and token.
@@ -117,7 +130,7 @@ enum MachineBook {
         } else {
             pushOn = false
         }
-        let machine = SavedMachine(
+        var machine = SavedMachine(
             id: id,
             label: paired.name,
             address: paired.address,
@@ -125,6 +138,9 @@ enum MachineBook {
         )
         // One that doesn't read is as good as none.
         let before = try? TokenKeychain.token(for: machine.id)
+        if let index, before == paired.token {
+            machine.pushRegistered = machines[index].pushRegistered
+        }
         try TokenKeychain.save(paired.token, for: machine.id)
         if let index {
             machines[index] = machine

@@ -23,16 +23,39 @@ final class PushUITests: XCTestCase {
         checkShiftedDraft(repair: true)
     }
 
+    func testDismissingTheLastScreenDiscardsItsUnsentDraft() {
+        withFakeMachine { fake in
+            let app = follow(fake)
+            compose(app, "discard this")
+            attachImage(app)
+            app.navigationBars.buttons.firstMatch.tap()
+            eventually("the session was dismissed") { fake.followers(session: "s1") == 0 }
+            openSession(app, titled: "first")
+            XCTAssertTrue(app.textFields["Composer"].waitForExistence(timeout: wait), "the composer reopened")
+            XCTAssertNotEqual(app.textFields["Composer"].value as? String, "discard this")
+            XCTAssertFalse(app.buttons["Remove Pasted image"].exists)
+        }
+    }
+
+    private func attachImage(_ app: XCUIApplication) {
+        UIPasteboard.general.image = UIGraphicsImageRenderer(size: CGSize(width: 48, height: 48)).image { context in
+            UIColor.systemBlue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 48, height: 48))
+        }
+        app.buttons["Attach"].tap()
+        app.buttons["Paste"].tap()
+        XCTAssertTrue(app.buttons["Remove Pasted image"].waitForExistence(timeout: wait), "the image joined the draft")
+    }
+
     private func checkShiftedDraft(repair: Bool) {
         let first = FakeMachine.start()
         let second = FakeMachine.start()
         defer { withExtendedLifetime((first, second)) {} }
         let app = XCUIApplication()
-        app.launchArguments = ["-forget-machines", "YES", "-test-push-navigation", "YES"]
-        app.launch()
+        launchPush(app, extra: ["-forget-machines", "YES", "-test-push-navigation", "YES"])
         pair(app, first.pairingCode(name: "devbox"))
         pairingClosed(app)
-        let composer = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
+        let composer = app.textFields["Composer"]
         let removeImage = app.buttons["Remove Pasted image"]
 
         func notify(_ name: String) {
@@ -41,29 +64,19 @@ final class PushUITests: XCTestCase {
             button.tap()
         }
 
-        func attachImage() {
-            UIPasteboard.general.image = UIGraphicsImageRenderer(size: CGSize(width: 48, height: 48)).image { context in
-                UIColor.systemBlue.setFill()
-                context.fill(CGRect(x: 0, y: 0, width: 48, height: 48))
-            }
-            app.buttons["Attach"].tap()
-            app.buttons["Paste"].tap()
-            XCTAssertTrue(removeImage.waitForExistence(timeout: wait), "the image joined the draft")
-        }
-
         notify("fallback")
         pairAgain(app, second.pairingCode(name: "laptop"))
         app.navigationBars.buttons.firstMatch.tap()
         notify("devbox")
         eventually("devbox follows first") { first.followers(session: "s1") == 1 }
         compose(app, "private devbox draft")
-        attachImage()
+        attachImage(app)
         notify("laptop")
         eventually("laptop follows its own first") { second.followers(session: "s1") == 1 }
         XCTAssertTrue(composer.waitForExistence(timeout: wait), "laptop composer")
         XCTAssertFalse(removeImage.exists, "a different machine starts empty")
         compose(app, "laptop draft")
-        attachImage()
+        attachImage(app)
         notify("fallback")
         if repair {
             pairAgain(app, first.pairingCode(name: "devbox"))
@@ -160,9 +173,7 @@ final class PushUITests: XCTestCase {
         }
 
         func restart(_ permission: String) {
-            app.terminate()
-            app.launchArguments = ["-push-token", token, "-push-permission", permission]
-            app.launch()
+            launchPush(app, permission: permission)
             openMachine(app, "devbox")
             expectConnected(app)
         }
@@ -245,9 +256,7 @@ final class PushUITests: XCTestCase {
 
         let phone = await phoneDeviceName(reader)
         try await reader.revokeDevice(machine: "reader", name: phone)
-        app.terminate()
-        app.launchArguments = ["-push-token", token, "-push-permission", "granted"]
-        app.launch()
+        launchPush(app)
         openMachine(app, "devbox")
         let refused = app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "The bridge refused this device's token. Pair again.")
@@ -285,13 +294,7 @@ final class PushUITests: XCTestCase {
             return registration.read && registration.environments.contains(.sandbox)
         }
 
-        app.terminate()
-        app.launchArguments = [
-            "-push-token", token,
-            "-push-permission", "granted",
-            "-fail-push-persistence", "YES",
-        ]
-        app.launch()
+        launchPush(app, extra: ["-fail-push-persistence", "YES"])
         openMachine(app, "devbox")
         XCTAssertTrue(toggle.waitForExistence(timeout: wait), "push is offered again")
         tap(toggle)
@@ -301,9 +304,7 @@ final class PushUITests: XCTestCase {
         )
         XCTAssertEqual(toggle.value as? String, "1", "the visible choice doesn't change")
 
-        app.terminate()
-        app.launchArguments = ["-push-token", token, "-push-permission", "granted"]
-        app.launch()
+        launchPush(app)
         openMachine(app, "devbox")
         XCTAssertTrue(toggle.waitForExistence(timeout: wait), "push is offered after restart")
         XCTAssertEqual(toggle.value as? String, "1", "the persisted choice doesn't change")
@@ -331,13 +332,7 @@ final class PushUITests: XCTestCase {
 
         let phone = await phoneDeviceName(reader)
         try await reader.revokeDevice(machine: "reader", name: phone)
-        app.terminate()
-        app.launchArguments = [
-            "-push-token", token,
-            "-push-permission", "granted",
-            "-fail-push-persistence", "YES",
-        ]
-        app.launch()
+        launchPush(app, extra: ["-fail-push-persistence", "YES"])
         openMachine(app, "devbox")
         let refused = app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "The bridge refused this device's token. Pair again.")
@@ -376,9 +371,7 @@ final class PushUITests: XCTestCase {
             return registration.read && registration.environments.contains(.sandbox)
         }
 
-        app.terminate()
-        app.launchArguments = ["-push-permission", "granted"]
-        app.launch()
+        launchPush(app, awaitingToken: true)
         openMachine(app, "devbox")
         expectConnected(app)
         app.navigationBars.buttons.firstMatch.tap()
@@ -414,13 +407,18 @@ final class PushUITests: XCTestCase {
     /// The ordinary app with a push token injected, paired afresh.
     private func launchWithPush(permission: String = "granted") -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = [
-            "-forget-machines", "YES",
-            "-push-token", token,
-            "-push-permission", permission,
-        ]
-        app.launch()
+        launchPush(app, permission: permission, extra: ["-forget-machines", "YES"])
         return app
+    }
+
+    private func launchPush(
+        _ app: XCUIApplication, permission: String = "granted", awaitingToken: Bool = false, extra: [String] = []
+    ) {
+        app.terminate()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: wait), "the running app terminated")
+        app.launchArguments = ["-push-permission", permission] + extra
+        if !awaitingToken { app.launchArguments += ["-push-token", token] }
+        app.launch()
     }
 
     /// Taps the switch itself. SwiftUI's row exposes an outer accessibility

@@ -49,12 +49,22 @@ final class PushCenter {
         set { permission = newValue ? .denied : .unknown }
     }
 
-    /// Takes the launch arguments' test token, when there is one. The
-    /// Simulator can't register with APNs, so the UI tests inject one;
-    /// a real build only ever uses the delegate's token.
+    // A test can also model the interval before APNs delivers a token.
+    let injectedPermission: PushPermission?
+
     init() {
-        #if DEBUG
-        deviceToken = UserDefaults.standard.string(forKey: "push-token")
+        #if DEBUG && targetEnvironment(simulator)
+        injectedPermission = switch UserDefaults.standard.string(forKey: "push-permission") {
+        case "granted": .granted
+        case "denied": .denied
+        default: nil
+        }
+        if let injectedPermission {
+            permission = injectedPermission
+            deviceToken = UserDefaults.standard.string(forKey: "push-token")
+        }
+        #else
+        injectedPermission = nil
         #endif
     }
 
@@ -69,10 +79,6 @@ final class PushCenter {
 
     /// APNs refused registration. The error carries no device token.
     func setRegistrationFailure(_ error: any Error) {
-        #if DEBUG
-        // The Simulator always fails here; its UI tests inject a token.
-        if UserDefaults.standard.string(forKey: "push-token") != nil { return }
-        #endif
         registrationProblem = error.localizedDescription
         onInputsChange?()
     }
@@ -82,19 +88,7 @@ final class PushCenter {
     /// prompt belongs to Springboard rather than the app they drive; the
     /// launch argument is compiled out of Release.
     func askForNotifications() async throws -> Bool {
-        #if DEBUG
-        switch UserDefaults.standard.string(forKey: "push-permission") {
-        case "granted":
-            setPermission(.granted)
-            UIApplication.shared.registerForRemoteNotifications()
-            return true
-        case "denied":
-            setPermission(.denied)
-            return false
-        default:
-            break
-        }
-        #endif
+        if let injectedPermission { return injectedPermission == .granted }
         let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
         await refreshPermission()
         return granted
@@ -104,18 +98,7 @@ final class PushCenter {
     /// the person may have changed it in Settings while this screen stayed
     /// in the stack.
     func refreshPermission() async {
-        #if DEBUG
-        switch UserDefaults.standard.string(forKey: "push-permission") {
-        case "granted":
-            setPermission(.granted)
-            return
-        case "denied":
-            setPermission(.denied)
-            return
-        default:
-            break
-        }
-        #endif
+        guard injectedPermission == nil else { return }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         setPermission(Self.permission(settings.authorizationStatus))
         if permission == .granted, deviceToken == nil {

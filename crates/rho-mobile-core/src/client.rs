@@ -227,17 +227,16 @@ impl Client {
     /// [`ClientError::InvalidAddress`] or [`ClientError::InvalidToken`];
     /// nothing is dialed then.
     pub fn connect(&self, machine: &Machine) -> Result<(), ClientError> {
-        let address = BridgeAddress::parse(&machine.address).map_err(|message| {
-            ClientError::InvalidAddress {
-                message: message.to_owned(),
-            }
-        })?;
-        let token = machine
-            .token
-            .parse()
-            .map_err(|_| ClientError::InvalidToken)?;
-        self.connect_target(&machine.id, BridgeTarget::with_token(address, token));
-        Ok(())
+        self.connect_machine(machine, PushOwnership::Idle)
+    }
+
+    /// Restores a machine whose last confirmed push write was registration.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::connect`].
+    pub fn connect_with_registered_push(&self, machine: &Machine) -> Result<(), ClientError> {
+        self.connect_machine(machine, PushOwnership::Registered)
     }
 
     /// Which pairing of machine `id` is connected now: a fresh number each
@@ -832,7 +831,7 @@ impl Client {
     /// with a quick heartbeat.
     #[cfg(feature = "test-support")]
     pub fn connect_bridge(&self, id: &str, target: BridgeTarget) {
-        self.connect_target(id, target);
+        self.connect_target(id, target, PushOwnership::Idle);
     }
 
     /// Changes how long a redial waits between tries, and how long a first
@@ -872,12 +871,34 @@ impl Client {
         Ok((link, daemon, write))
     }
 
-    fn connect_target(&self, id: &str, target: BridgeTarget) {
+    fn connect_machine(
+        &self,
+        machine: &Machine,
+        ownership: PushOwnership,
+    ) -> Result<(), ClientError> {
+        let address = BridgeAddress::parse(&machine.address).map_err(|message| {
+            ClientError::InvalidAddress {
+                message: message.to_owned(),
+            }
+        })?;
+        let token = machine
+            .token
+            .parse()
+            .map_err(|_| ClientError::InvalidToken)?;
+        self.connect_target(
+            &machine.id,
+            BridgeTarget::with_token(address, token),
+            ownership,
+        );
+        Ok(())
+    }
+
+    fn connect_target(&self, id: &str, target: BridgeTarget, ownership: PushOwnership) {
         let (commands, received) = mpsc::unbounded_channel();
         let mut machines = lock(&self.inner.machines);
         // One step, so two connects of one ID can't both keep a machine.
         let replaced = machines.remove(id);
-        let mut push_writes = Arc::new(AsyncMutex::new(()));
+        let mut push_writes = Arc::new(AsyncMutex::new(ownership));
         let retirement = replaced.and_then(|link| {
             if matches!(&link.target, DaemonTarget::Bridge(old) if old == &target) {
                 // A reconnect of the same device must not unregister it.
@@ -1483,8 +1504,16 @@ pub(crate) struct MachineLink {
     /// on, as removal's unregister depends on a registration under way,
     /// can't pass it on a daemon that runs one connection's requests
     /// concurrently.
-    push_writes: Arc<AsyncMutex<()>>,
+    push_writes: Arc<AsyncMutex<PushOwnership>>,
     predecessors: Vec<watch::Receiver<()>>,
+}
+
+/// A reusable v1 bridge token can be shared. Only this installation's
+/// successful register makes a later unregister ours to issue.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PushOwnership {
+    Idle,
+    Registered,
 }
 
 /// What a machine's connection knows, whose events go out under its lock.
@@ -2001,8 +2030,9 @@ impl MachineLink {
             inner.spawn(async move {
                 let unregister = async {
                     let push_order = link.push_write_order().await;
-                    let _ = daemon.unregister_push().await;
-                    drop(push_order);
+                    if *push_order == PushOwnership::Registered {
+                        let _ = daemon.unregister_push().await;
+                    }
                 };
                 let _ = tokio::time::timeout(budget, unregister).await;
                 daemon.close();
@@ -2014,7 +2044,7 @@ impl MachineLink {
     /// The turn to write this machine's push registration. rho's daemon
     /// runs concurrent requests concurrently, so only an answered earlier
     /// write orders a later one after it.
-    pub(crate) async fn push_write_order(&self) -> tokio::sync::MutexGuard<'_, ()> {
+    pub(crate) async fn push_write_order(&self) -> tokio::sync::MutexGuard<'_, PushOwnership> {
         for mut done in self.predecessors.iter().cloned() {
             // Retirement drops its sender after closing the old connection.
             let _ = done.changed().await;
