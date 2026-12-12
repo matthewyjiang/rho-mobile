@@ -73,6 +73,7 @@ struct PairView: View {
                         ProgressView()
                     } else {
                         Button("Pair", systemImage: "checkmark") { pair(code) }
+                            .accessibilityIdentifier("pair-submit")
                             .disabled(code.isEmpty)
                     }
                 }

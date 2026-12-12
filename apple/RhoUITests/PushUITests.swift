@@ -22,27 +22,130 @@ final class PushUITests: XCTestCase {
         let fake = FakeMachine.start()
         defer { withExtendedLifetime(fake) {} }
         let app = launchWithPush()
-        pair(app, fake.pairing(name: "devbox"))
+        pair(app, fake.pairingCode(name: "devbox"))
         openMachine(app, "devbox")
         expectConnected(app)
         let toggle = app.switches["Notifications"]
         XCTAssertTrue(toggle.waitForExistence(timeout: wait), "push is offered: \(app.debugDescription)")
 
-        let reader = Client()
-        try reader.connect(machine: fake.machine(id: "reader"))
+        let reader = try await connectedReader(fake)
         tap(toggle)
         eventually("the toggle is on") { toggle.value as? String == "1" }
         await eventuallyAsync("the device registers") {
             let registration = await pushRegistration(reader)
-            return registration.read && registration.environment == .sandbox
+            return registration.read && registration.environments.contains(.sandbox)
         }
 
         tap(toggle)
         eventually("the toggle is off") { toggle.value as? String == "0" }
         await eventuallyAsync("the device unregisters") {
             let registration = await pushRegistration(reader)
-            return registration.read && registration.environment == nil
+            return registration.read && registration.environments.isEmpty
         }
+    }
+
+    /// Denied permission leaves the choice off and never registers, while
+    /// the machine itself keeps working.
+    func testDeniedPermissionDoesNotRegister() async throws {
+        let fake = FakeMachine.start()
+        defer { withExtendedLifetime(fake) {} }
+        let app = launchWithPush(permission: "denied")
+        pair(app, fake.pairingCode(name: "devbox"))
+        openMachine(app, "devbox")
+        expectConnected(app)
+        let toggle = app.switches["Notifications"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: wait), "push is offered")
+
+        let reader = try await connectedReader(fake)
+        tap(toggle)
+        await assertNoRegistration(reader, "denied permission registered")
+        XCTAssertFalse(toggle.value as? String == "1", "denied permission keeps the toggle off")
+    }
+
+    /// A device revoked elsewhere loses its push intent and key locally,
+    /// but not its machine. Re-pairing the same machine then connects
+    /// without silently registering again.
+    func testTokenRefusalRetiresPushAcrossRePairing() async throws {
+        let fake = FakeMachine.start()
+        defer { withExtendedLifetime(fake) {} }
+        let app = launchWithPush()
+        pair(app, fake.pairingCode(name: "devbox"))
+        openMachine(app, "devbox")
+        expectConnected(app)
+        let toggle = app.switches["Notifications"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: wait), "push is offered")
+        let reader = try await connectedReader(fake)
+        tap(toggle)
+        eventually("the toggle is on") { toggle.value as? String == "1" }
+        await eventuallyAsync("the device registers") {
+            let registration = await pushRegistration(reader)
+            return registration.read && registration.environments.contains(.sandbox)
+        }
+
+        let phone = await phoneDeviceName(reader)
+        try await reader.revokeDevice(machine: "reader", name: phone)
+        app.terminate()
+        app.launchArguments = ["-push-token", token, "-push-permission", "granted"]
+        app.launch()
+        openMachine(app, "devbox")
+        let refused = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "The bridge refused this device's token. Pair again.")
+        ).firstMatch
+        XCTAssertTrue(refused.waitForExistence(timeout: wait), "the machine stays listed after restart")
+
+        app.navigationBars.buttons.firstMatch.tap()
+        pairAgain(app, fake.pairingCode(name: "devbox"))
+        let row = app.staticTexts["devbox"]
+        XCTAssertTrue(row.waitForExistence(timeout: wait), "the machine is listed again")
+        row.tap()
+        expectConnected(app)
+        XCTAssertTrue(toggle.waitForExistence(timeout: wait), "push is offered again")
+        XCTAssertEqual(toggle.value as? String, "0", "the retired intent stays off")
+
+        await assertNoRegistration(reader, "the retired intent registered again")
+    }
+
+    /// A choice whose write fails stays as it was on screen and in the
+    /// file: a failed off never becomes off only after a restart.
+    func testFailedPushChoicePersistenceStaysVisibleAcrossRestart() async throws {
+        let fake = FakeMachine.start()
+        defer { withExtendedLifetime(fake) {} }
+        let reader = try await connectedReader(fake)
+        let app = launchWithPush()
+        pair(app, fake.pairingCode(name: "devbox"))
+        openMachine(app, "devbox")
+        expectConnected(app)
+        let toggle = app.switches["Notifications"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: wait), "push is offered")
+        tap(toggle)
+        eventually("the toggle is on") { toggle.value as? String == "1" }
+        await eventuallyAsync("the device registers") {
+            let registration = await pushRegistration(reader)
+            return registration.read && registration.environments.contains(.sandbox)
+        }
+
+        app.terminate()
+        app.launchArguments = [
+            "-push-token", token,
+            "-push-permission", "granted",
+            "-fail-push-persistence", "YES",
+        ]
+        app.launch()
+        openMachine(app, "devbox")
+        XCTAssertTrue(toggle.waitForExistence(timeout: wait), "push is offered again")
+        tap(toggle)
+        XCTAssertTrue(
+            app.staticTexts["simulated persistence failure"].waitForExistence(timeout: wait),
+            "the failed write is shown"
+        )
+        XCTAssertEqual(toggle.value as? String, "1", "the visible choice doesn't change")
+
+        app.terminate()
+        app.launchArguments = ["-push-token", token, "-push-permission", "granted"]
+        app.launch()
+        openMachine(app, "devbox")
+        XCTAssertTrue(toggle.waitForExistence(timeout: wait), "push is offered after restart")
+        XCTAssertEqual(toggle.value as? String, "1", "the persisted choice doesn't change")
     }
 
     /// A daemon that doesn't name push, though it still serves devices,
@@ -51,19 +154,19 @@ final class PushUITests: XCTestCase {
         let fake = FakeMachine.startWithoutPush()
         defer { withExtendedLifetime(fake) {} }
         let app = launchWithPush()
-        pair(app, fake.pairing(name: "devbox"))
+        pair(app, fake.pairingCode(name: "devbox"))
         openMachine(app, "devbox")
         expectConnected(app)
         XCTAssertFalse(app.switches["Notifications"].waitForExistence(timeout: 2), "push is not offered")
     }
 
     /// The ordinary app with a push token injected, paired afresh.
-    private func launchWithPush() -> XCUIApplication {
+    private func launchWithPush(permission: String = "granted") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = [
             "-forget-machines", "YES",
             "-push-token", token,
-            "-push-permission", "granted",
+            "-push-permission", permission,
         ]
         app.launch()
         return app
@@ -81,12 +184,78 @@ final class PushUITests: XCTestCase {
         }
     }
 
-    /// The device's registration as a second client on the same bridge
-    /// token lists it. `read` is false while a connection or read is still
-    /// starting, so an unread registration doesn't pass as an unregister.
-    private func pushRegistration(_ client: Client) async -> (read: Bool, environment: PushEnvironment?) {
-        guard let devices = try? await client.devices(machine: "reader") else { return (false, nil) }
-        return (true, devices.devices.first { $0.thisDevice }?.push)
+    /// A connected second client on the bridge's first token, which can
+    /// list and revoke the phone's device.
+    private func connectedReader(_ fake: FakeMachine) async throws -> Client {
+        let reader = Client()
+        try reader.connect(machine: fake.machine(id: "reader"))
+        while true {
+            if case let .connection(_, _, state) = await reader.nextEvent(), state == .connected {
+                return reader
+            }
+        }
+    }
+
+    /// The phone's token name as the bridge lists it. The bridge normalizes
+    /// the device name (`iPhone 17` to `iPhone-17`), so the test reads the
+    /// daemon's name rather than reproducing that rule.
+    private func phoneDeviceName(_ client: Client) async -> String {
+        let deadline = Date.now.addingTimeInterval(wait)
+        while Date.now < deadline {
+            if let devices = try? await client.devices(machine: "reader"),
+               let phone = devices.devices.first(where: { $0.name != "rho-ui" })?.name {
+                return phone
+            }
+            await Task.yield()
+        }
+        XCTFail("the phone is listed")
+        return "missing"
+    }
+
+    /// Every registration as a second client on the same bridge lists it.
+    /// Only the phone registers in these tests. `read` is false while a
+    /// read is still starting, so an unread registration doesn't pass as
+    /// an unregister.
+    private func pushRegistration(_ client: Client) async -> (read: Bool, environments: [PushEnvironment]) {
+        guard let devices = try? await client.devices(machine: "reader") else { return (false, []) }
+        return (true, devices.devices.compactMap(\.push))
+    }
+
+    /// A negative registration assertion has to observe the daemon for a
+    /// short window: none can otherwise pass before a mistaken write would
+    /// have reached it. At least one successful read must stand in it.
+    private func assertNoRegistration(_ client: Client, _ failure: String) async {
+        let deadline = Date.now.addingTimeInterval(2)
+        var read = false
+        repeat {
+            let registration = await pushRegistration(client)
+            if registration.read {
+                read = true
+                XCTAssertTrue(registration.environments.isEmpty, failure)
+            }
+            await Task.yield()
+        } while Date.now < deadline
+        XCTAssertTrue(read, "the devices were read")
+    }
+
+    /// Pairs again from the Machines list, where a machine is already
+    /// paired and the toolbar's Pair button replaces the empty state's.
+    private func pairAgain(_ app: XCUIApplication, _ pairing: String) {
+        let open = app.buttons["Pair"]
+        XCTAssertTrue(open.waitForExistence(timeout: wait), "the Machines list")
+        open.tap()
+        let field = app.textFields["Pairing code"]
+        XCTAssertTrue(field.waitForExistence(timeout: wait), "the pairing sheet")
+        UIPasteboard.general.string = pairing
+        let paste = app.buttons["Paste"]
+        XCTAssertTrue(paste.wait(for: \.isHittable, toEqual: true, timeout: wait), "the paste control")
+        paste.tap()
+        // The Machines toolbar's Pair button remains in the hierarchy under
+        // the sheet, so the sheet's submit control needs its identifier.
+        let pair = app.buttons["pair-submit"]
+        XCTAssertTrue(pair.wait(for: \.isEnabled, toEqual: true, timeout: wait), "the pasted string")
+        pair.tap()
+        pairingClosed(app)
     }
 
     /// `eventually` for an asynchronous read, yielding rather than timing a

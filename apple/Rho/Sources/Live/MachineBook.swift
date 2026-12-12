@@ -159,6 +159,11 @@ enum MachineBook {
 
     /// Keeps `machine`'s notification choice with it.
     static func setPush(_ on: Bool, machine id: String) throws {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "fail-push-persistence") {
+            throw SimulatedPersistenceFailure.simulated
+        }
+        #endif
         var machines = try read() ?? []
         guard let index = machines.firstIndex(where: { $0.id == id }) else { return }
         machines[index].pushOn = on
@@ -198,3 +203,11 @@ enum MachineBook {
         try JSONEncoder().encode(machines).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }
+
+#if DEBUG
+private struct SimulatedPersistenceFailure: LocalizedError {
+    static let simulated = SimulatedPersistenceFailure()
+
+    var errorDescription: String? { "simulated persistence failure" }
+}
+#endif

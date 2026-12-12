@@ -37,16 +37,21 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     ) {
         // APNs' error carries no device token.
         log.error("registering for remote notifications failed: \(error.localizedDescription, privacy: .public)")
+        PushCenter.shared.setRegistrationFailure(error)
     }
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
+        // Copy only the sealed bytes across to the main actor: the
+        // notification's whole userInfo isn't Sendable, and plaintext
+        // routing fields are deliberately unread.
         let userInfo = response.notification.request.content.userInfo
+        let rho = userInfo["rho"] as? [String: Any]
         await PushCenter.shared.open(
-            machine: userInfo[PushUserInfo.machine] as? String,
-            session: userInfo[PushUserInfo.session] as? String
+            enc: rho?["enc"] as? String,
+            ct: rho?["ct"] as? String
         )
     }
 }

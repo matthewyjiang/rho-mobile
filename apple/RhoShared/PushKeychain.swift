@@ -7,10 +7,21 @@ import Security
 /// leaves this device; the app and its notification service extension share
 /// them through their one keychain access group, with no app group.
 enum PushKeychain {
-    /// One service for every machine's key. It is fixed rather than the
-    /// bundle's: the extension's bundle id differs, and both targets share
-    /// the access group below.
-    private static let service = "com.matthewyjiang.rho.push"
+    /// One service for every machine of this containing app. Deriving it
+    /// from the bundle keeps a prefix-overridden or debug reset app from
+    /// erasing another install's keys; the extension strips its own
+    /// `.notifications` suffix to share its containing app's service.
+    private static var service: String {
+        service(bundleID: Bundle.main.bundleIdentifier)
+    }
+
+    static func service(bundleID: String?) -> String {
+        var bundle = bundleID ?? "com.matthewyjiang.rho"
+        if bundle.hasSuffix(".rho.notifications") {
+            bundle.removeLast(".notifications".count)
+        }
+        return "\(bundle).push"
+    }
 
     /// `machine`'s private key, making and keeping it on first use.
     static func privateKey(for machine: String) throws -> Curve25519.KeyAgreement.PrivateKey {

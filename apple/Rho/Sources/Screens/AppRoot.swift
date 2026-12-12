@@ -38,9 +38,9 @@ struct AppRoot: View {
             case let .session(key): Route.session(key)
             case .machines: Route.machines
             }
-            if let open = path.firstIndex(of: route) {
-                path.removeSubrange(path.index(after: open)...)
-            } else {
+            // A tap is a fresh navigation, not a jump back: intervening
+            // sessions keep their view-local drafts, attachments and cards.
+            if path.last != route {
                 path.append(route)
             }
         }

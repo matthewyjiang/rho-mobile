@@ -8,8 +8,8 @@
 use std::{future::Future, time::Duration};
 
 use rho_mobile_core::{
-    pair, Client, ClientError, ClientEvent, ConnectionState, FakeMachine, Machine, PushEnvironment,
-    PushRegistration,
+    pair, Client, ClientError, ClientEvent, ConnectionState, FakeMachine, Machine, PairedDevices,
+    PushEnvironment, PushRegistration,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -73,19 +73,37 @@ fn connected_to(script: Script) -> (FakeDaemon, FakeBridge, Client) {
 }
 
 /// `client` registers [`TOKEN`] and [`KEY`] in `environment`.
-async fn register(
+fn pairing(client: &Client) -> u64 {
+    client
+        .machine_pairing("devbox")
+        .expect("devbox is connected")
+}
+
+async fn register_with(
     client: &Client,
+    token: &str,
     environment: PushEnvironment,
 ) -> Result<PushRegistration, ClientError> {
     within(
         "a registration",
-        client.register_push("devbox", TOKEN, environment, KEY),
+        client.register_push("devbox", pairing(client), token, environment, KEY),
     )
     .await
 }
 
+async fn register(
+    client: &Client,
+    environment: PushEnvironment,
+) -> Result<PushRegistration, ClientError> {
+    register_with(client, TOKEN, environment).await
+}
+
 async fn unregister(client: &Client) -> Result<bool, ClientError> {
-    within("an unregistration", client.unregister_push("devbox")).await
+    within(
+        "an unregistration",
+        client.unregister_push("devbox", pairing(client)),
+    )
+    .await
 }
 
 fn registered(device: &str, moved_from: Option<&str>) -> PushRegistration {
@@ -149,6 +167,101 @@ fn a_device_registers_for_push_where_its_machine_sends_it() {
     });
 }
 
+/// Forgetting a pairing removes it from the client at once, while its own
+/// connection unregisters in the background. A replacement under the same
+/// machine ID is another pairing: neither that background unregister nor
+/// a stale explicit write can remove the replacement's registration.
+#[test]
+fn removal_unregisters_the_old_pairing_not_its_replacement() {
+    const REPLACEMENT_TOKEN: &str = "replacement-device-token";
+
+    let fake = FakeMachine::start();
+    let client = connected(&fake.machine("devbox".to_owned()));
+    block_on(async {
+        assert_eq!(
+            register(&client, PushEnvironment::Production).await,
+            Ok(registered(DESKTOP, None))
+        );
+        let old_pairing = pairing(&client);
+        assert!(
+            client.remove_unregistering_push("devbox", old_pairing),
+            "the connected pairing is removed"
+        );
+        assert_eq!(client.machine_pairing("devbox"), None, "it goes at once");
+        assert!(
+            !client.remove_unregistering_push("devbox", old_pairing),
+            "and only once"
+        );
+
+        let paired = within(
+            "the replacement pairing",
+            pair(fake.pairing_code("devbox"), "replacement".to_owned()),
+        )
+        .await
+        .expect("the code pairs");
+        client
+            .connect(&Machine {
+                id: "devbox".to_owned(),
+                address: paired.address,
+                token: paired.token,
+            })
+            .expect("a valid replacement");
+        let event_pairing = within("the replacement connects", async {
+            loop {
+                if let ClientEvent::Connection { state, pairing, .. } = client.next_event().await {
+                    if state == ConnectionState::Connected {
+                        return pairing;
+                    }
+                }
+            }
+        })
+        .await;
+        let replacement_pairing = pairing(&client);
+        assert_eq!(event_pairing, replacement_pairing);
+        assert_ne!(old_pairing, replacement_pairing);
+        assert_eq!(
+            register_with(&client, REPLACEMENT_TOKEN, PushEnvironment::Production).await,
+            Ok(registered("replacement", None))
+        );
+        assert_eq!(
+            within(
+                "a stale write",
+                client.unregister_push("devbox", old_pairing),
+            )
+            .await,
+            Err(ClientError::UnknownMachine {
+                machine: "devbox".to_owned()
+            }),
+            "a completion of the old pairing can't write through the replacement"
+        );
+
+        within("the unregistration settles", async {
+            loop {
+                let listed = within("a device list", client.devices("devbox"))
+                    .await
+                    .expect("the devices");
+                let pushes = pushes(&listed);
+                if pushes.iter().all(|(device, push)| {
+                    (*device != DESKTOP || push.is_none())
+                        && (*device != "replacement" || *push == Some(PushEnvironment::Production))
+                }) {
+                    break;
+                }
+                smol::Timer::after(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+    });
+}
+
+fn pushes(listed: &PairedDevices) -> Vec<(&str, Option<PushEnvironment>)> {
+    listed
+        .devices
+        .iter()
+        .map(|device| (device.name.as_str(), device.push))
+        .collect()
+}
+
 /// A daemon whose machine has no push set up doesn't send it, nor does a
 /// machine the client doesn't have.
 #[test]
@@ -171,7 +284,13 @@ fn a_refused_registration_says_why_without_the_secrets() {
         let (_fake, _bridge, client) = connected_to(script);
         let registered = block_on(within(
             "a registration",
-            client.register_push("devbox", token, PushEnvironment::Production, key),
+            client.register_push(
+                "devbox",
+                pairing(&client),
+                token,
+                PushEnvironment::Production,
+                key,
+            ),
         ));
         let Err(ClientError::Daemon { message }) = registered else {
             panic!("the daemon refuses: {registered:?}");
@@ -199,7 +318,7 @@ fn a_refused_registration_says_why_without_the_secrets() {
 
     let client = Client::new();
     assert_eq!(
-        block_on(client.register_push("nowhere", TOKEN, PushEnvironment::Production, KEY)),
+        block_on(client.register_push("nowhere", 1, TOKEN, PushEnvironment::Production, KEY)),
         Err(ClientError::UnknownMachine {
             machine: "nowhere".to_owned()
         })

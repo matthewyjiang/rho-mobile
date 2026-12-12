@@ -1,3 +1,4 @@
+import Foundation
 import UserNotifications
 
 /// Opens rho's sealed push content and replaces the clear "Needs you"
@@ -5,45 +6,51 @@ import UserNotifications
 /// a notification service extension runs under a memory limit of about
 /// 24 MB, and CryptoKit alone opens the small payload.
 final class NotificationService: UNNotificationServiceExtension {
-    private var finish: ((UNNotificationContent) -> Void)?
-    private var bestAttempt: UNNotificationContent?
+    private struct Completion {
+        let handler: (UNNotificationContent) -> Void
+        let fallback: UNNotificationContent
+    }
+
+    /// Receipt and expiry may race on different threads; the first one
+    /// takes the completion and the other finds none.
+    private let completionLock = NSLock()
+    private var completion: Completion?
 
     override func didReceive(
         _ request: UNNotificationRequest,
         withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
     ) {
-        finish = contentHandler
+        completionLock.lock()
+        completion = Completion(handler: contentHandler, fallback: request.content)
+        completionLock.unlock()
+
         guard let content = request.content.mutableCopy() as? UNMutableNotificationContent else {
-            bestAttempt = request.content
-            finish = nil
-            contentHandler(request.content)
+            finish()
             return
         }
-        bestAttempt = content
-        // Only content this extension authenticates may route a tap.
-        content.userInfo.removeValue(forKey: PushUserInfo.machine)
-        content.userInfo.removeValue(forKey: PushUserInfo.session)
-        if case let .opened(machine, opened) = PushContentOpening.open(
+        if case let .opened(_, opened) = PushContentOpening.open(
             userInfo: content.userInfo,
             machineKeys: PushKeychain.allKeys()
         ) {
             content.title = opened.title
             content.body = opened.question
-            content.userInfo[PushUserInfo.machine] = machine
-            content.userInfo[PushUserInfo.session] = opened.session
         }
-        finish = nil
-        contentHandler(content)
+        finish(content)
     }
 
     /// A service extension gets only a moment; if opening the payload or
-    /// the Keychain outlasts it, iOS still gets the clear alert rather
-    /// than losing the notification.
+    /// the Keychain outlasts it, iOS still gets the untouched clear alert
+    /// rather than a half-written one, or no notification.
     override func serviceExtensionTimeWillExpire() {
-        guard let finish else { return }
-        self.finish = nil
-        if let bestAttempt {
-            finish(bestAttempt)
-        }
+        finish()
+    }
+
+    private func finish(_ content: UNNotificationContent? = nil) {
+        completionLock.lock()
+        let completion = completion
+        self.completion = nil
+        completionLock.unlock()
+        guard let completion else { return }
+        completion.handler(content ?? completion.fallback)
     }
 }

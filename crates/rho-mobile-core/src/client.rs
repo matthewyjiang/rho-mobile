@@ -11,7 +11,10 @@ use std::{
     fmt,
     future::Future,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, Weak},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, MutexGuard, Weak,
+    },
     time::{Duration, Instant},
 };
 
@@ -196,6 +199,7 @@ impl Client {
         let (sender, events) = mpsc::unbounded_channel();
         let inner = Arc::new(Inner {
             handle: runtime.handle().clone(),
+            next_pairing: AtomicU64::new(1),
             machines: Mutex::new(Machines {
                 events: Events(sender),
                 entries: BTreeMap::new(),
@@ -235,6 +239,16 @@ impl Client {
         Ok(())
     }
 
+    /// Which pairing of machine `id` is connected now: a fresh number each
+    /// time the app connects one, so a write or event meant for a machine
+    /// removed or replaced meanwhile can never act on its replacement.
+    pub fn machine_pairing(&self, id: &str) -> Option<u64> {
+        lock(&self.inner.machines)
+            .entries
+            .get(id)
+            .map(|entry| entry.link.pairing)
+    }
+
     /// Disconnects machine `id` and forgets it, with its sessions.
     pub fn remove(&self, id: &str) {
         // Bound first, so the machines lock is released before retiring.
@@ -242,6 +256,31 @@ impl Client {
         if let Some(link) = removed {
             link.retire();
         }
+    }
+
+    /// Disconnects pairing `pairing` of machine `id` and forgets it at
+    /// once, with its sessions, while unregistering its push registration
+    /// on that pairing's own connection in the background. The unregister
+    /// is best-effort: it waits on no timeout of the app's, and a machine
+    /// re-paired under the same ID is another pairing the late write can't
+    /// touch. Returns whether that pairing was connected.
+    pub fn remove_unregistering_push(&self, machine: &str, pairing: u64) -> bool {
+        // Bound first, so the machines lock is released before retiring.
+        let removed = {
+            let mut machines = lock(&self.inner.machines);
+            if machines
+                .entries
+                .get(machine)
+                .is_none_or(|entry| entry.link.pairing != pairing)
+            {
+                return false;
+            }
+            machines.remove(machine)
+        };
+        if let Some(link) = removed {
+            link.retire_unregistering_push(&self.inner);
+        }
+        true
     }
 
     /// The next change, in the order they happened. One loop in the app
@@ -810,6 +849,23 @@ impl Client {
         self.inner.machine(id)?.daemon_for_write(id)
     }
 
+    /// Takes pairing `pairing`'s connection for one write. A pairing
+    /// removed or replaced meanwhile reads as an unknown machine rather
+    /// than writing through the machine now under its ID.
+    pub(crate) fn daemon_for_pairing_write(
+        &self,
+        id: &str,
+        pairing: u64,
+    ) -> Result<(Daemon, WriteLease), ClientError> {
+        let link = self.inner.machine(id)?;
+        if link.pairing != pairing {
+            return Err(ClientError::UnknownMachine {
+                machine: id.to_owned(),
+            });
+        }
+        link.daemon_for_write(id)
+    }
+
     fn connect_target(&self, id: &str, target: BridgeTarget) {
         let (commands, received) = mpsc::unbounded_channel();
         let mut machines = lock(&self.inner.machines);
@@ -818,6 +874,7 @@ impl Client {
         let (changes, _) = watch::channel(0);
         let machine = Arc::new(MachineLink {
             id: id.to_owned(),
+            pairing: self.inner.next_pairing.fetch_add(1, Ordering::Relaxed),
             target: DaemonTarget::Bridge(target),
             commands,
             task: Mutex::new(None),
@@ -910,6 +967,7 @@ async fn tick(inner: Weak<Inner>) {
 pub(crate) struct Inner {
     handle: tokio::runtime::Handle,
     machines: Mutex<Machines>,
+    next_pairing: AtomicU64,
     pub(crate) timing: Mutex<link::Timing>,
 }
 
@@ -1365,6 +1423,9 @@ impl Drop for WriteLease {
 /// One machine: how to reach it, and what its connection knows.
 pub(crate) struct MachineLink {
     id: String,
+    /// Which pairing of this ID this link serves: a call started for an
+    /// old pairing can never write through its replacement.
+    pairing: u64,
     pub(crate) target: DaemonTarget,
     commands: mpsc::UnboundedSender<Command>,
     task: Mutex<Option<JoinHandle<()>>>,
@@ -1877,6 +1938,22 @@ impl MachineLink {
         }
     }
 
+    /// Ends a removed machine's connection task, but keeps its connection
+    /// open only until its own unregister is answered or fails. The write
+    /// holds the connection object itself, so re-pairing the machine's ID
+    /// can't make it unregister the replacement.
+    fn retire_unregistering_push(&self, inner: &Inner) {
+        if let Some(task) = lock(&self.task).take() {
+            task.abort();
+        }
+        if let Some(daemon) = self.state().daemon.take() {
+            inner.spawn(async move {
+                let _ = daemon.unregister_push().await;
+                daemon.close();
+            });
+        }
+    }
+
     fn daemon(&self, id: &str) -> Result<Daemon, ClientError> {
         self.state()
             .daemon
@@ -1932,6 +2009,7 @@ impl MachineLink {
         held.connection = Some(state.clone());
         held.events.send(ClientEvent::Connection {
             machine: self.id.clone(),
+            pairing: self.pairing,
             state,
         });
         self.touch();

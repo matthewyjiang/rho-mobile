@@ -160,7 +160,7 @@ targets:
   RhoTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [RhoTests, RhoShared]
+    sources: [RhoTests, RhoShared, Rho/Sources/Live/PushProblems.swift]
     dependencies:
       - package: RhoMobileCore
     settings:

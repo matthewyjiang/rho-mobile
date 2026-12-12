@@ -29,6 +29,19 @@ struct MachineSummary: Identifiable, Hashable {
     var steersWithAttachments = false
 }
 
+/// One daemon write's machine and pairing: a replacement under the same
+/// machine ID is a different operation key, so an old write neither blocks
+/// nor answers for it.
+private struct PushOperationKey: Hashable {
+    var machine: String
+    var pairing: UInt64
+}
+
+private enum PushAction {
+    case register(token: String, key: String)
+    case unregister
+}
+
 /// What the screens show: the client's state as its events leave it, and
 /// the actions they take, sent to the client. The app has one, which owns
 /// the one `Client` and reads its events in one loop (`live()`); the
@@ -75,6 +88,22 @@ final class Store {
     /// The app's client; none for the mockups, whose fixtures stand still
     /// but for the answers to their requests (`answer`).
     @ObservationIgnored private var client: Client?
+    /// The core's pairing generation of each machine ID it connected. A
+    /// stale event or completion of an old pairing fails this identity
+    /// check even when a replacement reuses the ID.
+    @ObservationIgnored private var machinePairings: [String: UInt64] = [:]
+    /// The machine writes under way, and whether their inputs changed
+    /// meanwhile, coalesced per pairing rather than chained from their
+    /// completions.
+    @ObservationIgnored private var pushInFlight: Set<PushOperationKey> = []
+    @ObservationIgnored private var pushAgain: Set<PushOperationKey> = []
+    /// How many times the person has changed each machine's choice. A
+    /// permission answer that arrives after a later change is stale and
+    /// must not resurrect the earlier intent.
+    @ObservationIgnored private var pushChoiceGenerations: [String: UInt64] = [:]
+    /// Push failures by what failed, merged into `pushProblems` so a later
+    /// network success can't erase an unresolved write or Keychain failure.
+    private var pushProblemSets: [String: PushProblemSet] = [:]
     /// The sessions the screens show, which the client follows.
     @ObservationIgnored private var watched: Set<SessionKey> = []
     /// The sessions `start` follows on their way to the screen that will
@@ -131,9 +160,13 @@ final class Store {
             }
         }
         store.listen(to: client)
-        store.pushCenter.onTokenChange = { [weak store] _ in
-            store?.registerPushWhereNeeded()
+        store.pushCenter.onInputsChange = { [weak store] in
+            store?.reconcileAllPush()
         }
+        store.pushCenter.currentMachines = { [weak store] in
+            Set(store?.machines.map(\.id) ?? [])
+        }
+        Task { await store.pushCenter.refreshPermission() }
         return store
     }
 
@@ -151,8 +184,8 @@ final class Store {
 
     func apply(_ event: ClientEvent) {
         switch event {
-        case let .connection(machine, state):
-            set(state, of: machine)
+        case let .connection(machine, pairing, state):
+            set(state, of: machine, pairing: pairing)
         case let .sessionsChanged(list):
             // It comes again unchanged when only a followed session's
             // agents did.
@@ -203,29 +236,32 @@ final class Store {
         }
     }
 
-    private func set(_ state: ConnectionState, of machine: String) {
-        guard let index = machines.firstIndex(where: { $0.id == machine }) else { return }
+    private func set(_ state: ConnectionState, of machine: String, pairing: UInt64) {
+        guard machinePairings[machine] == pairing,
+              let index = machines.firstIndex(where: { $0.id == machine })
+        else { return }
         machines[index].state = state
         if state.isConnected {
             // Capabilities, not connection states: a cut keeps the last
             // hello's answers until the next one.
             machines[index].steersWithAttachments = client?.steersWithAttachments(machine: machine) == true
             machines[index].canPush = client?.sendsPush(machine: machine) == true
-            if machines[index].pushOn {
-                Task { await registerPush(machine: machine) }
-            } else if machines[index].canPush {
-                // Unregistering is idempotent, so a connect settles one a
-                // tap off couldn't reach while the machine was cut.
-                unregisterPush(machine: machine)
-            }
         }
+        if case let .failed(failure) = state, case .refused(.token) = failure {
+            retirePushAfterTokenRefusal(machine: machine, pairing: pairing)
+        }
+        reconcilePush(machine: machine)
     }
 
     private func connect(_ machine: Machine, with client: Client) {
+        machinePairings[machine.id] = nil
         do {
             try client.connect(machine: machine)
+            machinePairings[machine.id] = client.machinePairing(id: machine.id)
         } catch {
-            set(.failed(failure: .failed("\(error)")), of: machine.id)
+            if let index = machines.firstIndex(where: { $0.id == machine.id }) {
+                machines[index].state = .failed(failure: .failed("\(error)"))
+            }
         }
     }
 
@@ -347,6 +383,10 @@ final class Store {
     func sceneMoved(to phase: ScenePhase) {
         client?.setFocus(focus: phase == .active ? .focused : .unfocused)
         hold?.sceneMoved(to: phase)
+        if phase == .active, client != nil {
+            // Settings may have changed while this screen stayed in the stack.
+            Task { await pushCenter.refreshPermission() }
+        }
     }
 
     // MARK: Actions
@@ -354,108 +394,189 @@ final class Store {
     // Without a client, those not sent to it yet change the fixtures as its
     // events would.
 
-    /// Turns notifications from `machine` on or off. The first turn-on asks
-    /// iOS for notification permission; granted, it registers the machine on
-    /// every later connect, and off unregisters. The mockups, which have no
-    /// client, take the state their fixtures ask for directly.
+    /// Turns notifications from `machine` on or off. The durable choice is
+    /// written first: if the file refuses it, the in-memory choice doesn't
+    /// move and no daemon write makes a state restart would undo. The
+    /// mockups, which have no client, take the state their fixtures ask for
+    /// directly.
     func setPush(_ on: Bool, machine: String) {
         guard let index = machines.firstIndex(where: { $0.id == machine }) else { return }
+        pushChoiceGenerations[machine, default: 0] += 1
         guard client != nil else {
             machines[index].pushOn = on
             return
         }
         if !on {
+            guard persistPush(false, machine: machine) else { return }
             machines[index].pushOn = false
-            persistPush(false, machine: machine)
-            unregisterPush(machine: machine)
+            reconcilePush(machine: machine)
             return
         }
+        guard let pairing = machinePairings[machine] else { return }
+        let choice = pushChoiceGenerations[machine] ?? 0
         Task {
             let granted: Bool
             do {
                 granted = try await pushCenter.askForNotifications()
+                if currentPairing(pairing, machine: machine), choice == pushChoiceGenerations[machine] {
+                    setPushProblem(.permission, machine: machine, problem: nil)
+                }
             } catch {
-                if self.machine(machine) != nil { pushProblems[machine] = words(of: error) }
+                if currentPairing(pairing, machine: machine), choice == pushChoiceGenerations[machine] {
+                    setPushProblem(.permission, machine: machine, problem: words(of: error))
+                }
                 return
             }
-            guard granted,
+            guard granted, currentPairing(pairing, machine: machine),
+                  choice == pushChoiceGenerations[machine],
                   let index = machines.firstIndex(where: { $0.id == machine })
             else { return }
             do {
                 // The machine's key is made on this first turn-on, whether
                 // APNs or the daemon can register it just yet.
                 _ = try PushKeychain.publicKey(for: machine)
+                setPushProblem(.keychain, machine: machine, problem: nil)
             } catch {
-                pushProblems[machine] = words(of: error)
+                setPushProblem(.keychain, machine: machine, problem: words(of: error))
                 return
             }
+            guard persistPush(true, machine: machine),
+                  currentPairing(pairing, machine: machine)
+            else { return }
             machines[index].pushOn = true
-            persistPush(true, machine: machine)
-            await registerPush(machine: machine)
+            reconcilePush(machine: machine)
         }
     }
 
-    /// Keeps the choice with the machine; the choice still applies to this
-    /// launch when the file refuses, which the machine screen says.
-    private func persistPush(_ on: Bool, machine: String) {
+    /// Keeps the choice with the machine, answering whether it is durable.
+    private func persistPush(_ on: Bool, machine: String) -> Bool {
         do {
             try MachineBook.setPush(on, machine: machine)
+            setPushProblem(.persistence, machine: machine, problem: nil)
+            return true
         } catch {
-            pushProblems[machine] = words(of: error)
+            setPushProblem(.persistence, machine: machine, problem: words(of: error))
+            return false
         }
     }
 
-    /// Registers every machine whose choice is on and whose connection is
-    /// up, as when APNs replaces this device's token.
-    private func registerPushWhereNeeded() {
-        for machine in machines where machine.pushOn && machine.state.isConnected {
-            Task { await registerPush(machine: machine.id) }
-        }
-    }
-
-    /// Registers this device with `machine`, making its key the first time.
-    /// Nothing is an error while APNs has yet to answer: a token update
-    /// calls again. Registering on every connect lets the daemon replace a
-    /// token it dropped as dead.
-    private func registerPush(machine: String) async {
-        guard let client,
-              let summary = self.machine(machine),
-              summary.pushOn, summary.canPush, summary.state.isConnected,
-              let token = pushCenter.deviceToken
+    /// A definitive 401 means this pairing's device no longer exists on
+    /// the bridge: its registration went with it. Retire its local intent
+    /// and key, but neither the machine nor its token here; the machine
+    /// stays listed so the person can pair again. Other refusals and
+    /// network failures keep both.
+    private func retirePushAfterTokenRefusal(machine: String, pairing: UInt64) {
+        guard currentPairing(pairing, machine: machine),
+              let index = machines.firstIndex(where: { $0.id == machine })
         else { return }
+        pushChoiceGenerations[machine, default: 0] += 1
+        _ = persistPush(false, machine: machine)
+        machines[index].pushOn = false
         do {
-            let key = try PushKeychain.publicKey(for: machine)
-            _ = try await client.registerPush(machine: machine, token: token, environment: Self.pushEnvironment, key: key)
-            if self.machine(machine)?.pushOn != true {
-                // The registration may have started before the choice
-                // changed; reconcile what the daemon ends with below.
-                unregisterPush(machine: machine)
-            } else {
-                pushProblems[machine] = nil
-            }
+            try PushKeychain.delete(machine)
+            setPushProblem(.keychain, machine: machine, problem: nil)
         } catch {
-            if self.machine(machine) != nil { pushProblems[machine] = words(of: error) }
+            setPushProblem(.keychain, machine: machine, problem: words(of: error))
+        }
+        setPushProblem(.network, machine: machine, problem: nil)
+    }
+
+    private func currentPairing(_ pairing: UInt64, machine: String) -> Bool {
+        machinePairings[machine] == pairing && self.machine(machine) != nil
+    }
+
+    /// Reconciles every machine after token or permission input changes.
+    private func reconcileAllPush() {
+        for machine in machines { reconcilePush(machine: machine.id) }
+    }
+
+    /// Reconciles one machine's daemon registration with its durable
+    /// intent and the current permission, connection, pairing and APNs
+    /// token. One write runs per pairing; another input arriving meanwhile
+    /// is coalesced into one reconciliation after it, never chained from
+    /// the write's own success or failure.
+    private func reconcilePush(machine: String) {
+        guard client != nil,
+              let pairing = machinePairings[machine],
+              let summary = self.machine(machine)
+        else { return }
+        let operation = PushOperationKey(machine: machine, pairing: pairing)
+        guard !pushInFlight.contains(operation) else {
+            pushAgain.insert(operation)
+            return
+        }
+        guard let action = pushAction(for: summary) else { return }
+        pushInFlight.insert(operation)
+        Task {
+            await performPush(action, operation: operation)
+            pushInFlight.remove(operation)
+            if pushAgain.remove(operation) != nil {
+                reconcilePush(machine: machine)
+            }
         }
     }
 
-    /// Unregisters this device from `machine`'s push. A disconnected daemon
-    /// can't take it; the next connect or removal is another best effort.
-    private func unregisterPush(machine: String) {
+    /// The daemon write the current inputs ask for, or none. A denied or
+    /// still-unknown permission never registers; an off choice unregisters
+    /// only once the machine is connected to a daemon that serves push.
+    private func pushAction(for summary: MachineSummary) -> PushAction? {
+        guard summary.state.isConnected, summary.canPush else { return nil }
+        guard summary.pushOn else { return .unregister }
+        guard pushCenter.permission == .granted,
+              let token = pushCenter.deviceToken
+        else { return nil }
+        do {
+            let key = try PushKeychain.publicKey(for: summary.id)
+            setPushProblem(.keychain, machine: summary.id, problem: nil)
+            return .register(token: token, key: key)
+        } catch {
+            setPushProblem(.keychain, machine: summary.id, problem: words(of: error))
+            return nil
+        }
+    }
+
+    private func performPush(_ action: PushAction, operation: PushOperationKey) async {
         guard let client else { return }
-        Task {
-            do {
-                _ = try await client.unregisterPush(machine: machine)
-                if self.machine(machine)?.pushOn == true {
-                    // A connect may have started this unregister before the
-                    // choice changed; reconcile what the daemon ends with.
-                    Task { await registerPush(machine: machine) }
-                } else {
-                    pushProblems[machine] = nil
-                }
-            } catch {
-                if self.machine(machine) != nil { pushProblems[machine] = words(of: error) }
+        do {
+            switch action {
+            case let .register(token, key):
+                _ = try await client.registerPush(
+                    machine: operation.machine,
+                    pairing: operation.pairing,
+                    token: token,
+                    environment: Self.pushEnvironment,
+                    key: key
+                )
+            case .unregister:
+                _ = try await client.unregisterPush(machine: operation.machine, pairing: operation.pairing)
+            }
+            if currentPairing(operation.pairing, machine: operation.machine) {
+                setPushProblem(.network, machine: operation.machine, problem: nil)
+            }
+        } catch {
+            if currentPairing(operation.pairing, machine: operation.machine) {
+                setPushProblem(.network, machine: operation.machine, problem: words(of: error))
             }
         }
+    }
+
+    /// Merges one kind of push failure into what the machine screen shows
+    /// without letting another kind's success erase it.
+    private func setPushProblem(_ kind: PushProblemKind, machine: String, problem: String?) {
+        var problems = pushProblemSets[machine] ?? PushProblemSet()
+        problems.set(kind, problem: problem)
+        pushProblemSets[machine] = problems.text == nil ? nil : problems
+        pushProblems[machine] = problems.text
+    }
+
+    /// The machine's own push failure, or APNs' while its choice is on.
+    func pushProblem(for machine: String) -> String? {
+        pushProblems[machine] ?? (self.machine(machine)?.pushOn == true ? pushCenter.registrationProblem : nil)
+    }
+
+    private func clearPushProblems(machine: String) {
+        pushProblemSets[machine] = nil
+        pushProblems[machine] = nil
     }
 
     /// Debug builds use APNs' sandbox, TestFlight's Release builds
@@ -504,23 +625,29 @@ final class Store {
     }
 
     /// Forgets `machine`, its token, push key and sessions, and disconnects
-    /// it. Its screens go at once; unregistering first is best-effort, so a
-    /// daemon that can't answer still loses the machine here.
+    /// it at once. Its old connection unregisters in the background without
+    /// blocking that durable forget, and the pairing check keeps the late
+    /// write from touching a replacement under the same ID. The mockups
+    /// change only their own fixtures, never the real machine file.
     func remove(machine: String) async {
+        let pairing = machinePairings[machine]
         machines.removeAll { $0.id == machine }
         staleLists[machine] = nil
         devices[machine] = nil
-        pushProblems[machine] = nil
+        clearPushProblems(machine: machine)
         timelines = timelines.filter { $0.key.machine != machine }
         detached = detached.filter { $0.key.machine != machine }
         agents = agents.filter { $0.key.machine != machine }
-        guard let client else {
-            MachineBook.forget(machine)
-            return
-        }
-        _ = try? await client.unregisterPush(machine: machine)
-        client.remove(id: machine)
+        machinePairings[machine] = nil
+        pushChoiceGenerations[machine] = nil
+        pushAgain = pushAgain.filter { $0.machine != machine }
+        guard let client else { return }
         MachineBook.forget(machine)
+        if let pairing {
+            _ = client.removeUnregisteringPush(machine: machine, pairing: pairing)
+        } else {
+            client.remove(id: machine)
+        }
     }
 
     // MARK: The session list

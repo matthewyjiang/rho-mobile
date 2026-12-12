@@ -24,3 +24,28 @@ final class PushKeychainTests: XCTestCase {
         }
     }
 }
+
+/// The Keychain service is scoped to each containing app bundle identity,
+/// with the notification service extension sharing its app's service, so a
+/// prefix-overridden install or debug reset can't erase another install's
+/// keys.
+final class PushKeychainServiceTests: XCTestCase {
+    func testExtensionSharesItsContainingAppsService() {
+        XCTAssertEqual(
+            PushKeychain.service(bundleID: "com.matthewyjiang.rho"),
+            "com.matthewyjiang.rho.push"
+        )
+        XCTAssertEqual(
+            PushKeychain.service(bundleID: "com.matthewyjiang.rho.notifications"),
+            "com.matthewyjiang.rho.push"
+        )
+        XCTAssertEqual(
+            PushKeychain.service(bundleID: "com.example.rho"),
+            "com.example.rho.push"
+        )
+        XCTAssertEqual(
+            PushKeychain.service(bundleID: "com.example.rho.notifications"),
+            "com.example.rho.push"
+        )
+    }
+}

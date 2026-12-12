@@ -1,14 +1,6 @@
 import CryptoKit
 import Foundation
 
-/// The keys the notification service extension writes into a notification's
-/// `userInfo` after opening its sealed content, so a tap can route without
-/// reading the Keychain again.
-enum PushUserInfo {
-    static let machine = "rho.machine"
-    static let session = "rho.session"
-}
-
 /// The sealed content rho sends in a push notification (`rho` in
 /// docs/push.md). Fields after `v` are read only once it is 1; later ones
 /// are ignored.
@@ -38,6 +30,34 @@ enum PushOpenFallback: Equatable {
 enum PushOpenResult: Equatable {
     case opened(machine: String, content: PushContent)
     case fallback(PushOpenFallback)
+}
+
+
+/// Where a tapped push opens. The tap path opens the sealed payload again:
+/// the extension may have been skipped or timed out, and plaintext routing
+/// in `userInfo` would be a second, unauthenticated representation.
+enum PushRoute: Equatable {
+    case session(machine: String, id: String)
+    case machines
+}
+
+/// Routes a tapped push from its sealed payload alone. A machine must
+/// still be paired now: one forgotten since the notification arrived has
+/// its key gone, and an unknown machine falls back to the machine list.
+enum PushRouting {
+    static func route(
+        userInfo: [AnyHashable: Any],
+        machineKeys: [(machine: String, key: Curve25519.KeyAgreement.PrivateKey)],
+        currentMachines: Set<String>
+    ) -> PushRoute {
+        guard case let .opened(machine, content) = PushContentOpening.open(
+            userInfo: userInfo,
+            machineKeys: machineKeys
+        ), currentMachines.contains(machine) else {
+            return .machines
+        }
+        return .session(machine: machine, id: content.session)
+    }
 }
 
 /// Opens a notification's sealed content with each machine's key in turn.

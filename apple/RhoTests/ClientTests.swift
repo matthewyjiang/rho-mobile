@@ -82,7 +82,7 @@ final class ClientTests: XCTestCase {
         let revoked = known.token.replacingOccurrences(of: "0a", with: "0b")
         try client.connect(machine: Machine(id: "devbox", address: known.address, token: revoked))
         let failure = await until(client, "a refusal") { event -> ConnectionFailure? in
-            guard case let .connection(_, .failed(failure)) = event else { return nil }
+            guard case let .connection(_, _, .failed(failure)) = event else { return nil }
             return failure
         }
         XCTAssertEqual(failure, .refused(.token))

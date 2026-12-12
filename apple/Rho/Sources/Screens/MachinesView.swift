@@ -110,7 +110,7 @@ struct MachineView: View {
                             Link("Settings", destination: settings)
                                 .frame(minHeight: Control.hitArea.points)
                         }
-                        if let problem = store.pushProblems[id] {
+                        if let problem = store.pushProblem(for: id) {
                             ProblemLabel(problem)
                         }
                     }
