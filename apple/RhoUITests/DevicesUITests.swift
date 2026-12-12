@@ -58,7 +58,6 @@ final class DevicesUITests: XCTestCase {
             confirm.tap()
             XCTAssertTrue(app.staticTexts["No machines"].waitForExistence(timeout: wait), "the machine is gone")
 
-            app.terminate()
             relaunch(app)
             XCTAssertTrue(app.staticTexts["No machines"].waitForExistence(timeout: wait), "and stays gone")
         }
