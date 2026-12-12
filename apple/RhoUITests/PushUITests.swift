@@ -188,12 +188,14 @@ final class PushUITests: XCTestCase {
         expectSwitch("0")
         tap(toggle)
         expectSwitch("1")
+        expectRecorded(app)
         app.navigationBars.buttons.firstMatch.tap()
         pairAgain(app, second.pairingCode(name: "laptop"))
         openFromMachines("laptop")
         expectSwitch("0")
         tap(toggle)
         expectSwitch("1")
+        expectRecorded(app)
         await eventuallyAsync("both devices register") {
             let a = await pushRegistration(devbox)
             let b = await pushRegistration(laptop)
@@ -371,6 +373,7 @@ final class PushUITests: XCTestCase {
             return registration.read && registration.environments.contains(.sandbox)
         }
 
+        expectRecorded(app)
         launchPush(app, awaitingToken: true)
         openMachine(app, "devbox")
         expectConnected(app)
@@ -409,6 +412,11 @@ final class PushUITests: XCTestCase {
         let app = XCUIApplication()
         launchPush(app, permission: permission, extra: ["-forget-machines", "YES"])
         return app
+    }
+
+    private func expectRecorded(_ app: XCUIApplication) {
+        let recorded = app.descendants(matching: .any).matching(identifier: "push-recorded").firstMatch
+        XCTAssertTrue(recorded.waitForExistence(timeout: wait), "the app recorded registration before restart")
     }
 
     private func launchPush(

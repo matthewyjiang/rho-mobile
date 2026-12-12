@@ -23,8 +23,9 @@ struct MachineSummary: Identifiable, Hashable {
     var state: ConnectionState
     /// Whether its hello names the `push` feature, so it can notify.
     var canPush: Bool
-    /// Whether this device registered for its notifications.
+    /// The saved switch, independent of system permission.
     var pushOn: Bool = false
+    var pushRegistered = false
     /// Whether its daemon takes attachments in a steer.
     var steersWithAttachments = false
 }
@@ -445,7 +446,9 @@ final class Store {
     /// Keeps the choice with the machine, answering whether it is durable.
     private func persistPush(_ on: Bool, machine: String) -> Bool {
         do {
-            try MachineBook.setPush(on, machine: machine)
+            guard let summary = self.machine(machine) else { return false }
+            try MachineBook.setPush(on, registered: summary.pushRegistered, machine: machine)
+            setPushProblem(.registrationReceipt, machine: machine, problem: nil)
             setPushProblem(.persistence, machine: machine, problem: nil)
             return true
         } catch {
@@ -463,6 +466,7 @@ final class Store {
         guard currentPairing(pairing, machine: machine),
               let index = machines.firstIndex(where: { $0.id == machine })
         else { return }
+        machines[index].pushRegistered = false
         if persistPush(false, machine: machine) {
             machines[index].pushOn = false
         }
@@ -547,12 +551,17 @@ final class Store {
                 registered = false
                 _ = try await client.unregisterPush(machine: operation.machine, pairing: operation.pairing)
             }
-            if currentPairing(operation.pairing, machine: operation.machine) {
+            if currentPairing(operation.pairing, machine: operation.machine),
+               let index = machines.firstIndex(where: { $0.id == operation.machine }) {
                 setPushProblem(.network, machine: operation.machine, problem: nil)
+                // A later choice write must carry this receipt even if the
+                // file refuses it now and the device goes offline.
+                machines[index].pushRegistered = registered
                 do {
                     try MachineBook.recordRegistration(registered, machine: operation.machine)
+                    setPushProblem(.registrationReceipt, machine: operation.machine, problem: nil)
                 } catch {
-                    setPushProblem(.persistence, machine: operation.machine, problem: words(of: error))
+                    setPushProblem(.registrationReceipt, machine: operation.machine, problem: words(of: error))
                 }
             }
         } catch {
@@ -920,6 +929,6 @@ extension MachineSummary {
     /// A machine the app keeps, in `state`. Whether its daemon sends push
     /// is unknown until its first hello.
     init(_ saved: SavedMachine, state: ConnectionState) {
-        self.init(id: saved.id, label: saved.label, address: saved.address, state: state, canPush: false, pushOn: saved.pushOn)
+        self.init(id: saved.id, label: saved.label, address: saved.address, state: state, canPush: false, pushOn: saved.pushOn, pushRegistered: saved.pushRegistered)
     }
 }

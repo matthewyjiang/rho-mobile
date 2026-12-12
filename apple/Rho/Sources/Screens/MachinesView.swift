@@ -91,6 +91,10 @@ struct MachineView: View {
             Form {
                 Section {
                     LabeledContent("Address", value: machine.address)
+                        #if DEBUG && targetEnvironment(simulator)
+                        .accessibilityIdentifier(machine.pushRegistered && store.pushProblem(for: id) == nil
+                            ? "push-recorded" : "machine-address")
+                        #endif
                     LabeledContent("Status") {
                         HStack(spacing: layout[Space.compact]) {
                             StateDot(state: machine.state)
