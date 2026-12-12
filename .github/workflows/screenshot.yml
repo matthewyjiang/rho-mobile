@@ -1,0 +1,131 @@
+name: Screenshot
+
+on:
+  workflow_dispatch:
+    inputs:
+      fixture:
+        description: Exact Debug mockup ID (iPhone 17, dark, default text size)
+        required: true
+        default: 04-session-worked
+      visible:
+        description: Distinctive text that must be visible in the screenshot
+        required: true
+        default: Made 2 edits
+  # Before dispatch is available, the owner can request a published SHA
+  # as the last word of this workflow PR's title.
+  pull_request:
+    types: [opened, edited]
+    paths: [.github/workflows/screenshot.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  screenshot:
+    if: >-
+      github.actor == github.repository_owner &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.head_ref == 'rho/rho-mobile-683f5c30' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        (github.event.action == 'opened' || github.event.changes.title)))
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+      CARGO_BUILD_JOBS: 8
+      FIXTURE: ${{ inputs.fixture || '04-session-worked' }}
+      VISIBLE: ${{ inputs.visible || 'Made 2 edits' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Start the iPhone while the app builds
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          source=$GITHUB_SHA
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then source=${TITLE##* }; fi
+          [[ $source =~ ^[0-9a-f]{40}$ && $FIXTURE =~ ^[a-z0-9-]+$ && $VISIBLE =~ [[:alnum:]] ]]
+          udid=$(xcrun simctl list devices 'iOS 27.0' -j | python3 -c 'import json, sys
+          print(next(x["udid"] for devices in json.load(sys.stdin)["devices"].values()
+                     for x in devices if x["name"] == "iPhone 17" and x["isAvailable"]))')
+          echo "SOURCE_SHA=$source" >> "$GITHUB_ENV"
+          echo "DEVICE=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid" > "$RUNNER_TEMP/boot.log" 2>&1 &
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Check source and fingerprint dependencies
+        id: inputs
+        run: |
+          [[ $(git rev-parse HEAD) == "$SOURCE_SHA" ]]
+          grep -Fq "Mockup(id: \"$FIXTURE\"" apple/Rho/Sources/Mockups/Mockup.swift
+          # Scope reuse to this ref and exact toolchain. Only Swift app and
+          # test changes can bypass a rebuild of the generated package.
+          key=$( { echo "$GITHUB_REF"; xcodebuild -version; xcrun --sdk iphonesimulator --show-sdk-build-version;
+            git ls-files -s -- . ':!apple/Rho/Sources' ':!apple/RhoTests' ':!apple/RhoUITests';
+          } | shasum -a 256 | cut -d' ' -f1)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        id: core
+        with:
+          key: screenshot-core-${{ steps.inputs.outputs.key }}
+          path: |
+            apple/RhoMobileCore/RhoMobileCore.xcframework
+            apple/RhoMobileCore/Sources/RhoMobileCore/RhoMobileCore.swift
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        if: steps.core.outputs.cache-hit != 'true'
+        with:
+          install_args: rust
+          cache: false
+      - name: Build the production core and bindings on a miss
+        if: steps.core.outputs.cache-hit != 'true'
+        run: scripts/build-xcframework.sh
+      - uses: actions/cache@v6
+        with:
+          key: screenshot-packages-${{ steps.inputs.outputs.key }}
+          path: ${{ runner.temp }}/DerivedData/SourcePackages/repositories
+      - name: Build just the Debug app
+        run: |
+          xcodebuild build -jobs 8 -project apple/Rho.xcodeproj -scheme Rho -configuration Debug \
+            -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -onlyUsePackageVersionsFromResolvedFile | xcbeautify
+      - name: Install and launch the requested fixture
+        run: |
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl ui "$DEVICE" appearance dark
+          xcrun simctl ui "$DEVICE" content_size large
+          xcrun simctl status_bar "$DEVICE" override --time 9:41 --batteryState charged --batteryLevel 100 \
+            --cellularBars 4 --wifiBars 3 --dataNetwork wifi
+          app=$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/rho.app
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+          xcrun simctl install "$DEVICE" "$app"
+          xcrun simctl launch "$DEVICE" "$bundle" -mockup "$FIXTURE"
+          echo "BUNDLE=$bundle" >> "$GITHUB_ENV"
+      - name: Verify the screen, not just the launch request
+        timeout-minutes: 3
+        run: |
+          png=$RUNNER_TEMP/$SOURCE_SHA-$FIXTURE-dark.png
+          cat > "$RUNNER_TEMP/visible.swift" <<'SWIFT'
+          import Foundation
+          import Vision
+          let request = VNRecognizeTextRequest()
+          let image = URL(fileURLWithPath: CommandLine.arguments[1])
+          try VNImageRequestHandler(url: image, options: [:]).perform([request])
+          let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+          exit(text.localizedCaseInsensitiveContains(CommandLine.arguments[2]) ? 0 : 1)
+          SWIFT
+          xcrun swiftc -j 8 "$RUNNER_TEMP/visible.swift" -o "$RUNNER_TEMP/visible"
+          while true; do
+            sleep 3
+            [[ $(xcrun simctl spawn "$DEVICE" launchctl list) == *"UIKitApplication:$BUNDLE"* ]]
+            xcrun simctl io "$DEVICE" screenshot --type=png "$png"
+            if "$RUNNER_TEMP/visible" "$png" "$VISIBLE"; then break; fi
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/${{ env.SOURCE_SHA }}-${{ env.FIXTURE }}-dark.png
+          if-no-files-found: error
+          archive: false
+          retention-days: 1
