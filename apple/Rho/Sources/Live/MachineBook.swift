@@ -184,8 +184,8 @@ enum MachineBook {
     }
 
     /// Keeps `machine`'s notification choice with it.
-    static func setPush(_ on: Bool, machine id: String) throws {
-        #if DEBUG
+    static func setPush(_ on: Bool, registered: Bool, machine id: String) throws {
+        #if DEBUG && targetEnvironment(simulator)
         if UserDefaults.standard.bool(forKey: "fail-push-persistence") {
             throw SimulatedPersistenceFailure.simulated
         }
@@ -193,6 +193,7 @@ enum MachineBook {
         var machines = try read() ?? []
         guard let index = machines.firstIndex(where: { $0.id == id }) else { return }
         machines[index].pushOn = on
+        machines[index].pushRegistered = registered
         try write(machines)
     }
 
@@ -230,7 +231,7 @@ enum MachineBook {
     }
 }
 
-#if DEBUG
+#if DEBUG && targetEnvironment(simulator)
 private struct SimulatedPersistenceFailure: LocalizedError {
     static let simulated = SimulatedPersistenceFailure()
 
