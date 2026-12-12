@@ -1,0 +1,420 @@
+name: Command and composer evidence
+on:
+  push:
+    branches: [evidence/commands-udid-2404193]
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: >-
+      github.repository == 'matthewyjiang/rho-mobile' && github.actor == github.repository_owner &&
+      github.event.created && github.run_attempt == 1
+    runs-on: macos-26
+    timeout-minutes: 210
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      CARGO_BUILD_JOBS: 8
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Verify the iOS 26.5 runtime and primary destination before building
+        run: |
+          xcodebuild -version
+          runtime=com.apple.CoreSimulator.SimRuntime.iOS-26-5
+          xcrun simctl list runtimes -j | python3 -c 'import json, sys
+          if not any(r["identifier"] == sys.argv[1] and r["isAvailable"] for r in json.load(sys.stdin)["runtimes"]):
+              sys.exit("iOS 26.5 runtime unavailable")' "$runtime"
+          primary=$(xcrun simctl create 'Evidence iPhone 17' com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
+          xcrun simctl list devices -j | python3 -c 'import json, sys
+          devices = json.load(sys.stdin)["devices"].get(sys.argv[1], [])
+          if not any(d["udid"] == sys.argv[2] and d["isAvailable"] for d in devices):
+              sys.exit("Created iPhone 17 unavailable on iOS 26.5")' "$runtime" "$primary"
+          echo "iPhone 17 on $runtime: $primary"
+          echo "PRIMARY=$primary" >> "$GITHUB_ENV"
+      - name: Stage the external capture driver
+        run: |
+          cat > "$RUNNER_TEMP/Capture.swift" <<'END'
+
+          @MainActor
+          final class Capture: XCTestCase {
+              private let app = XCUIApplication()
+              private var prefix = ""
+
+              private func launch(_ fixture: String, _ size: UIContentSizeCategory = .large) {
+                  continueAfterFailure = false
+                  prefix = fixture + "-" + (size == .large ? "large" : size == .accessibilityLarge ? "AX2" : "AX5")
+                  app.terminate()
+                  XCTAssertTrue(app.wait(for: .notRunning, timeout: wait))
+                  app.launchArguments = ["-mockup", fixture, "-UIPreferredContentSizeCategoryName", size.rawValue]
+                  app.launch()
+                  XCTAssertTrue(app.wait(for: .runningForeground, timeout: wait))
+              }
+
+              private func shot(_ state: String) {
+                  XCTAssertEqual(app.state, .runningForeground)
+                  let frame = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
+                  frame.name = "rho-\(prefix)-\(state).png"
+                  frame.lifetime = .keepAlways
+                  add(frame)
+              }
+
+              private func button(_ title: String) -> XCUIElement {
+                  app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+              }
+
+              private func command(_ size: UIContentSizeCategory) {
+                  launch("04-session-command-notice", size)
+                  let notice = button("Completed · set -e;")
+                  XCTAssertTrue(notice.waitForExistence(timeout: wait))
+                  shot("initial")
+                  notice.tap()
+                  let detail = app.descendants(matching: .any)["notice-detail"]
+                  XCTAssertTrue(detail.waitForExistence(timeout: wait))
+                  shot("open")
+                  let fullCommand = notice.label.contains("Tally complete") && notice.label.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("PY")
+                  let bar = composerBar(app)
+                  let top = app.navigationBars.firstMatch.frame.maxY
+                  func endVisible() -> Bool {
+                      let frame = detail.frame
+                      return !frame.isEmpty && frame.minY > top && frame.minY < bar.frame.minY
+                  }
+                  for page in 1...10 where !endVisible() {
+                      app.swipeUp(velocity: .slow)
+                      shot("open-page-\(page)")
+                  }
+                  let reachedEnd = endVisible()
+                  shot("end")
+                  notice.tap()
+                  XCTAssertTrue(detail.waitForNonExistence(timeout: wait))
+                  shot("refolded")
+                  XCTAssertTrue(fullCommand, "Missing command tail")
+                  XCTAssertTrue(reachedEnd, "Command detail not reached after 10 scrolls")
+              }
+
+              private func tray(_ size: UIContentSizeCategory) {
+                  launch("04-session-attachments", size)
+                  let field = app.textFields["Composer"]
+                  let notes = app.buttons["Remove notes.md"]
+                  let picture = app.buttons["Remove Screenshot.png"]
+                  XCTAssertTrue(field.waitForExistence(timeout: wait))
+                  shot("mixed")
+                  field.tap()
+                  XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: wait))
+                  shot("keyboard")
+                  let strip = app.otherElements["Composer bar"].scrollViews.firstMatch
+                  if strip.exists {
+                      strip.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)).press(forDuration: 0.1,
+                          thenDragTo: strip.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5)),
+                          withVelocity: .slow, thenHoldForDuration: 0.3)
+                      shot("partial-scroll")
+                  }
+                  XCTAssertTrue(notes.exists)
+                  notes.tap()
+                  XCTAssertTrue(notes.waitForNonExistence(timeout: wait))
+                  shot("picture-only")
+                  picture.tap()
+                  XCTAssertTrue(picture.waitForNonExistence(timeout: wait))
+                  XCTAssertEqual(field.value as? String, "What do you see?")
+                  shot("retained")
+                  XCTAssertTrue(field.wait(for: \.hasKeyboardFocus, toEqual: true, timeout: wait))
+                  field.typeText("!")
+                  let edited = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS '!'"), object: field)
+                  XCTAssertEqual(XCTWaiter().wait(for: [edited], timeout: wait), .completed)
+                  XCTAssertEqual((field.value as? String)?.replacingOccurrences(of: "!", with: ""), "What do you see?")
+                  shot("continued")
+              }
+
+              private func work(_ size: UIContentSizeCategory, _ fixture: String, _ title: String) {
+                  launch(fixture, size)
+                  XCTAssertTrue(app.textFields["Composer"].waitForExistence(timeout: wait))
+                  let control = button(title)
+                  for _ in 1...10 where !control.isHittable { app.swipeDown(velocity: .slow) }
+                  XCTAssertTrue(control.isHittable, "\(title) not reached after 10 scrolls")
+                  shot("visible")
+                  if title == "cargo test" {
+                      control.tap()
+                      XCTAssertEqual(control.value as? String, "Open")
+                      shot("command")
+                  }
+              }
+
+              private func questions(_ size: UIContentSizeCategory, sending: Bool) {
+                  launch(sending ? "06-questions-sending" : "06-questions-multi", size)
+                  let go = button("Go")
+                  XCTAssertTrue(go.waitForExistence(timeout: wait))
+                  shot("initial")
+                  if sending {
+                      XCTAssertFalse(go.isEnabled)
+                      return
+                  }
+                  go.tap()
+                  XCTAssertTrue(go.isSelected)
+                  XCTAssertFalse(button("Rust").isSelected)
+                  shot("go")
+                  let own = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'Or your own answer'")).firstMatch
+                  XCTAssertTrue(own.waitForExistence(timeout: wait))
+                  own.tap()
+                  XCTAssertTrue(own.wait(for: \.hasKeyboardFocus, toEqual: true, timeout: wait))
+                  own.typeText("Swift")
+                  XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Swift'"), object: own)], timeout: wait), .completed)
+                  XCTAssertFalse(go.isSelected)
+                  shot("custom")
+              }
+              func testCommandDefault() { command(.large) }
+              func testTrayDefault() { tray(.large) }
+              func testWorkDefault() { work(.large, "04-session-worked", "Made 2 edits") }
+              func testGroupDefault() { work(.large, "04-session-steps", "cargo test") }
+              func testEditDefault() { work(.large, "04-session-step", "str_replace") }
+              func testQuestionsDefault() { questions(.large, sending: false) }
+              func testSendingDefault() { questions(.large, sending: true) }
+              func testCommandAX2() { command(.accessibilityLarge) }
+              func testTrayAX2() { tray(.accessibilityLarge) }
+              func testWorkAX2() { work(.accessibilityLarge, "04-session-worked", "Made 2 edits") }
+              func testGroupAX2() { work(.accessibilityLarge, "04-session-steps", "cargo test") }
+              func testEditAX2() { work(.accessibilityLarge, "04-session-step", "str_replace") }
+              func testQuestionsAX2() { questions(.accessibilityLarge, sending: false) }
+              func testSendingAX2() { questions(.accessibilityLarge, sending: true) }
+              func testCommandAX5() { command(.accessibilityExtraExtraExtraLarge) }
+              func testTrayAX5() { tray(.accessibilityExtraExtraExtraLarge) }
+          }
+          END
+          cat > "$RUNNER_TEMP/run.sh" <<'END'
+          #!/bin/bash
+          set -euo pipefail
+          source_dir=$1
+          phase=$2
+          cd "$source_dir"
+          sha=$(git rev-parse HEAD)
+          root=$RUNNER_TEMP/$sha
+          project=$root/apple/Rho.xcodeproj
+          build=$root/build
+          args=(-jobs 8 -project "$project" -scheme Rho -configuration Debug -derivedDataPath "$build" -onlyUsePackageVersionsFromResolvedFile)
+          if [[ $phase == build ]]; then
+            git show -s --format='%H %T'
+            [[ $sha == "$3" && $(git rev-parse 'HEAD^{tree}') == "$4" ]]
+            if [[ $source_dir == baseline ]]; then
+              diff <(git ls-files -s -- . ':!apple/Rho' ':!apple/RhoUITests') <(git -C ../command ls-files -s -- . ':!apple/Rho' ':!apple/RhoUITests')
+              cp -R ../command/apple/RhoMobileCore/. apple/RhoMobileCore/
+            else
+              scripts/build-xcframework.sh --test-support
+            fi
+            mkdir -p "$root"
+            cp -R apple "$root/"
+            cat "$RUNNER_TEMP/Capture.swift" >> "$root/apple/RhoUITests/Harness.swift"
+            xcodebuild build-for-testing "${args[@]}" -destination "platform=iOS Simulator,id=$PRIMARY" | xcbeautify
+            exit 0
+          fi
+          model=$3
+          case $model in
+            iPhone-17) appearance=dark; size=Default; device=$PRIMARY ;;
+            iPhone-SE-3rd-generation)
+              appearance=light; size=AX2
+              if [[ ! -s $RUNNER_TEMP/$model ]]; then
+                xcrun simctl create "$model" "com.apple.CoreSimulator.SimDeviceType.$model" com.apple.CoreSimulator.SimRuntime.iOS-26-5 > "$RUNNER_TEMP/$model" || {
+                  echo "::error::SE3 unavailable; narrow evidence missing"
+                  exit 1
+                }
+              fi
+              device=$(cat "$RUNNER_TEMP/$model") ;;
+          esac
+          case $phase in
+            priority) tests=(Command Tray) ;;
+            rest) tests=(Work Group Edit Questions Sending) ;;
+            before-command) tests=(Command) ;;
+            before-rest) tests=(Tray Work Group Edit Questions) ;;
+          esac
+          only=()
+          for test in "${tests[@]}"; do
+            only+=("-only-testing:RhoUITests/Capture/test${test}$size")
+            if [[ $model != iPhone-17 && ( $test == Command || $test == Tray ) ]]; then
+              only+=("-only-testing:RhoUITests/Capture/test${test}AX5")
+            fi
+          done
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance "$appearance"
+          xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 --dataNetwork wifi
+          products=$build/Build/Products/Debug-iphonesimulator
+          runner=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$products/RhoUITests-Runner.app/Info.plist")
+          xcrun simctl spawn "$device" defaults write "$runner" XCUIApplicationStateTimeout -float 180
+          result=$root/$phase-$model.xcresult
+          rc=0
+          xcodebuild test-without-building "${args[@]}" -destination "platform=iOS Simulator,id=$device" \
+            -resultBundlePath "$result" -parallel-testing-enabled NO -test-timeouts-enabled YES "${only[@]}" | xcbeautify || rc=$?
+          xcrun simctl shutdown "$device" || echo "::warning::Simulator did not shut down"
+          exported=$root/$phase-$model-attachments
+          xcrun xcresulttool export attachments --path "$result" --output-path "$exported" || rc=$?
+          python3 - "$exported" "$RUNNER_TEMP/shots/$phase/$model-$appearance" "${only[@]}" <<'PYTHON'
+          import json, re, sys
+          from pathlib import Path
+          source, dest = map(Path, sys.argv[1:3])
+          dest.mkdir(parents=True)
+          failed = False
+          for test in json.loads((source/'manifest.json').read_text()):
+              for attachment in test['attachments']:
+                  name = attachment.get('suggestedHumanReadableName') or ''
+                  match = re.match(r'^(rho-[a-z0-9-]+-(?:large|AX2|AX5)-[a-z0-9-]+)\.png', name)
+                  if match:
+                      try:
+                          data = (source/attachment['exportedFileName']).read_bytes()
+                          if not data.startswith(b'\x89PNG\r\n\x1a\n'):
+                              raise ValueError('not PNG')
+                          (dest/(match[1]+'.png')).write_bytes(data)
+                      except (KeyError, OSError, ValueError) as error:
+                          print(f'::error::{name}: {error}')
+                          failed = True
+          required = {
+              'Command': ('04-session-command-notice', 'initial open end refolded'),
+              'Tray': ('04-session-attachments', 'mixed keyboard partial-scroll picture-only retained continued'),
+              'Work': ('04-session-worked', 'visible'),
+              'Group': ('04-session-steps', 'visible command'),
+              'Edit': ('04-session-step', 'visible'),
+              'Questions': ('06-questions-multi', 'initial go custom'),
+              'Sending': ('06-questions-sending', 'initial'),
+          }
+          for selection in sys.argv[3:]:
+              test, size = re.search(r'/test([A-Za-z]+?)(Default|AX2|AX5)$', selection).groups()
+              fixture, states = required[test]
+              for state in states.split():
+                  name = f"rho-{fixture}-{'large' if size == 'Default' else size}-{state}.png"
+                  if not (dest/name).exists():
+                      print(f'::error::Missing {name}')
+                      failed = True
+          if failed:
+              raise SystemExit('Incomplete export of named evidence PNGs')
+          PYTHON
+          exit "$rc"
+          END
+      - uses: actions/checkout@v7
+        with:
+          ref: 2404193289bdba2f261d32c962a070ae77e4caab
+          path: after
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          working_directory: after
+          install_args: rust
+          cache: false
+      - name: Build after
+        run: bash "$RUNNER_TEMP/run.sh" after build 2404193289bdba2f261d32c962a070ae77e4caab 0b0de4dc2f58d28dbde2d870fd696659b04f54a1
+      - name: Capture priority on iPhone-17
+        continue-on-error: true
+        id: priority-iPhone-17
+        run: bash "$RUNNER_TEMP/run.sh" after priority iPhone-17
+      - uses: actions/upload-artifact@v7
+        id: upload-priority-iPhone-17
+        continue-on-error: true
+        with:
+          name: priority-2404193289bdba2f261d32c962a070ae77e4caab-ios26.5-iPhone-17-dark
+          path: ${{ runner.temp }}/shots/priority/iPhone-17-dark/*.png
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - name: Capture priority on iPhone-SE-3rd-generation
+        continue-on-error: true
+        id: priority-iPhone-SE-3rd-generation
+        run: bash "$RUNNER_TEMP/run.sh" after priority iPhone-SE-3rd-generation
+      - uses: actions/upload-artifact@v7
+        id: upload-priority-iPhone-SE-3rd-generation
+        continue-on-error: true
+        with:
+          name: priority-2404193289bdba2f261d32c962a070ae77e4caab-ios26.5-iPhone-SE-3rd-generation-light
+          path: ${{ runner.temp }}/shots/priority/iPhone-SE-3rd-generation-light/*.png
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - name: Capture rest on iPhone-17
+        continue-on-error: true
+        id: rest-iPhone-17
+        run: bash "$RUNNER_TEMP/run.sh" after rest iPhone-17
+      - uses: actions/upload-artifact@v7
+        id: upload-rest-iPhone-17
+        continue-on-error: true
+        with:
+          name: rest-2404193289bdba2f261d32c962a070ae77e4caab-ios26.5-iPhone-17-dark
+          path: ${{ runner.temp }}/shots/rest/iPhone-17-dark/*.png
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - name: Capture rest on iPhone-SE-3rd-generation
+        continue-on-error: true
+        id: rest-iPhone-SE-3rd-generation
+        run: bash "$RUNNER_TEMP/run.sh" after rest iPhone-SE-3rd-generation
+      - uses: actions/upload-artifact@v7
+        id: upload-rest-iPhone-SE-3rd-generation
+        continue-on-error: true
+        with:
+          name: rest-2404193289bdba2f261d32c962a070ae77e4caab-ios26.5-iPhone-SE-3rd-generation-light
+          path: ${{ runner.temp }}/shots/rest/iPhone-SE-3rd-generation-light/*.png
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/checkout@v7
+        with:
+          ref: 2c16a1c042526d7c87f562b05e423c646ba1ddc3
+          path: command
+          persist-credentials: false
+      - name: Build command
+        run: bash "$RUNNER_TEMP/run.sh" command build 2c16a1c042526d7c87f562b05e423c646ba1ddc3 8eebe3dcc9e5eb2766bfff3e876a22019cf86e69
+      - name: Capture before-command on iPhone-17
+        continue-on-error: true
+        id: before-command-iPhone-17
+        run: bash "$RUNNER_TEMP/run.sh" command before-command iPhone-17
+      - uses: actions/upload-artifact@v7
+        id: upload-before-command-iPhone-17
+        continue-on-error: true
+        with:
+          name: before-command-2c16a1c042526d7c87f562b05e423c646ba1ddc3-ios26.5-iPhone-17-dark
+          path: ${{ runner.temp }}/shots/before-command/iPhone-17-dark/*.png
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - name: Capture before-command on iPhone-SE-3rd-generation
+        continue-on-error: true
+        id: before-command-iPhone-SE-3rd-generation
+        run: bash "$RUNNER_TEMP/run.sh" command before-command iPhone-SE-3rd-generation
+      - uses: actions/upload-artifact@v7
+        id: upload-before-command-iPhone-SE-3rd-generation
+        continue-on-error: true
+        with:
+          name: before-command-2c16a1c042526d7c87f562b05e423c646ba1ddc3-ios26.5-iPhone-SE-3rd-generation-light
+          path: ${{ runner.temp }}/shots/before-command/iPhone-SE-3rd-generation-light/*.png
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/checkout@v7
+        with:
+          ref: 08d9f2aa64b013eb7585c8a1b7fd65bb99fa4b57
+          path: baseline
+          persist-credentials: false
+      - name: Build baseline
+        run: bash "$RUNNER_TEMP/run.sh" baseline build 08d9f2aa64b013eb7585c8a1b7fd65bb99fa4b57 4272db930c6cd30f5d4439f1452f3773dafed62e
+      - name: Capture before-rest on iPhone-17
+        continue-on-error: true
+        id: before-rest-iPhone-17
+        run: bash "$RUNNER_TEMP/run.sh" baseline before-rest iPhone-17
+      - uses: actions/upload-artifact@v7
+        id: upload-before-rest-iPhone-17
+        continue-on-error: true
+        with:
+          name: before-rest-08d9f2aa64b013eb7585c8a1b7fd65bb99fa4b57-ios26.5-iPhone-17-dark
+          path: ${{ runner.temp }}/shots/before-rest/iPhone-17-dark/*.png
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - name: Capture before-rest on iPhone-SE-3rd-generation
+        continue-on-error: true
+        id: before-rest-iPhone-SE-3rd-generation
+        run: bash "$RUNNER_TEMP/run.sh" baseline before-rest iPhone-SE-3rd-generation
+      - uses: actions/upload-artifact@v7
+        id: upload-before-rest-iPhone-SE-3rd-generation
+        continue-on-error: true
+        with:
+          name: before-rest-08d9f2aa64b013eb7585c8a1b7fd65bb99fa4b57-ios26.5-iPhone-SE-3rd-generation-light
+          path: ${{ runner.temp }}/shots/before-rest/iPhone-SE-3rd-generation-light/*.png
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - name: Report incomplete captures
+        if: contains(steps.*.outcome, 'failure')
+        run: exit 1
