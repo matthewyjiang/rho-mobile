@@ -964,20 +964,20 @@ pub(crate) fn index(n: usize) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{without_routing, NoticeLine, NoticeTone, NotificationSubject, SessionId, Urgency};
+    use super::{without_routing, NoticeLine, NoticeTone, NotificationSubject, Urgency};
 
     #[test]
     fn only_a_process_subject_marks_a_command() {
         let text = "Completed · set -e;\nprint tally";
         let line = |subject| NoticeLine::new(text, Urgency::Notable, NoticeTone::Success, subject);
         let process = NotificationSubject::Process { id: "p".to_owned() };
-        let session = NotificationSubject::Session {
-            id: SessionId::new("s"),
+        let workflow = NotificationSubject::Workflow {
+            run: "w".to_owned(),
         };
         let command = line(Some(&process));
         assert!(command.is_process);
         assert_eq!(command.text, text);
-        assert!(!line(Some(&session)).is_process);
+        assert!(!line(Some(&workflow)).is_process);
         assert!(!line(None).is_process);
     }
 
