@@ -285,6 +285,19 @@ final class Store {
         shortAge(unixSeconds, now: now)
     }
 
+    @ObservationIgnored private var drafts: [SessionKey: SessionDraft] = [:]
+
+    func draft(for key: SessionKey, seed: Seed) -> SessionDraft {
+        if let draft = drafts[key] { return draft }
+        let draft = SessionDraft(seed: seed)
+        drafts[key] = draft
+        return draft
+    }
+
+    func isCurrent(_ draft: SessionDraft, for key: SessionKey) -> Bool {
+        drafts[key] === draft
+    }
+
     // MARK: Following sessions
 
     /// Follows the sessions `keys` names, the screens of the navigation
@@ -330,6 +343,7 @@ final class Store {
     private func unwatch(_ key: SessionKey) {
         guard client != nil else { return }
         watched.remove(key)
+        drafts[key] = nil
         timelines[key] = nil
         agents[key] = nil
         detached[key] = nil
@@ -588,6 +602,7 @@ final class Store {
         }
         let summary = MachineSummary(saved, state: .connecting)
         // Its devices are read afresh: this device may be another now.
+        drafts = drafts.filter { $0.key.machine != saved.id }
         clearPushProblems(machine: saved.id)
         devices[saved.id] = nil
         if let index = machines.firstIndex(where: { $0.id == saved.id }) {
@@ -608,6 +623,7 @@ final class Store {
         machines.removeAll { $0.id == machine }
         staleLists[machine] = nil
         devices[machine] = nil
+        drafts = drafts.filter { $0.key.machine != machine }
         clearPushProblems(machine: machine)
         timelines = timelines.filter { $0.key.machine != machine }
         detached = detached.filter { $0.key.machine != machine }

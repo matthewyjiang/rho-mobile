@@ -54,8 +54,7 @@ struct AppRoot: View {
             case let .session(key): Route.session(key)
             case .machines: Route.machines
             }
-            // A tap is a fresh navigation, not a jump back: intervening
-            // sessions keep their view-local drafts, attachments and cards.
+            // A tap pushes rather than popping intervening sessions.
             if path.last != route {
                 path.append(route)
             }
@@ -92,7 +91,7 @@ struct AppRoot: View {
     @ViewBuilder private func screen(_ route: Route, seed: Seed) -> some View {
         switch route {
         case let .session(key):
-            SessionView(key: key, seed: seed)
+            SessionView(key: key, draft: store.draft(for: key, seed: seed), seed: seed)
         case let .agents(key):
             AgentsView(key: key, seed: seed)
         case .machines: MachinesView(pairing: seed.pairing)
