@@ -22,7 +22,6 @@ final class PairingUITests: XCTestCase {
             expectConnected(app)
             XCTAssertEqual(fake.paired().map(\.platform), ["ios"], "the bridge paired this device")
 
-            app.terminate()
             relaunch(app)
             openMachine(app, "devbox")
             expectConnected(app)
@@ -33,7 +32,6 @@ final class PairingUITests: XCTestCase {
             confirm.tap()
             XCTAssertTrue(app.staticTexts["No machines"].waitForExistence(timeout: wait), "the machine is gone")
 
-            app.terminate()
             relaunch(app)
             XCTAssertTrue(app.staticTexts["No machines"].waitForExistence(timeout: wait), "and stays gone")
         }
