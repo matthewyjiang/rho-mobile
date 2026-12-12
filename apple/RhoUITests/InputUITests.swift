@@ -80,9 +80,13 @@ final class InputUITests: XCTestCase {
             XCTAssertTrue(sheet.waitForExistence(timeout: wait), "the form: \(app.debugDescription)")
             let send = sheet.buttons["Send"]
             XCTAssertFalse(send.isEnabled, "the language is required")
+            let rust = choice(app, "Rust")
+            rust.tap()
+            XCTAssertTrue(rust.isSelected)
             choice(app, "Go").tap()
-            // Tests starts picked, as the agent suggests.
+            XCTAssertFalse(rust.isSelected, "Go replaces Rust")
             choice(app, "Clippy").tap()
+            XCTAssertTrue(choice(app, "Tests").isSelected, "Clippy keeps the suggested Tests selection")
             XCTAssertTrue(send.isEnabled, "every required question answered")
             send.tap()
 
