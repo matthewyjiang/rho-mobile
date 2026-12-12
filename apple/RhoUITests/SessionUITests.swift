@@ -34,9 +34,7 @@ final class SessionUITests: XCTestCase {
     }
 
     func testLongSenderMessageFoldsAboveItsAttachments() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-mockup", "04-session-long-message"]
-        app.launch()
+        let app = launch(forgetting: false, mockup: "04-session-long-message")
 
         let chip = app.buttons["Review the mobile release candidate build"]
         let preview = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Compare the latest build")).firstMatch
