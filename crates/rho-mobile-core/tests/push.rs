@@ -305,6 +305,29 @@ fn replacing_a_pairing_unregisters_its_old_device() {
 /// skips the cleanup queue it moves the token directly from the old device.
 #[test]
 fn replacement_waits_for_the_previous_registration_of_the_same_token() {
+    overlap_registration(|_, _| {});
+}
+
+#[test]
+fn removal_does_not_let_a_new_pairing_pass_the_previous_registration() {
+    overlap_registration(|client, _| {
+        assert!(
+            client.remove_unregistering_push("devbox", pairing(client)),
+            "the original pairing is removed"
+        );
+    });
+}
+
+#[test]
+fn replacing_an_intermediate_link_keeps_the_first_registration_in_order() {
+    overlap_registration(|client, fake| {
+        client
+            .connect(&fake.machine("devbox".to_owned()))
+            .expect("the intermediate link starts");
+    });
+}
+
+fn overlap_registration(between: impl FnOnce(&Client, &FakeMachine)) {
     let (fake, reader, client) = paired_phone();
     block_on(async {
         let mut old = std::pin::pin!(register(&client, PushEnvironment::Production));
@@ -322,6 +345,7 @@ fn replacement_waits_for_the_previous_registration_of_the_same_token() {
             }
         })
         .await;
+        between(&client, &fake);
         replace_phone(&client, &fake).await;
         let mut new = std::pin::pin!(register(&client, PushEnvironment::Production));
         assert!(
@@ -371,10 +395,11 @@ async fn replace_phone(client: &Client, fake: &FakeMachine) {
             token: replacement.token,
         })
         .expect("a valid replacement");
+    let current = pairing(client);
     within("the replacement connects", async {
         loop {
-            if let ClientEvent::Connection { state, .. } = client.next_event().await {
-                if state == ConnectionState::Connected {
+            if let ClientEvent::Connection { state, pairing, .. } = client.next_event().await {
+                if pairing == current && state == ConnectionState::Connected {
                     break;
                 }
             }

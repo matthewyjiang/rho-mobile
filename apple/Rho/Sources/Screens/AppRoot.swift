@@ -44,6 +44,14 @@ struct AppRoot: View {
                 path.append(route)
             }
         }
+        // A notification can put Machines above an open session. Its
+        // subscription belongs to the old pairing, not the reused ID.
+        .onChange(of: store.machinePairings) { before, after in
+            path.removeAll { route in
+                guard let id = route.seen?.machine, let old = before[id] else { return false }
+                return after[id] != old
+            }
+        }
         // A machine removed, or revoked here, takes its screens with it.
         // Keep unrelated routes in order. SwiftUI may still recreate a view
         // whose position in the stack changes.

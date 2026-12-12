@@ -88,7 +88,7 @@ final class Store {
     /// The core's pairing generation of each machine ID it connected. A
     /// stale event or completion of an old pairing fails this identity
     /// check even when a replacement reuses the ID.
-    @ObservationIgnored private var machinePairings: [String: UInt64] = [:]
+    private(set) var machinePairings: [String: UInt64] = [:]
     /// The machine writes under way, and whether their inputs changed
     /// meanwhile, coalesced per pairing rather than chained from their
     /// completions.
@@ -596,15 +596,6 @@ final class Store {
             machines.append(summary)
         }
         connect(Machine(id: saved.id, address: saved.address, token: paired.token), with: client)
-        // Machines can sit above a session after a notification tap. The
-        // route hasn't changed, but its new link has no subscriptions.
-        for key in watched where key.machine == saved.id {
-            timelines[key] = nil
-            detached[key] = nil
-            pictures.forget(key)
-            readAgents(key)
-            attach(key)
-        }
     }
 
     /// Forgets `machine`, its token, push key and sessions, and disconnects

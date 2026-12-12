@@ -203,6 +203,7 @@ impl Client {
             machines: Mutex::new(Machines {
                 events: Events(sender),
                 entries: BTreeMap::new(),
+                retiring: Vec::new(),
                 sessions: Sessions::default(),
                 focus: Focus::Focused,
             }),
@@ -277,10 +278,12 @@ impl Client {
             {
                 return false;
             }
-            machines.remove(machine)
+            machines
+                .remove(machine)
+                .map(|link| machines.retire_push(link))
         };
-        if let Some(link) = removed {
-            link.retire_unregistering_push(&self.inner, None);
+        if let Some((link, done)) = removed {
+            link.retire_unregistering_push(&self.inner, done);
         }
         true
     }
@@ -874,8 +877,6 @@ impl Client {
         let mut machines = lock(&self.inner.machines);
         // One step, so two connects of one ID can't both keep a machine.
         let replaced = machines.remove(id);
-        // A token belongs to its last writer on the bridge. Block the new
-        // pairing's first write until the old pairing's bounded cleanup ends.
         let mut push_writes = Arc::new(AsyncMutex::new(()));
         let retirement = replaced.and_then(|link| {
             if matches!(&link.target, DaemonTarget::Bridge(old) if old == &target) {
@@ -884,12 +885,18 @@ impl Client {
                 link.retire();
                 None
             } else {
-                let gate = Arc::clone(&push_writes)
-                    .try_lock_owned()
-                    .expect("the new pairing is not yet published");
-                Some((link, gate))
+                Some(machines.retire_push(link))
             }
         });
+        machines
+            .retiring
+            .retain(|(_, done)| done.has_changed().is_ok());
+        let predecessors = machines
+            .retiring
+            .iter()
+            .filter(|(address, _)| address == target.address())
+            .map(|(_, done)| done.clone())
+            .collect();
         let (changes, _) = watch::channel(0);
         let machine = Arc::new(MachineLink {
             id: id.to_owned(),
@@ -903,6 +910,7 @@ impl Client {
             changes,
             reads: AsyncMutex::new(()),
             push_writes,
+            predecessors,
         });
         let task = self.inner.spawn(link::drive(
             Arc::clone(&self.inner),
@@ -918,8 +926,8 @@ impl Client {
             },
         );
         drop(machines);
-        if let Some((link, gate)) = retirement {
-            link.retire_unregistering_push(&self.inner, Some(gate));
+        if let Some((link, done)) = retirement {
+            link.retire_unregistering_push(&self.inner, done);
         }
     }
 }
@@ -1009,6 +1017,9 @@ impl Events {
 struct Machines {
     events: Events,
     entries: BTreeMap<String, Entry>,
+    /// A token belongs to its last writer on the bridge. A pairing must
+    /// wait for retiring writers even if it gets a new local machine ID.
+    retiring: Vec<(BridgeAddress, watch::Receiver<()>)>,
     sessions: Sessions,
     /// Whether the app is in front ([`Client::set_focus`]).
     focus: Focus,
@@ -1028,6 +1039,14 @@ struct Entry {
 }
 
 impl Machines {
+    fn retire_push(&mut self, link: Arc<MachineLink>) -> (Arc<MachineLink>, watch::Sender<()>) {
+        let (done, wait) = watch::channel(());
+        if let DaemonTarget::Bridge(target) = &link.target {
+            self.retiring.push((target.address().clone(), wait));
+        }
+        (link, done)
+    }
+
     /// Forgets machine `id`, with its sessions, and tells the app what that
     /// changes of the list. Its link tells the app nothing more;
     /// [`MachineLink::retire`] it once this lock is released.
@@ -1465,6 +1484,7 @@ pub(crate) struct MachineLink {
     /// can't pass it on a daemon that runs one connection's requests
     /// concurrently.
     push_writes: Arc<AsyncMutex<()>>,
+    predecessors: Vec<watch::Receiver<()>>,
 }
 
 /// What a machine's connection knows, whose events go out under its lock.
@@ -1971,11 +1991,7 @@ impl MachineLink {
     /// for that write and the unregister share the first-connect transport
     /// budget: a stalled answer can't keep the old link open, which closes
     /// either way.
-    fn retire_unregistering_push(
-        self: &Arc<Self>,
-        inner: &Inner,
-        replacement: Option<tokio::sync::OwnedMutexGuard<()>>,
-    ) {
+    fn retire_unregistering_push(self: &Arc<Self>, inner: &Inner, done: watch::Sender<()>) {
         if let Some(task) = lock(&self.task).take() {
             task.abort();
         }
@@ -1990,7 +2006,7 @@ impl MachineLink {
                 };
                 let _ = tokio::time::timeout(budget, unregister).await;
                 daemon.close();
-                drop(replacement);
+                drop(done);
             });
         }
     }
@@ -1999,6 +2015,10 @@ impl MachineLink {
     /// runs concurrent requests concurrently, so only an answered earlier
     /// write orders a later one after it.
     pub(crate) async fn push_write_order(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        for mut done in self.predecessors.iter().cloned() {
+            // Retirement drops its sender after closing the old connection.
+            let _ = done.changed().await;
+        }
         self.push_writes.lock().await
     }
 

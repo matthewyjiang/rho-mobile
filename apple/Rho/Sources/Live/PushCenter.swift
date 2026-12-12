@@ -97,7 +97,6 @@ final class PushCenter {
         #endif
         let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
         await refreshPermission()
-        if granted { UIApplication.shared.registerForRemoteNotifications() }
         return granted
     }
 
@@ -119,6 +118,9 @@ final class PushCenter {
         #endif
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         setPermission(Self.permission(settings.authorizationStatus))
+        if permission == .granted, deviceToken == nil {
+            UIApplication.shared.registerForRemoteNotifications()
+        }
     }
 
     private func setPermission(_ permission: PushPermission) {
