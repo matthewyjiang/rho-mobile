@@ -54,9 +54,6 @@ final class Store {
     /// Why the last move of a session failed, in rho's words, while the
     /// app says so: the row that moved may be gone by then.
     var moveProblem: String?
-    /// Why each machine's push registration or unregistration last failed,
-    /// in rho's or the Keychain's words.
-    var pushProblems: [String: String] = [:]
     /// The push token, permission and tap routing the app delegate feeds.
     let pushCenter: PushCenter
     /// Why each machine's rows may be out of date, in rho's words, while
@@ -101,8 +98,8 @@ final class Store {
     /// permission answer that arrives after a later change is stale and
     /// must not resurrect the earlier intent.
     @ObservationIgnored private var pushChoiceGenerations: [String: UInt64] = [:]
-    /// Push failures by what failed, merged into `pushProblems` so a later
-    /// network success can't erase an unresolved write or Keychain failure.
+    /// Push failures by what failed, so a later network success can't
+    /// erase an unresolved write or Keychain failure.
     private var pushProblemSets: [String: PushProblemSet] = [:]
     /// The sessions the screens show, which the client follows.
     @ObservationIgnored private var watched: Set<SessionKey> = []
@@ -567,17 +564,15 @@ final class Store {
         var problems = pushProblemSets[machine] ?? PushProblemSet()
         problems.set(kind, problem: problem)
         pushProblemSets[machine] = problems.text == nil ? nil : problems
-        pushProblems[machine] = problems.text
     }
 
     /// The machine's own push failure, or APNs' while its choice is on.
     func pushProblem(for machine: String) -> String? {
-        pushProblems[machine] ?? (self.machine(machine)?.pushOn == true ? pushCenter.registrationProblem : nil)
+        pushProblemSets[machine]?.text ?? (self.machine(machine)?.pushOn == true ? pushCenter.registrationProblem : nil)
     }
 
     private func clearPushProblems(machine: String) {
         pushProblemSets[machine] = nil
-        pushProblems[machine] = nil
     }
 
     /// Debug builds use APNs' sandbox, TestFlight's Release builds

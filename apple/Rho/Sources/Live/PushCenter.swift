@@ -142,12 +142,9 @@ final class PushCenter {
     /// been skipped or timed out, and a notification can outlive a
     /// machine's pairing.
     func open(enc: String?, ct: String?) {
-        var userInfo: [AnyHashable: Any] = [:]
-        if let enc, let ct {
-            userInfo["rho"] = ["enc": enc, "ct": ct]
-        }
         let route = PushRouting.route(
-            userInfo: userInfo,
+            enc: enc,
+            ct: ct,
             machineKeys: PushKeychain.allKeys(),
             currentMachines: currentMachines?() ?? []
         )

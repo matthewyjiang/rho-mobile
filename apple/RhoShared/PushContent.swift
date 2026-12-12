@@ -46,12 +46,14 @@ enum PushRoute: Equatable {
 /// its key gone, and an unknown machine falls back to the machine list.
 enum PushRouting {
     static func route(
-        userInfo: [AnyHashable: Any],
+        enc: String?,
+        ct: String?,
         machineKeys: [(machine: String, key: Curve25519.KeyAgreement.PrivateKey)],
         currentMachines: Set<String>
     ) -> PushRoute {
         guard case let .opened(machine, content) = PushContentOpening.open(
-            userInfo: userInfo,
+            encText: enc,
+            ctText: ct,
             machineKeys: machineKeys
         ), currentMachines.contains(machine) else {
             return .machines
@@ -71,9 +73,21 @@ enum PushContentOpening {
         userInfo: [AnyHashable: Any],
         machineKeys: [(machine: String, key: Curve25519.KeyAgreement.PrivateKey)]
     ) -> PushOpenResult {
-        guard let rho = userInfo["rho"] as? [String: Any],
-              let encText = rho["enc"] as? String,
-              let ctText = rho["ct"] as? String,
+        let rho = userInfo["rho"] as? [String: Any]
+        return open(
+            encText: rho?["enc"] as? String,
+            ctText: rho?["ct"] as? String,
+            machineKeys: machineKeys
+        )
+    }
+
+    static func open(
+        encText: String?,
+        ctText: String?,
+        machineKeys: [(machine: String, key: Curve25519.KeyAgreement.PrivateKey)]
+    ) -> PushOpenResult {
+        guard let encText,
+              let ctText,
               let enc = base64urlDecode(encText),
               let ciphertext = base64urlDecode(ctText)
         else { return .fallback(.noSealedContent) }
