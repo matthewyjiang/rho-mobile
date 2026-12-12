@@ -46,7 +46,7 @@ struct Composer: View {
             HStack(alignment: .bottom, spacing: layout[Space.joined]) {
                 attachMenu
                 WrappingField(hint: hint, text: $text, lines: 1 ... 6, focus: focus, identifier: "Composer")
-                    .padding(.vertical, layout[ComposerLayout.cornerInset])
+                    .padding(.vertical, layout[Space.part])
                     .frame(maxWidth: .infinity, minHeight: end, alignment: .leading)
                     .contentShape(.rect)
                     .onTapGesture { focus.wrappedValue = true }
