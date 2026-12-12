@@ -118,7 +118,6 @@ final class AttachmentUITests: XCTestCase {
                 object: tile
             )
             XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: wait), .completed, "the sent image shows")
-            keep(app, "attachment-sent")
         }
     }
 

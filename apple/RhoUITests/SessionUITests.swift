@@ -121,7 +121,7 @@ final class SessionUITests: XCTestCase {
             withFakeMachine { fake in
                 let app = follow(fake, textSize: size)
                 let bar = composerBar(app)
-                let field = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
+                let field = app.textFields["Composer"]
                 let opening = "flaky"
                 compose(app, opening)
                 var sendButton = onlyAction("Send", in: bar, "\(size)")
