@@ -33,6 +33,33 @@ final class SessionUITests: XCTestCase {
         }
     }
 
+    func testLongSenderMessageFoldsAboveItsAttachments() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-mockup", "04-session-long-message"]
+        app.launch()
+
+        let chip = app.buttons["Review the mobile release candidate build"]
+        let preview = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Compare the latest build")).firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: wait))
+        XCTAssertTrue(chip.isHittable)
+        XCTAssertGreaterThanOrEqual(preview.frame.minY, chip.frame.maxY)
+        XCTAssertGreaterThanOrEqual(preview.frame.width, chip.frame.width)
+        XCTAssertTrue(app.buttons["The build is ready."].isHittable, "the next message fits below the folded paragraph")
+
+        let images = app.buttons.matching(NSPredicate(format: "label == %@", "Attached image"))
+        let paragraph = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Send the final report before lunch."))
+        XCTAssertEqual(images.count, 0)
+        preview.tap()
+        let collapse = app.buttons["Collapse message"]
+        XCTAssertTrue(collapse.waitForExistence(timeout: wait))
+        XCTAssertFalse(preview.exists)
+        XCTAssertEqual(images.count, 2)
+        XCTAssertEqual(paragraph.count, 1)
+        collapse.tap()
+        XCTAssertTrue(preview.waitForExistence(timeout: wait))
+        XCTAssertEqual(images.count, 0)
+    }
+
     /// A prompt another session sent is a rail row with its sender's chip,
     /// not the person's bubble. The row opens the whole message; the chip
     /// opens the sender, while a prompt typed here still draws as a bubble.
