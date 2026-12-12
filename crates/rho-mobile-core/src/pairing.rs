@@ -114,7 +114,11 @@ impl From<PairError> for PairFailure {
 ///
 /// Why it paired nothing, as [`PairFailure`] says.
 #[uniffi::export]
-pub async fn pair(paste: String, device_name: String) -> Result<PairedMachine, PairFailure> {
+pub async fn pair(
+    paste: String,
+    device_name: String,
+    client_id: String,
+) -> Result<PairedMachine, PairFailure> {
     let (address, name, token) = match BridgePaste::read(paste.trim())? {
         BridgePaste::Pairing {
             address,
@@ -127,7 +131,11 @@ pub async fn pair(paste: String, device_name: String) -> Result<PairedMachine, P
             name,
         } => {
             let route = BridgeRoute::new(address.clone());
-            let token = rho_ui_core::redeem(route, code, device_name).await?;
+            let client =
+                rho_ui_core::DeviceClientId::new(client_id).map_err(|_| PairFailure::Failed {
+                    message: "Invalid device identifier".to_owned(),
+                })?;
+            let token = rho_ui_core::redeem(route, code, device_name, client).await?;
             (address, name, token)
         }
         BridgePaste::Token(_) => return Err(PairFailure::TokenAlone),

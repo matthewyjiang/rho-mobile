@@ -346,7 +346,9 @@ final class Store {
         }
         let paired: PairedMachine
         do {
-            paired = try await RhoMobileCore.pair(paste: pairing, deviceName: deviceName)
+            paired = try await RhoMobileCore.pair(
+                paste: pairing, deviceName: deviceName, clientId: PairingIdentity.clientId()
+            )
         } catch let failure as PairFailure {
             throw .refused(failure)
         } catch {

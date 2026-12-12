@@ -106,7 +106,11 @@ fn a_device_registers_for_push_where_its_machine_sends_it() {
     let desktop = connected(&fake.machine("devbox".to_owned()));
     let paired = block_on(within(
         "the redeem",
-        pair(fake.pairing_code("devbox"), "iPhone".to_owned()),
+        pair(
+            fake.pairing_code("devbox"),
+            "iPhone".to_owned(),
+            "phone".to_owned(),
+        ),
     ))
     .expect("the code pairs");
     let phone = connected(&Machine {

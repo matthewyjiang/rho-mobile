@@ -83,8 +83,12 @@ fn machine_of(paired: &PairedMachine) -> Machine {
 fn a_code_pairs_this_device_with_a_token_of_its_own() {
     let fake = FakeMachine::start();
     let started_with = fake.machine("devbox".to_owned());
-    let paired =
-        block_on(pair(fake.pairing_code("devbox"), DEVICE.to_owned())).expect("the code pairs");
+    let paired = block_on(pair(
+        fake.pairing_code("devbox"),
+        DEVICE.to_owned(),
+        "phone".to_owned(),
+    ))
+    .expect("the code pairs");
     assert_eq!(paired.name, "devbox");
     assert_eq!(paired.address, started_with.address);
     assert!(paired.token.starts_with("rho_daemon_"), "a bridge's token");
@@ -108,6 +112,7 @@ fn a_version_1_string_carries_its_token() {
     let paired = block_on(pair(
         format!(" {}\n", fake.pairing("devbox")),
         DEVICE.to_owned(),
+        String::new(),
     ))
     .expect("the string pairs");
     let started_with = fake.machine("devbox".to_owned());
@@ -124,7 +129,12 @@ fn a_version_1_string_carries_its_token() {
 #[test]
 fn a_machine_without_a_name_goes_by_its_host() {
     let fake = FakeMachine::start();
-    let paired = block_on(pair(fake.pairing(""), DEVICE.to_owned())).expect("the string pairs");
+    let paired = block_on(pair(
+        fake.pairing(""),
+        DEVICE.to_owned(),
+        "phone".to_owned(),
+    ))
+    .expect("the string pairs");
     assert_eq!(paired.name, "127.0.0.1");
 }
 
@@ -134,13 +144,13 @@ fn a_machine_without_a_name_goes_by_its_host() {
 fn a_code_pairs_once_and_not_once_expired() {
     let fake = FakeMachine::start();
     let paste = fake.pairing_code("devbox");
-    block_on(pair(paste.clone(), DEVICE.to_owned())).expect("the code pairs");
-    let used = block_on(pair(paste, DEVICE.to_owned()));
+    block_on(pair(paste.clone(), DEVICE.to_owned(), "phone".to_owned())).expect("the code pairs");
+    let used = block_on(pair(paste, DEVICE.to_owned(), "phone".to_owned()));
     assert_eq!(used, Err(PairFailure::Used));
 
     let paste = fake.pairing_code("devbox");
     fake.expire_codes();
-    let expired = block_on(pair(paste.clone(), DEVICE.to_owned()));
+    let expired = block_on(pair(paste.clone(), DEVICE.to_owned(), "phone".to_owned()));
     assert_eq!(expired, Err(PairFailure::Expired));
     assert_eq!(fake.paired().len(), 1, "one device paired");
     let code = code_of(&paste);
@@ -160,7 +170,7 @@ fn a_bridge_before_3_12_is_too_old_to_pair_by_code() {
     bridge.as_before_3_12();
     let paste = bridge.pairing_code(&bridge.address().to_string(), "devbox");
     assert_eq!(
-        block_on(pair(paste, DEVICE.to_owned())),
+        block_on(pair(paste, DEVICE.to_owned(), "phone".to_owned())),
         Err(PairFailure::TooOld)
     );
 }
@@ -174,7 +184,7 @@ fn a_code_crosses_the_network_as_a_token_does() {
     let bridge = FakeBridge::start(daemon.socket(), &format!("rho_daemon_{}", "0a".repeat(32)));
     let lan = bridge.pairing_code("ws://192.168.1.20:8767/ws", "home");
     assert_eq!(
-        block_on(pair(lan, DEVICE.to_owned())),
+        block_on(pair(lan, DEVICE.to_owned(), "phone".to_owned())),
         Err(PairFailure::Refused {
             refusal: BridgeRefusal::Untrusted {
                 host: "192.168.1.20".to_owned(),
@@ -184,7 +194,7 @@ fn a_code_crosses_the_network_as_a_token_does() {
     );
 
     let closed = bridge.pairing_code(&closed_address(), "gone");
-    let failed = block_on(pair(closed.clone(), DEVICE.to_owned()));
+    let failed = block_on(pair(closed.clone(), DEVICE.to_owned(), "phone".to_owned()));
     let Err(PairFailure::Failed { message }) = &failed else {
         panic!("an unreachable bridge fails: {failed:?}");
     };
@@ -213,7 +223,7 @@ fn what_isnt_a_pairing_string_says_why() {
         ("a token alone", token, PairFailure::TokenAlone),
     ] {
         assert_eq!(
-            block_on(pair(text, DEVICE.to_owned())),
+            block_on(pair(text, DEVICE.to_owned(), "phone".to_owned())),
             Err(failure),
             "{what}"
         );

@@ -47,9 +47,9 @@ pub use rho_ui_core::{
     ToolFact, ToolKind, Urgency,
 };
 pub use session_list::{
-    AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart, Heard, ListFold, ListItem,
-    ListLine, ListRow, ListSection, ListToggle, Mark, MarkKind, SectionHeader, SessionListing,
-    SessionMove, SessionOrigin, Snooze,
+    AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart, Heard, InboxActivity, ListFold,
+    ListItem, ListLine, ListRow, ListSection, ListToggle, Mark, MarkKind, SectionHeader,
+    SessionListing, SessionMove, SessionOrigin, Snooze,
 };
 pub use snapshot::{
     InputForm, InputOption, InputPrompt, OptionKind, QuestionOption, QuestionPrompt, TextBox,

@@ -1,13 +1,7 @@
 import RhoMobileCore
 import SwiftUI
 
-/// Every machine's sessions, as rho-ui's sidebar lays them out
-/// (rho-ui-core's `SessionList`, through `ClientEvent.sessionsChanged`):
-/// the leads first, each a card of its own with the requests under it
-/// that wait on the person and its workstreams; then the person's own
-/// sessions, with those each started under its fold; then the Snoozed and
-/// Settled shelves, folded. The machine filter and the search narrow it in
-/// the core.
+/// The shared inbox, filtered and ranked by rho-ui-core.
 struct SessionListView: View {
     @Environment(Store.self) private var store
 
@@ -20,7 +14,6 @@ struct SessionListView: View {
     @State var starting: StartView.Setup?
     /// Opens a screen on the stack, as the session a start started.
     var open: (Route) -> Void = { _ in }
-    @ScaledLayout private var layout
 
     var body: some View {
         Group {
@@ -114,54 +107,46 @@ struct SessionListView: View {
 
     @ViewBuilder private func line(_ item: ListItem, in listing: SessionListing) -> some View {
         switch item {
-        case let .lead(ix), let .session(ix):
+        case let .lead(ix, activity):
+            inboxRow(listing.row(ix), activity: activity, in: listing)
+        case let .session(ix, activity):
+            inboxRow(listing.row(ix), activity: activity, in: listing)
+        case let .shelved(ix):
             let row = listing.row(ix)
-            rowLink(row) {
-                SessionRowView(row: row, machine: machineLabel(row), clock: store.clock)
-            }
-            .sessionMoves(row)
-        case let .ask(ix, _, question):
-            let row = listing.row(ix)
-            rowLink(row) {
-                AskRowView(question: question, asker: row)
-            }
-        case let .stream(ix, kind, mark):
-            let row = listing.row(ix)
-            rowLink(row) {
-                StreamRowView(row: row, kind: kind, mark: mark)
-            }
-            .sessionMoves(row)
-        case let .leadDone(count, fold, toggle):
-            FoldLine(fold: fold, toggle: { store.toggle(toggle) }) {
-                Text("\(count) done")
-            }
-        case let .fold(agents, waiting, done, working, fold, toggle):
-            FoldLine(fold: fold, toggle: { store.toggle(toggle) }) {
-                Text(agents == 1 ? "1 agent" : "\(agents) agents")
-                Tally(waiting: waiting, done: done, working: working)
-            }
-        case let .settled(count, fold, toggle):
-            FoldLine(fold: fold, toggle: { store.toggle(toggle) }) {
-                Text("\(count) settled")
-            }
-        case let .child(ix):
-            let row = listing.row(ix)
-            rowLink(row) {
-                LineRowView(row: row, clock: store.clock, muted: row.away)
-                    .padding(.leading, layout[Row.nestedIndent])
-            }
-            .sessionMoves(row)
-        case let .shelved(ix, nested):
-            let row = listing.row(ix)
-            rowLink(row) {
-                LineRowView(row: row, clock: store.clock, muted: false)
-                    .padding(.leading, nested ? layout[Row.nestedIndent] : Space.joined.points)
-            }
-            .sessionMoves(row)
+            rowLink(row) { LineRowView(row: row, clock: store.clock, muted: false) }
+                .sessionMoves(row)
         case let .more(count, toggle):
             Button("Show \(count) more") { store.toggle(toggle) }
                 .frame(minHeight: Control.hitArea.points)
         }
+    }
+
+    private func inboxRow(_ row: ListRow, activity: InboxActivity?, in listing: SessionListing) -> some View {
+        VStack(alignment: .leading, spacing: Space.joined.points) {
+            rowLink(row) {
+                SessionRowView(row: row, machine: machineLabel(row), clock: store.clock)
+            }
+            if let activity, let detail = activity.detail {
+                let requester = activity.onlyRequest.map { listing.row($0) }
+                Button {
+                    if let requester, !requester.heardOnly {
+                        open(.session(requester.key))
+                    } else {
+                        open(.agents(row.key))
+                    }
+                } label: {
+                    Label(detail.text, systemImage: detail.kind.symbol)
+                        .font(.subheadline)
+                        .foregroundStyle(detail.kind.color)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, minHeight: Control.hitArea.points, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .sessionMoves(row)
     }
 
     /// `row`'s content, opening its session unless only a machine the app
@@ -170,9 +155,12 @@ struct SessionListView: View {
         if row.heardOnly {
             content()
         } else {
-            NavigationLink(value: Route.session(row.key)) {
+            Button { open(.session(row.key)) } label: {
                 content()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
         }
     }
 

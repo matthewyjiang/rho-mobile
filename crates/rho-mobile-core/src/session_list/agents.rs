@@ -150,7 +150,7 @@ pub(super) fn agents<'a>(
     id: &SessionKey,
 ) -> Option<AgentsListing> {
     let session = list.row(id)?;
-    let mut agents: Vec<&Row> = list.children_of(id).collect();
+    let mut agents: Vec<&Row> = list.agents_of(id).collect();
     let children = agents.len();
     if session.kind != Kind::Lead && children == 0 {
         return None;

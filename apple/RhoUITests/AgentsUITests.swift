@@ -12,9 +12,33 @@ final class AgentsUITests: XCTestCase {
         executionTimeAllowance = 180
     }
 
+    func testSeveralRequestersOpenAgentsDirectly() {
+        withFakeMachine { fake in
+            fake.saveLead(id: "lead", title: "Ship the phone")
+            for id in ["one", "two"] {
+                fake.startSession(parent: "lead", id: id, title: "Worker \(id)", agent: "pr-worker")
+                fake.ask(id: id, question: "Ready for \(id)?")
+            }
+            let app = launch(forgetting: true)
+            pair(app, fake.pairing(name: "devbox"))
+            pairingClosed(app)
+            let activity = app.buttons.matching(NSPredicate(format: "label CONTAINS '2 need you'")).firstMatch
+            XCTAssertTrue(activity.waitForExistence(timeout: wait))
+            activity.tap()
+            XCTAssertTrue(app.navigationBars["Agents"].waitForExistence(timeout: wait))
+            for id in ["one", "two"] {
+                let ask = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Ready for \(id)?")).firstMatch
+                XCTAssertTrue(ask.waitForExistence(timeout: wait))
+            }
+            app.navigationBars["Agents"].buttons.element(boundBy: 0).tap()
+            XCTAssertTrue(activity.waitForExistence(timeout: wait))
+            eventually("leaving Agents lets the lead go") { fake.followers(session: "lead") == 0 }
+        }
+    }
+
     /// A lead started an orchestrator, which started two workers, and one
     /// of them asks the person something. The orchestrator, opened from
-    /// the lead's card, offers its agents: the asking worker needs you, the
+    /// the lead’s Agents screen, offers its agents: the asking worker needs you, the
     /// other is finished, folded. Opening the fold and tapping that worker
     /// opens its session, which the app then follows, the orchestrator
     /// still followed under it; going back lets the worker go.
@@ -32,6 +56,11 @@ final class AgentsUITests: XCTestCase {
             let row = { (text: String) in
                 app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
             }
+            let lead = row("Ship the phone")
+            XCTAssertTrue(lead.waitForExistence(timeout: wait))
+            lead.tap()
+            XCTAssertTrue(app.buttons["Agents"].waitForExistence(timeout: wait))
+            app.buttons["Agents"].tap()
             let stream = row("Wire the list")
             XCTAssertTrue(stream.waitForExistence(timeout: wait), "the workstream is listed: \(app.debugDescription)")
             stream.tap()
