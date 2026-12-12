@@ -91,7 +91,9 @@ final class PushUITests: XCTestCase {
         XCTAssertTrue(composer.waitForExistence(timeout: wait), "back at laptop")
         XCTAssertEqual(composer.value as? String, "laptop draft")
         XCTAssertTrue(removeImage.exists, "the image stayed with the shifted draft")
-        app.buttons["Send"].tap()
+        let send = app.buttons["Send"]
+        XCTAssertTrue(send.wait(for: \.isHittable, toEqual: true, timeout: wait), "the draft can be sent")
+        send.tap()
         eventually("laptop got the draft") { second.prompts(session: "s1") == 1 }
         XCTAssertTrue(app.staticTexts["laptop draft"].waitForExistence(timeout: wait), "the sent text")
         XCTAssertTrue(app.buttons["Attached image"].waitForExistence(timeout: wait), "the sent attachment")
