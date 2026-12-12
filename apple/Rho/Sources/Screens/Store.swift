@@ -25,7 +25,7 @@ struct MachineSummary: Identifiable, Hashable {
     var canPush: Bool
     /// The saved switch, independent of system permission.
     var pushOn: Bool = false
-    var pushRegistered = false
+    var pushRecord = PushRecord()
     /// Whether its daemon takes attachments in a steer.
     var steersWithAttachments = false
 }
@@ -251,11 +251,10 @@ final class Store {
         let machine = Machine(id: saved.id, address: saved.address, token: token)
         machinePairings[machine.id] = nil
         do {
-            if saved.pushRegistered {
-                try client.connectWithRegisteredPush(machine: machine)
-            } else {
-                try client.connect(machine: machine)
-            }
+            try client.connectWithPush(
+                machine: machine,
+                ownership: PushOwnership(redeemed: saved.pushRecord.redeemed, cleanupDue: saved.pushRecord.cleanupDue)
+            )
             machinePairings[machine.id] = client.machinePairing(id: machine.id)
         } catch {
             if let index = machines.firstIndex(where: { $0.id == machine.id }) {
@@ -447,7 +446,7 @@ final class Store {
     private func persistPush(_ on: Bool, machine: String) -> Bool {
         do {
             guard let summary = self.machine(machine) else { return false }
-            try MachineBook.setPush(on, registered: summary.pushRegistered, machine: machine)
+            try MachineBook.setPush(on, record: summary.pushRecord, machine: machine)
             setPushProblem(.registrationReceipt, machine: machine, problem: nil)
             setPushProblem(.persistence, machine: machine, problem: nil)
             return true
@@ -466,7 +465,7 @@ final class Store {
         guard currentPairing(pairing, machine: machine),
               let index = machines.firstIndex(where: { $0.id == machine })
         else { return }
-        machines[index].pushRegistered = false
+        machines[index].pushRecord.receipt = .idle
         if persistPush(false, machine: machine) {
             machines[index].pushOn = false
         }
@@ -496,17 +495,16 @@ final class Store {
     private func reconcilePush(machine: String) {
         guard client != nil,
               let pairing = machinePairings[machine],
-              let summary = self.machine(machine)
+              self.machine(machine) != nil
         else { return }
         let operation = PushOperationKey(machine: machine, pairing: pairing)
         guard !pushInFlight.contains(operation) else {
             pushAgain.insert(operation)
             return
         }
-        guard let action = pushAction(for: summary) else { return }
         pushInFlight.insert(operation)
         Task {
-            await performPush(action, operation: operation)
+            await performPush(operation)
             pushInFlight.remove(operation)
             if pushAgain.remove(operation) != nil {
                 reconcilePush(machine: machine)
@@ -533,12 +531,27 @@ final class Store {
         }
     }
 
-    private func performPush(_ action: PushAction, operation: PushOperationKey) async {
-        guard let client else { return }
+    private func performPush(_ operation: PushOperationKey) async {
+        guard let client, currentPairing(operation.pairing, machine: operation.machine),
+              let index = machines.firstIndex(where: { $0.id == operation.machine }) else { return }
+        guard let action = pushAction(for: machines[index]) else { return }
+        var record = machines[index].pushRecord
         do {
             let registered: Bool
             switch action {
             case let .register(token, key):
+                // A lost reply must not strand a registration. Only a redeemed
+                // token is ours to clean up without an acknowledgement.
+                if record.redeemed && record.receipt == .idle {
+                    record.receipt = .attempted
+                    do {
+                        try MachineBook.recordRegistration(record, machine: operation.machine)
+                        machines[index].pushRecord = record
+                    } catch {
+                        setPushProblem(.registrationReceipt, machine: operation.machine, problem: words(of: error))
+                        return
+                    }
+                }
                 registered = true
                 _ = try await client.registerPush(
                     machine: operation.machine,
@@ -556,9 +569,10 @@ final class Store {
                 setPushProblem(.network, machine: operation.machine, problem: nil)
                 // A later choice write must carry this receipt even if the
                 // file refuses it now and the device goes offline.
-                machines[index].pushRegistered = registered
+                record.receipt = registered ? .registered : .idle
+                machines[index].pushRecord = record
                 do {
-                    try MachineBook.recordRegistration(registered, machine: operation.machine)
+                    try MachineBook.recordRegistration(record, machine: operation.machine)
                     setPushProblem(.registrationReceipt, machine: operation.machine, problem: nil)
                 } catch {
                     setPushProblem(.registrationReceipt, machine: operation.machine, problem: words(of: error))
@@ -622,7 +636,7 @@ final class Store {
         }
         let saved: SavedMachine
         do {
-            saved = try MachineBook.keep(paired) { id in self.machine(id)?.pushRegistered }
+            saved = try MachineBook.keep(paired) { id in self.machine(id)?.pushRecord }
         } catch {
             throw .notKept(error.localizedDescription)
         }
@@ -933,6 +947,6 @@ extension MachineSummary {
     /// A machine the app keeps, in `state`. Whether its daemon sends push
     /// is unknown until its first hello.
     init(_ saved: SavedMachine, state: ConnectionState) {
-        self.init(id: saved.id, label: saved.label, address: saved.address, state: state, canPush: false, pushOn: saved.pushOn, pushRegistered: saved.pushRegistered)
+        self.init(id: saved.id, label: saved.label, address: saved.address, state: state, canPush: false, pushOn: saved.pushOn, pushRecord: saved.pushRecord)
     }
 }

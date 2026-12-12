@@ -92,7 +92,7 @@ struct MachineView: View {
                 Section {
                     LabeledContent("Address", value: machine.address)
                         #if DEBUG && targetEnvironment(simulator)
-                        .accessibilityIdentifier(machine.pushRegistered && store.pushProblem(for: id) == nil
+                        .accessibilityIdentifier(machine.pushRecord.receipt == .registered && store.pushProblem(for: id) == nil
                             ? "push-recorded" : "machine-address")
                         #endif
                     LabeledContent("Status") {

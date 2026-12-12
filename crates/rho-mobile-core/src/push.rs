@@ -7,10 +7,7 @@
 
 use rho_ui_core::{DevicePushRegisterParams, DevicePushRegisterResponse, PushError};
 
-use crate::{
-    client::{Client, PushOwnership},
-    event::ClientError,
-};
+use crate::{client::Client, event::ClientError};
 
 /// Which of the push service's environments a token is for: APNs' sandbox
 /// for development builds, production for the builds testers and the App
@@ -112,14 +109,17 @@ impl Client {
                 machine: machine.to_owned(),
             });
         }
+        if ownership.redeemed {
+            ownership.cleanup_due = true;
+        }
         let registered = daemon.register_push(&registration).await?;
-        *ownership = PushOwnership::Registered;
+        ownership.cleanup_due = true;
         Ok(PushRegistration::of(registered))
     }
 
     /// Stops pairing `pairing` of `machine`'s push notifications to the
-    /// device the app runs on. Without a confirmed registration by this
-    /// installation, no request is sent (a v1 paste can be shared).
+    /// device the app runs on. Without a registration attempt by this
+    /// installation (confirmed for a shared token), no request is sent.
     /// Returns whether it was registered: `false`
     /// is no error, so an unregister may be sent again. A suspend waits
     /// for it to be answered. A pairing removed or replaced meanwhile
@@ -136,11 +136,11 @@ impl Client {
                 machine: machine.to_owned(),
             });
         }
-        if *ownership == PushOwnership::Idle {
+        if !ownership.cleanup_due {
             return Ok(false);
         }
         let removed = daemon.unregister_push().await?;
-        *ownership = PushOwnership::Idle;
+        ownership.cleanup_due = false;
         Ok(removed)
     }
 }

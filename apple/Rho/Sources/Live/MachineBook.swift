@@ -1,6 +1,27 @@
+import CryptoKit
 import Foundation
 import OSLog
 import RhoMobileCore
+
+/// Bound to the token, not the reusable machine ID. A crash can leave a
+/// replacement token in Keychain before the machines file has caught up.
+struct PushRecord: Codable, Hashable {
+    enum Receipt: String, Codable { case idle, attempted, registered }
+    private let fingerprint: Data?
+    let redeemed: Bool
+    var receipt: Receipt = .idle
+
+    init(token: String? = nil, redeemed: Bool = false) {
+        fingerprint = token.map { Data(SHA256.hash(data: Data($0.utf8))) }
+        self.redeemed = redeemed
+    }
+
+    func matches(_ token: String) -> Bool {
+        fingerprint == Data(SHA256.hash(data: Data(token.utf8)))
+    }
+
+    var cleanupDue: Bool { receipt == .registered || (redeemed && receipt == .attempted) }
+}
 
 /// A paired machine as the app keeps it: everything but its token, which
 /// the Keychain keeps under `id` (`TokenKeychain`).
@@ -14,12 +35,10 @@ struct SavedMachine: Codable, Hashable {
     /// Whether this device registers for its push notifications.
     var pushOn: Bool = false
 
-    /// Only a confirmed registration on this bridge device authorizes
-    /// cleanup after a restart. Neither a key nor the switch implies it.
-    var pushRegistered = false
+    var pushRecord = PushRecord()
 
     private enum CodingKeys: String, CodingKey {
-        case id, label, address, pushOn, pushRegistered
+        case id, label, address, pushOn, pushRecord
     }
 
     init(id: String, label: String, address: String, pushOn: Bool = false) {
@@ -36,7 +55,7 @@ struct SavedMachine: Codable, Hashable {
         label = try container.decode(String.self, forKey: .label)
         address = try container.decode(String.self, forKey: .address)
         pushOn = try container.decodeIfPresent(Bool.self, forKey: .pushOn) ?? false
-        pushRegistered = try container.decodeIfPresent(Bool.self, forKey: .pushRegistered) ?? false
+        pushRecord = try container.decodeIfPresent(PushRecord.self, forKey: .pushRecord) ?? PushRecord()
     }
 }
 
@@ -77,7 +96,9 @@ enum MachineBook {
         return machines.map { machine in
             do throws(KeychainFailure) {
                 guard let token = try TokenKeychain.token(for: machine.id) else { return (machine, .refused(.noToken)) }
-                return (machine, .kept(token))
+                var saved = machine
+                if !saved.pushRecord.matches(token) { saved.pushRecord = PushRecord(token: token) }
+                return (saved, .kept(token))
             } catch {
                 return (machine, .refused(.keychain(error.keychainError)))
             }
@@ -105,18 +126,18 @@ enum MachineBook {
         case refused(BridgeRefusal)
     }
 
-    static func recordRegistration(_ registered: Bool, machine id: String) throws {
+    static func recordRegistration(_ record: PushRecord, machine id: String) throws {
         var machines = try read() ?? []
-        guard let index = machines.firstIndex(where: { $0.id == id }),
-              machines[index].pushRegistered != registered else { return }
-        machines[index].pushRegistered = registered
+        guard let index = machines.firstIndex(where: { $0.id == id }) else { throw CocoaError(.fileNoSuchFile) }
+        guard machines[index].pushRecord != record else { return }
+        machines[index].pushRecord = record
         try write(machines)
     }
 
     /// Keeps the machine `paired` names, with its token. One paired before
     /// at the same address keeps its ID and place, and takes the new name
     /// and token.
-    static func keep(_ paired: PairedMachine, registration: (String) -> Bool?) throws -> SavedMachine {
+    static func keep(_ paired: PairedMachine, registration: (String) -> PushRecord?) throws -> SavedMachine {
         // A file that doesn't read isn't written over.
         var machines = try read() ?? []
         let index = machines.firstIndex { $0.address == paired.address }
@@ -138,8 +159,10 @@ enum MachineBook {
         )
         // One that doesn't read is as good as none.
         let before = try? TokenKeychain.token(for: machine.id)
+        machine.pushRecord = PushRecord(token: paired.token, redeemed: paired.redeemed)
         if let index, before == paired.token {
-            machine.pushRegistered = registration(id) ?? machines[index].pushRegistered
+            let existing = registration(id) ?? machines[index].pushRecord
+            if existing.matches(paired.token) { machine.pushRecord = existing }
         }
         try TokenKeychain.save(paired.token, for: machine.id)
         if let index {
@@ -184,7 +207,7 @@ enum MachineBook {
     }
 
     /// Keeps `machine`'s notification choice with it.
-    static func setPush(_ on: Bool, registered: Bool, machine id: String) throws {
+    static func setPush(_ on: Bool, record: PushRecord, machine id: String) throws {
         #if DEBUG && targetEnvironment(simulator)
         if UserDefaults.standard.bool(forKey: "fail-push-persistence") {
             throw SimulatedPersistenceFailure.simulated
@@ -193,7 +216,7 @@ enum MachineBook {
         var machines = try read() ?? []
         guard let index = machines.firstIndex(where: { $0.id == id }) else { return }
         machines[index].pushOn = on
-        machines[index].pushRegistered = registered
+        machines[index].pushRecord = record
         try write(machines)
     }
 

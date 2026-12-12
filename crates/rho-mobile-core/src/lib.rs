@@ -29,7 +29,7 @@ mod timeline;
 mod transcript;
 mod words;
 
-pub use client::{Client, Focus, InputReply, Machine, PromptKey, WriteLease};
+pub use client::{Client, Focus, InputReply, Machine, PromptKey, PushOwnership, WriteLease};
 pub use devices::{PairedDevice, PairedDevices, PairingCode};
 pub use event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume};
 pub use image::{ImageError, ImageRef};

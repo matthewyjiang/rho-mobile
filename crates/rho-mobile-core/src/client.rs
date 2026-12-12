@@ -227,16 +227,21 @@ impl Client {
     /// [`ClientError::InvalidAddress`] or [`ClientError::InvalidToken`];
     /// nothing is dialed then.
     pub fn connect(&self, machine: &Machine) -> Result<(), ClientError> {
-        self.connect_machine(machine, PushOwnership::Idle)
+        self.connect_machine(machine, PushOwnership::default())
     }
 
-    /// Restores a machine whose last confirmed push write was registration.
+    /// Restores push state for this exact bridge token. Only a one-time
+    /// redemption owns an interrupted registration before its reply.
     ///
     /// # Errors
     ///
     /// As [`Self::connect`].
-    pub fn connect_with_registered_push(&self, machine: &Machine) -> Result<(), ClientError> {
-        self.connect_machine(machine, PushOwnership::Registered)
+    pub fn connect_with_push(
+        &self,
+        machine: &Machine,
+        ownership: PushOwnership,
+    ) -> Result<(), ClientError> {
+        self.connect_machine(machine, ownership)
     }
 
     /// Which pairing of machine `id` is connected now: a fresh number each
@@ -831,7 +836,7 @@ impl Client {
     /// with a quick heartbeat.
     #[cfg(feature = "test-support")]
     pub fn connect_bridge(&self, id: &str, target: BridgeTarget) {
-        self.connect_target(id, target, PushOwnership::Idle);
+        self.connect_target(id, target, PushOwnership::default());
     }
 
     /// Changes how long a redial waits between tries, and how long a first
@@ -1508,12 +1513,14 @@ pub(crate) struct MachineLink {
     predecessors: Vec<watch::Receiver<()>>,
 }
 
-/// A reusable v1 bridge token can be shared. Only this installation's
-/// successful register makes a later unregister ours to issue.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PushOwnership {
-    Idle,
-    Registered,
+/// A reusable v1 token requires an acknowledged registration. A redeemed
+/// device is ours, but even then only an attempted write needs cleanup.
+#[derive(Debug, Default, uniffi::Record)]
+pub struct PushOwnership {
+    /// The token came from redeeming a one-time code, not a reusable paste.
+    pub redeemed: bool,
+    /// An attempted registration on a redeemed token, or a confirmed one.
+    pub cleanup_due: bool,
 }
 
 /// What a machine's connection knows, whose events go out under its lock.
@@ -2030,7 +2037,7 @@ impl MachineLink {
             inner.spawn(async move {
                 let unregister = async {
                     let push_order = link.push_write_order().await;
-                    if *push_order == PushOwnership::Registered {
+                    if push_order.cleanup_due {
                         let _ = daemon.unregister_push().await;
                     }
                 };

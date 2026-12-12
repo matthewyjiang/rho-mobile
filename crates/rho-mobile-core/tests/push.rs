@@ -9,7 +9,7 @@ use std::{future::Future, time::Duration};
 
 use rho_mobile_core::{
     pair, Client, ClientError, ClientEvent, ConnectionState, FakeMachine, Machine, PairedDevices,
-    PushEnvironment, PushRegistration,
+    PushEnvironment, PushOwnership, PushRegistration,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -40,8 +40,14 @@ async fn within<T>(what: &str, future: impl Future<Output = T>) -> T {
 
 /// A client connected to `machine`.
 fn connected(machine: &Machine) -> Client {
+    connected_with_push(machine, PushOwnership::default())
+}
+
+fn connected_with_push(machine: &Machine, ownership: PushOwnership) -> Client {
     let client = Client::new();
-    client.connect(machine).expect("a valid machine");
+    client
+        .connect_with_push(machine, ownership)
+        .expect("a valid machine");
     let state = block_on(within("the connection settles", async {
         loop {
             if let ClientEvent::Connection { state, .. } = client.next_event().await {
@@ -405,16 +411,7 @@ fn overlap_registration(between: impl FnOnce(&Client, &FakeMachine)) {
             futures::poll!(&mut old).is_pending(),
             "the first write is in flight"
         );
-        within("the first registration", async {
-            loop {
-                let listed = reader.devices("reader").await.expect("the devices");
-                if pushes(&listed).contains(&("iPhone", Some(PushEnvironment::Production))) {
-                    break;
-                }
-                smol::future::yield_now().await;
-            }
-        })
-        .await;
+        observe_registration(&reader, "iPhone").await;
         between(&client, &fake);
         replace_phone(&client, &fake).await;
         let mut new = std::pin::pin!(register(&client, PushEnvironment::Production));
@@ -447,11 +444,17 @@ fn paired_phone() -> (FakeMachine, Client, Client) {
         ),
     ))
     .expect("the first code pairs");
-    let client = connected(&Machine {
-        id: "devbox".to_owned(),
-        address: first.address,
-        token: first.token,
-    });
+    let client = connected_with_push(
+        &Machine {
+            id: "devbox".to_owned(),
+            address: first.address,
+            token: first.token,
+        },
+        PushOwnership {
+            redeemed: first.redeemed,
+            cleanup_due: false,
+        },
+    );
     (fake, reader, client)
 }
 
@@ -637,5 +640,167 @@ fn a_refused_registration_says_why_without_the_secrets() {
         Err(ClientError::UnknownMachine {
             machine: "nowhere".to_owned()
         })
+    );
+}
+
+#[test]
+fn offline_opt_out_after_interrupted_registration_reconnects() {
+    interrupted_registration(Recovery::Reconnect);
+}
+
+#[test]
+fn offline_opt_out_after_interrupted_registration_restarts() {
+    interrupted_registration(Recovery::Restart);
+}
+
+#[derive(Clone, Copy)]
+enum Recovery {
+    Reconnect,
+    Restart,
+}
+
+fn interrupted_registration(recovery: Recovery) {
+    let fake = FakeMachine::start();
+    let reader = connected(&fake.machine("reader".to_owned()));
+    let paired = block_on(pair(
+        fake.pairing_code("devbox"),
+        "iPhone".to_owned(),
+        "phone".to_owned(),
+    ))
+    .expect("the code pairs");
+    let machine = Machine {
+        id: "devbox".to_owned(),
+        address: paired.address,
+        token: paired.token,
+    };
+    assert!(
+        paired.redeemed,
+        "one-time redemption owns a distinct device"
+    );
+    let phone = connected_with_push(
+        &machine,
+        PushOwnership {
+            redeemed: paired.redeemed,
+            cleanup_due: false,
+        },
+    );
+    interrupt(&phone, &reader, "iPhone");
+    // The app kept an attempted write before sending, but got no answer.
+    phone.begin_suspend();
+    block_on(phone.suspend());
+    assert!(!phone.sends_push("devbox"), "the phone is offline");
+    assert!(
+        block_on(unregister(&phone)).is_err(),
+        "offline opt-out needs reconciliation"
+    );
+    let resumed = if matches!(recovery, Recovery::Restart) {
+        drop(phone);
+        connected_with_push(
+            &machine,
+            PushOwnership {
+                redeemed: paired.redeemed,
+                cleanup_due: true,
+            },
+        )
+    } else {
+        phone.resume_now();
+        block_on(within("reconnect", async {
+            while !phone.sends_push("devbox") {
+                smol::future::yield_now().await;
+            }
+        }));
+        phone
+    };
+    let removed = block_on(unregister(&resumed));
+    let devices = block_on(reader.devices("reader")).expect("the device list");
+    assert!(
+        pushes(&devices).contains(&("iPhone", None)),
+        "reconciliation returned {removed:?}, but the bridge still reports {:?}",
+        pushes(&devices)
+    );
+    assert_eq!(removed, Ok(true), "the interrupted write is removed");
+    assert_eq!(block_on(unregister(&resumed)), Ok(false), "already off");
+    block_on(register(&resumed, PushEnvironment::Sandbox)).expect("turn back on");
+    let devices = block_on(reader.devices("reader")).expect("the device list");
+    assert!(
+        pushes(&devices).contains(&("iPhone", Some(PushEnvironment::Sandbox))),
+        "the new choice wins"
+    );
+}
+
+fn interrupt(phone: &Client, reader: &Client, device: &str) {
+    block_on(async {
+        let mut pending = std::pin::pin!(register(phone, PushEnvironment::Production));
+        assert!(
+            futures::poll!(&mut pending).is_pending(),
+            "registration is in flight"
+        );
+        observe_registration(reader, device).await;
+    });
+}
+
+async fn observe_registration(reader: &Client, device: &str) {
+    within(
+        "the bridge commits before the client reads the answer",
+        async {
+            loop {
+                let devices = reader.devices("reader").await.expect("the device list");
+                if pushes(&devices).contains(&(device, Some(PushEnvironment::Production))) {
+                    return;
+                }
+                smol::future::yield_now().await;
+            }
+        },
+    )
+    .await;
+}
+
+#[test]
+fn a_late_registration_reply_cannot_overtake_an_opt_out() {
+    let (_fake, reader, phone) = paired_phone();
+    block_on(async {
+        let mut on = std::pin::pin!(register(&phone, PushEnvironment::Production));
+        assert!(
+            futures::poll!(&mut on).is_pending(),
+            "registration is in flight"
+        );
+        observe_registration(&reader, "iPhone").await;
+        let mut off = std::pin::pin!(unregister(&phone));
+        assert!(
+            futures::poll!(&mut off).is_pending(),
+            "opt-out waits for the first write"
+        );
+        assert_eq!(
+            on.await,
+            Ok(registered("iPhone", None)),
+            "the answer arrives"
+        );
+        assert_eq!(off.await, Ok(true), "the later choice wins");
+        let listed = reader.devices("reader").await.expect("the devices");
+        assert!(
+            pushes(&listed).contains(&("iPhone", None)),
+            "the bridge stopped push"
+        );
+    });
+}
+
+#[test]
+fn an_unanswered_write_does_not_claim_a_reusable_token() {
+    let fake = FakeMachine::start();
+    let machine = fake.machine("devbox".to_owned());
+    let first = connected(&machine);
+    let other = connected(&machine);
+    let reader = connected(&fake.machine("reader".to_owned()));
+    interrupt(&first, &reader, DESKTOP);
+    block_on(register(&other, PushEnvironment::Sandbox)).expect("other phone registers");
+    assert_eq!(
+        block_on(unregister(&first)),
+        Ok(false),
+        "no ownership from a paste"
+    );
+    assert_eq!(
+        block_on(unregister(&other)),
+        Ok(true),
+        "other phone still owns push"
     );
 }
