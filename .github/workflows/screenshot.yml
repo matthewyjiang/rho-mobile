@@ -1,119 +1,58 @@
-name: Screenshot
+name: Inbox and Agents screenshots
 
 on:
-  workflow_dispatch:
-    inputs:
-      fixture:
-        description: Exact Debug mockup ID (iPhone 17, dark, default text size)
-        required: true
-        default: 04-session-worked
-      visible:
-        description: Distinctive text that must be visible in the screenshot
-        required: true
-        default: Made 2 edits
-  # Before dispatch is available, the owner can request a published SHA
-  # as the last word of this workflow PR's title.
-  pull_request:
-    types: [synchronize, edited]
-    paths: [.github/workflows/screenshot.yml]
+  push:
+    branches: [evidence/inbox-a602535]
 
 permissions:
   contents: read
 
 jobs:
   screenshot:
-    if: >-
-      github.actor == github.repository_owner &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.head_ref == 'rho/rho-mobile-683f5c30' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        (github.event.action == 'synchronize' || github.event.changes.title)))
+    if: github.repository == 'matthewyjiang/rho-mobile' && github.actor == github.repository_owner && github.event.created
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CARGO_BUILD_JOBS: 8
-      FIXTURE: ${{ inputs.fixture || '04-session-worked' }}
-      VISIBLE: ${{ inputs.visible || 'Made 2 edits' }}
+      SOURCE_SHA: a602535ae29397146134f58b0d224bc54b4186ff
     defaults:
       run:
         shell: bash
     steps:
-      - name: Select the published source
-        env:
-          TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          source=$GITHUB_SHA
-          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then source=${TITLE##* }; fi
-          [[ $source =~ ^[0-9a-f]{40}$ && $FIXTURE =~ ^[a-z0-9-]+$ && $VISIBLE =~ [[:alnum:]] ]]
-          echo "SOURCE_SHA=$source" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
-      - name: Check source and fingerprint dependencies
-        id: inputs
+      - name: Verify the reviewed inbox source and exact fixtures
         run: |
+          git show -s --format='%H %T'
           [[ $(git rev-parse HEAD) == "$SOURCE_SHA" ]]
-          grep -Fq "Mockup(id: \"$FIXTURE\"" apple/Rho/Sources/Mockups/Mockup.swift
-          # Scope reuse to this ref and exact toolchain. Only Swift app and
-          # test changes can bypass a rebuild of the generated package.
-          key=$( { echo "$GITHUB_REF"; xcodebuild -version; xcrun --sdk iphonesimulator --show-sdk-build-version;
-            git ls-files -s -- . ':!apple/Rho/Sources' ':!apple/RhoTests' ':!apple/RhoUITests';
-          } | shasum -a 256 | cut -d' ' -f1)
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v6
-        id: core
-        with:
-          key: screenshot-core-${{ steps.inputs.outputs.key }}
-          path: &core-paths |
-            apple/RhoMobileCore/RhoMobileCore.xcframework
-            apple/RhoMobileCore/Sources/RhoMobileCore/RhoMobileCore.swift
+          [[ $(git rev-parse 'HEAD^{tree}') == cbfd014ec69c20868bf85dc929206a0e6b654256 ]]
+          for fixture in 03-list 03-list-filtered 03-list-leads-folded 03-list-shelves 10-agents-lead 10-agents-lead-finished; do
+            grep -Fq "Mockup(id: \"$fixture\"" apple/Rho/Sources/Mockups/Mockup.swift
+            echo "$fixture" >> "$RUNNER_TEMP/fixtures"
+          done
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-        if: steps.core.outputs.cache-hit != 'true'
         with:
           install_args: rust
           cache: false
-      - name: Build the production core and bindings on a miss
-        if: steps.core.outputs.cache-hit != 'true'
+      - name: Build the pinned production core and bindings
         run: scripts/build-xcframework.sh
-      - uses: actions/cache/save@v6
-        if: steps.core.outputs.cache-hit != 'true'
-        with:
-          key: ${{ steps.core.outputs.cache-primary-key }}
-          path: *core-paths
-      - name: Start the iPhone while restoring packages and building Swift
+      - name: Start the iPhone while building Swift
         run: |
           udid=$(xcrun simctl list devices 'iOS 26.5' -j | python3 -c 'import json, sys
           print(next(x["udid"] for devices in json.load(sys.stdin)["devices"].values()
                      for x in devices if x["name"] == "iPhone 17" and x["isAvailable"]))')
           echo "DEVICE=$udid" >> "$GITHUB_ENV"
           xcrun simctl boot "$udid"
-      - uses: actions/cache@v6
-        with:
-          key: screenshot-packages-${{ steps.inputs.outputs.key }}
-          path: ${{ runner.temp }}/DerivedData/SourcePackages/repositories
       - name: Build just the Debug app
         run: |
           xcodebuild build -jobs 8 -project apple/Rho.xcodeproj -scheme Rho -configuration Debug \
             -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -onlyUsePackageVersionsFromResolvedFile | xcbeautify
-      - name: Install and launch the requested fixture
+      - name: Prepare the screen verifier
         run: |
-          xcrun simctl bootstatus "$DEVICE" -b
-          xcrun simctl ui "$DEVICE" appearance dark
-          xcrun simctl ui "$DEVICE" content_size large
-          xcrun simctl status_bar "$DEVICE" override --time 9:41 --batteryState charged --batteryLevel 100 \
-            --cellularBars 4 --wifiBars 3 --dataNetwork wifi
-          app=$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/rho.app
-          bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
-          xcrun simctl install "$DEVICE" "$app"
-          xcrun simctl launch "$DEVICE" "$bundle" -mockup "$FIXTURE"
-          echo "BUNDLE=$bundle" >> "$GITHUB_ENV"
-      - name: Verify the screen, not just the launch request
-        timeout-minutes: 3
-        run: |
-          png=$RUNNER_TEMP/$SOURCE_SHA-$FIXTURE-dark.png
           cat > "$RUNNER_TEMP/visible.swift" <<'SWIFT'
           import Foundation
           import Vision
@@ -124,15 +63,61 @@ jobs:
           exit(text.localizedCaseInsensitiveContains(CommandLine.arguments[2]) ? 0 : 1)
           SWIFT
           xcrun swiftc -j 8 "$RUNNER_TEMP/visible.swift" -o "$RUNNER_TEMP/visible"
-          while true; do
-            sleep 3
-            [[ $(xcrun simctl spawn "$DEVICE" launchctl list) == *"UIKitApplication:$BUNDLE"* ]]
-            xcrun simctl io "$DEVICE" screenshot --type=png "$png"
-            if "$RUNNER_TEMP/visible" "$png" "$VISIBLE"; then break; fi
+      - name: Capture the inbox and Agents on both phones
+        run: |
+          app=$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/rho.app
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+          capture() {
+            local fixture=$1 expected=Sessions status
+            local png=$out/$fixture-$appearance-$size.png
+            [[ $fixture != 10-* ]] || expected=Agents
+            echo "$png"
+            xcrun simctl launch --terminate-running-process "$device" "$bundle" -mockup "$fixture"
+            local start=$SECONDS
+            while (( SECONDS - start < 180 )); do
+              sleep 3
+              [[ $(xcrun simctl spawn "$device" launchctl list) == *"UIKitApplication:$bundle"* ]]
+              xcrun simctl io "$device" screenshot --type=png "$RUNNER_TEMP/frame.png"
+              if "$RUNNER_TEMP/visible" "$RUNNER_TEMP/frame.png" "$expected"; then
+                mv "$RUNNER_TEMP/frame.png" "$png"
+                return
+              else
+                status=$?
+                [[ $status == 1 ]] || return "$status"
+              fi
+            done
+            echo "::error::$fixture did not show $expected within 180s"
+            return 1
+          }
+          for model in iPhone-17 iPhone-SE-3; do
+            device=$DEVICE
+            if [[ $model == iPhone-SE-3 ]]; then
+              device=$(xcrun simctl create 'iPhone SE (3rd generation)' \
+                com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation \
+                com.apple.CoreSimulator.SimRuntime.iOS-26-5)
+            fi
+            out=$RUNNER_TEMP/shots/$model
+            mkdir -p "$out"
+            xcrun simctl bootstatus "$device" -b
+            xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100 \
+              --cellularBars 4 --wifiBars 3 --dataNetwork wifi
+            xcrun simctl install "$device" "$app"
+            for size in large accessibility-large; do
+              xcrun simctl ui "$device" content_size "$size"
+              for appearance in light dark; do
+                xcrun simctl ui "$device" appearance "$appearance"
+                while read -r fixture; do capture "$fixture" </dev/null; done < "$RUNNER_TEMP/fixtures"
+              done
+            done
+            files=("$out"/*.png)
+            [[ ${#files[@]} == 24 ]]
+            xcrun simctl shutdown "$device"
           done
       - uses: actions/upload-artifact@v7
+        if: success() || failure()
         with:
-          path: ${{ runner.temp }}/${{ env.SOURCE_SHA }}-${{ env.FIXTURE }}-dark.png
+          name: inbox-agents-${{ env.SOURCE_SHA }}-iOS-26.5
+          path: ${{ runner.temp }}/shots/*/*.png
           if-no-files-found: error
-          archive: false
-          retention-days: 1
+          compression-level: 0
+          retention-days: 3
