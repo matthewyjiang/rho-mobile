@@ -51,7 +51,7 @@ struct AppRoot: View {
         // subscription belongs to the old pairing, not the reused ID.
         .onChange(of: store.machinePairings) { before, after in
             path.removeAll { route in
-                guard let id = route.seen?.machine, let old = before[id] else { return false }
+                guard let id = route.session?.machine, let old = before[id] else { return false }
                 return after[id] != old
             }
         }

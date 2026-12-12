@@ -3,7 +3,7 @@ import Foundation
 import RhoMobileCore
 
 /// The session lists the mockups show, laid out by hand as the core lays
-/// one out (rho-ui-core's `SessionList`): two leads over their cards, the
+/// one out (rho-ui-core's `SessionList`): two lead summaries, the
 /// person's own sessions ranked as an inbox, pinned first, then the
 /// shelves.
 extension Fixtures {
@@ -20,7 +20,7 @@ extension Fixtures {
 
     static func list(_ shape: ListShape = ListShape()) -> SessionListing {
         var list = Listing(only: shape.only)
-        let ship = SessionKey(machine: workstation, id: "lead-ship")
+        let ship = shipLead
         let release = SessionKey(machine: devbox, id: "lead-release")
         let leads = shape.quiet ? [] : [ship, release].filter { shape.only == nil || $0.machine == shape.only }
         if !leads.isEmpty {
@@ -30,23 +30,14 @@ extension Fixtures {
             ))
         }
         if !shape.leadsFolded && !leads.isEmpty {
-            list.card(row(ship, ["rho-mobile", "rho-ui", "rho"], "Ship rho-mobile M6", .needsYou, ago: 3)) { card, lead in
-                card.ask(
-                    "Merge #12 before the signing PR?",
-                    by: row(SessionKey(machine: workstation, id: "w-approvals"), ["rho-mobile"], "Wire approvals and questions", .needsYou, ago: 2)
-                )
-                card.ask(
-                    "Run `cargo test -p rho-mobile-core`?",
-                    by: row(SessionKey(machine: workstation, id: "w-focus"), ["rho-mobile"], "Fix the composer's focus", .needsYou, ago: 1)
-                )
-                card.stream(.orchestrator, mark(.needsYou), row(SessionKey(machine: workstation, id: "o-wire"), ["rho-mobile"], "Wire the iPhone screens to the core", .working, ago: 1))
-                card.stream(.orchestrator, Mark(kind: .working, progress: "1 of 2 merged", word: "Working"), row(SessionKey(machine: workstation, id: "o-marks"), ["rho-mobile"], "Settle, snooze and pin from the phone", .working, ago: 0))
-                card.stream(.worker, mark(.working), row(SessionKey(machine: workstation, id: "w-chip"), ["rho-mobile"], "Count the back button's chip", .working, ago: 0))
-                card.line("done-\(lead.key)", .leadDone(count: 2, fold: .closed, toggle: .settled(machine: lead.row.machine, session: lead.row.id)))
+            if leads.contains(ship), let tree = agents()[ship] {
+                for member in tree.rows { _ = list.place(member) }
+                list.lead(row(ship, ["rho-mobile", "rho-ui", "rho"], "Make approvals and questions work across paired machines on iPhone", .working, ago: 3),
+                          activity: InboxActivity(waiting: 2, onlyRequest: nil, lost: 0, failing: 0, working: 2, done: 0, merged: 1, total: 4))
             }
-            list.card(row(release, ["rho", "rho-ui"], "Coordinating the next rho-ui and rho releases", .working, ago: 0)) { card, _ in
-                card.stream(.orchestrator, mark(.idle), row(SessionKey(machine: devbox, id: "o-notes"), ["rho"], "Write the release notes", nil, ago: 40))
-                card.stream(.worker, Mark(kind: .queued, progress: nil, word: "Queued · next up"), row(SessionKey(machine: devbox, id: "w-bump"), ["rho"], "Bump the protocol version", mark: Mark(kind: .queued, progress: nil, word: "Queued · next up"), ago: 5))
+            if leads.contains(release) {
+                list.lead(row(release, ["rho", "rho-ui"], "Coordinating the next rho-ui and rho releases", .working, ago: 0),
+                          activity: InboxActivity(waiting: 0, onlyRequest: nil, lost: 0, failing: 0, working: 3, done: 0, merged: 5, total: 8))
             }
         }
         if !leads.isEmpty { list.section("sessions", .sessions) }
@@ -72,16 +63,9 @@ extension Fixtures {
         list.session(row(tool, ["tool"], "Set up the new tool", .needsYou, ago: 6))
         list.session(row(SessionKey(machine: workstation, id: "s-csv"), ["csvpeek"], "Add --columns option to csvpeek", .done, ago: 34))
         list.session(row(SessionKey(machine: devbox, id: "s-waitfor"), ["waitfor"], "Clarify and simplify parse_duration parsing", mark: mark(.watching), ago: 33))
-        list.session(row(tally, ["tally"], "Sort tally ties alphabetically and add a test", .working, ago: 0)) { list, starter in
-            list.line("fold-\(starter.key)", .fold(agents: 2, waiting: 0, done: 0, working: 1, fold: .open, toggle: starter.fold))
-            list.child(row(SessionKey(machine: workstation, id: "c-ties"), ["tally"], "Measure how often words tie", .working, ago: 0))
-            list.child(row(SessionKey(machine: workstation, id: "c-sort"), ["tally"], "Bisect the old sort", mark: Mark(kind: .finished, progress: nil, word: "Done"), ago: 12))
-        }
+        list.session(row(tally, ["tally"], "Sort tally ties alphabetically and add a test", .working, ago: 0))
         list.session(row(SessionKey(machine: workstation, id: "s-list"), ["rho-ui"], "Move the session list model into rho-ui-core", .working, ago: 2))
-        list.session(row(SessionKey(machine: devbox, id: "s-dot"), ["dotfiles"], "Add git branch to tmux status bar", nil, ago: 48)) { list, starter in
-            list.line("fold-\(starter.key)", .fold(agents: 1, waiting: 0, done: 0, working: 0, fold: .closed, toggle: starter.fold))
-        }
-
+        list.session(row(SessionKey(machine: devbox, id: "s-dot"), ["dotfiles"], "Add git branch to tmux status bar", nil, ago: 48))
     }
 
     /// The core's word for each mark, as rho-ui-core's `Status::word` and
@@ -162,8 +146,6 @@ private struct Listing {
     let only: String?
     var rows: [ListRow] = []
     var sections: [ListSection] = []
-    /// Whether the last section takes the next line: not after a card.
-    var open = false
 
     var listing: SessionListing { SessionListing(sections: sections, rows: rows) }
 
@@ -172,9 +154,6 @@ private struct Listing {
         let index: UInt32
         let row: ListRow
         var key: String { "\(row.machine)/\(row.id)" }
-
-        /// Its fold's toggle.
-        var fold: ListToggle { .fold(machine: row.machine, session: row.id) }
     }
 
     /// `row`'s index, added with the moves it offers if new: at the top
@@ -191,47 +170,22 @@ private struct Listing {
 
     mutating func section(_ id: String, _ header: SectionHeader? = nil) {
         sections.append(ListSection(id: id, header: header, lines: []))
-        open = true
     }
 
     mutating func line(_ id: String, _ item: ListItem) {
-        if !open { section("sessions") }
+        if sections.isEmpty { section("sessions") }
         sections[sections.count - 1].lines.append(ListLine(id: id, item: item))
     }
 
-    /// A lead's card, the first under the leads' header: its row, and what
-    /// `body` puts under it.
-    mutating func card(_ lead: ListRow, _ body: (inout Listing, Placed) -> Void) {
-        guard shows(lead) else { return }
-        let placed = place(lead, top: true)
-        let id = "lead-\(placed.key)"
-        if !(open && sections.last.map { $0.id == "leads" && $0.lines.isEmpty } == true) { section(id) }
-        line(id, .lead(row: placed.index))
-        body(&self, placed)
-        open = false
+    mutating func lead(_ row: ListRow, activity: InboxActivity) {
+        let placed = place(row, top: true)
+        line("lead-\(placed.key)", .lead(row: placed.index, activity: activity))
     }
 
-    mutating func ask(_ question: String, by asker: ListRow) {
-        let placed = place(asker)
-        let input = UInt64(rows.count)
-        line("ask-\(placed.key)-\(input)", .ask(row: placed.index, input: input, question: question))
-    }
-
-    mutating func stream(_ kind: StreamKind, _ mark: Mark, _ row: ListRow) {
-        let placed = place(row)
-        line("stream-\(placed.key)", .stream(row: placed.index, kind: kind, mark: mark))
-    }
-
-    mutating func session(_ row: ListRow, _ under: (inout Listing, Placed) -> Void = { _, _ in }) {
+    mutating func session(_ row: ListRow) {
         guard shows(row) else { return }
         let placed = place(row, top: true)
-        line("session-\(placed.key)", .session(row: placed.index))
-        under(&self, placed)
-    }
-
-    mutating func child(_ row: ListRow) {
-        let placed = place(row)
-        line("child-\(placed.key)", .child(row: placed.index))
+        line("session-\(placed.key)", .session(row: placed.index, activity: nil))
     }
 
     mutating func shelf(_ shelf: Shelf, _ shelved: [ListRow], count: UInt32, open isOpen: Bool, more: UInt32 = 0) {
@@ -250,7 +204,7 @@ private struct Listing {
         guard isOpen else { return }
         for row in shown {
             let placed = place(row, top: true, shelf: shelf)
-            line("shelved-\(placed.key)", .shelved(row: placed.index, nested: false))
+            line("shelved-\(placed.key)", .shelved(row: placed.index))
         }
         if more > 0 { line("more-\(name)", .more(count: more, toggle: .more(shelf: shelf))) }
     }

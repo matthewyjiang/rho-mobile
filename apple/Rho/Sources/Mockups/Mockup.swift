@@ -203,6 +203,14 @@ struct Mockup: Identifiable {
         Mockup(id: "04-subagent-ended-non-rho", path: [.session(Fixtures.subagent)], change: subagenting(Fixtures.subagentEndedNonRho)),
         // Messages another session, rho, or an unnamed sender wrote, beside
         // the person's own bubble; the titled session's opened to its body.
+        Mockup(id: "04-session-long-message", path: [tally], seed: Seed(transcriptY: 0)) {
+            $0.timelines[Fixtures.tally] = Fixtures.longMessage
+        },
+        Mockup(id: "04-session-long-message-open", path: [tally], seed: Seed(
+            folds: Folds(open: [.message(0)]), transcriptY: 0
+        )) {
+            $0.timelines[Fixtures.tally] = Fixtures.longMessage
+        },
         Mockup(id: "04-session-message-origins", path: [tally]) {
             $0.timelines[Fixtures.tally] = Fixtures.messageOrigins
         },

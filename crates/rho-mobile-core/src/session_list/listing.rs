@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use rho_ui_core::{
     session_list::{
         shelf::{self, Shelf},
-        AskLine, Family, Fold, Item, LeadsLine, Named, Origin, Phase, PrState, Progress, Rollup,
-        Row, SessionList, Status, Stream, StreamKind, SHELF_PAGE,
+        AskLine, Fold, Item, LeadsLine, Named, Origin, Phase, PrState, Progress, Rollup, Row,
+        SessionList, Status, Stream, StreamKind, SHELF_PAGE,
     },
     Kind, RunEnd, SessionKey, SessionPullRequests,
 };
@@ -20,7 +20,7 @@ use super::moves::{self, SessionMove};
 #[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
 pub struct SessionListing {
     /// What the list shows, top to bottom, as rho-ui's sidebar lays it
-    /// out: the leads' cards, the active sessions, then each shelf.
+    /// out: leads, the active sessions, then each shelf.
     pub sections: Vec<ListSection>,
     /// Every listed session, whatever the search, the filter and the folds
     /// show, but the subagents the list hides: [`ListItem`]s point into
@@ -28,15 +28,10 @@ pub struct SessionListing {
     pub rows: Vec<ListRow>,
 }
 
-/// One part of the list: a lead's card, under the leads' header if it is
-/// the first; the active sessions, under theirs when leads come before
-/// them; or a shelf.
+/// Leads, active sessions or one of the shelves.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ListSection {
-    /// Which part, the same from one listing to the next: `leads` for the
-    /// first card, `lead-<machine>/<session>` for each other, `sessions`
-    /// for the active sessions with or without their header,
-    /// `shelf-snoozed`, `shelf-settled`.
+    /// Stable section identity across list refreshes.
     pub id: String,
     /// What heads it, if anything.
     pub header: Option<SectionHeader>,
@@ -256,94 +251,55 @@ pub enum ListFold {
     Held,
 }
 
-/// What a line shows, as rho-ui's sidebar has it (rho-ui-core's
-/// `session_list::Item`). `row`, `lead` and `starter` index
-/// [`SessionListing::rows`].
+/// Activity of the sessions represented by one inbox row. The only
+/// requester indexes the same snapshot's rows; otherwise open Agents.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct InboxActivity {
+    /// Sessions waiting for the person, excluding the parent.
+    pub waiting: u32,
+    /// The sole waiting session, if any.
+    pub only_request: Option<u32>,
+    /// Conversations the runtime cannot restore.
+    pub lost: u32,
+    /// Pull requests with failing checks.
+    pub failing: u32,
+    /// Working streams of a lead, or working agents of another session.
+    pub working: u32,
+    /// Agents with an unseen result.
+    pub done: u32,
+    /// Merged worker pull requests.
+    pub merged: u32,
+    /// Workers tracked for merge progress.
+    pub total: u32,
+}
+
+/// One visible line in the inbox or a shelf.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ListItem {
-    /// An active lead's own row, atop its card.
+    /// A lead representing its tree.
     Lead {
-        /// The lead.
+        /// Index in the listing.
         row: u32,
+        /// Activity across its workstreams.
+        activity: InboxActivity,
     },
-    /// In a lead's card, a request under it that waits on the person.
-    /// Tapping it opens the asking session.
-    Ask {
-        /// The asking session.
-        row: u32,
-        /// The request, as the daemon numbered it.
-        input: u64,
-        /// What it asks, as the agent wrote it.
-        question: String,
-    },
-    /// In a lead's card, a workstream: a session the lead started.
-    Stream {
-        /// The workstream's session.
-        row: u32,
-        /// An orchestrator over workers, or a worker on its own.
-        kind: StreamKind,
-        /// What it comes to, with its workers.
-        mark: Mark,
-    },
-    /// In a lead's card, the line over its finished workstreams, which
-    /// follow it as [`ListItem::Stream`]s while it shows them.
-    LeadDone {
-        /// How many it holds.
-        count: u32,
-        /// Whether they show.
-        fold: ListFold,
-        /// What a tap on it toggles.
-        toggle: ListToggle,
-    },
-    /// An active session, drawn in full.
+    /// An active session.
     Session {
-        /// The session.
+        /// Index in the listing.
         row: u32,
+        /// Its agents, when it has any.
+        activity: Option<InboxActivity>,
     },
-    /// Under a session that started others: what they come to, and
-    /// whether they show under it as [`ListItem::Child`] or
-    /// [`ListItem::Shelved`].
-    Fold {
-        /// Every one that shows.
-        agents: u32,
-        /// Those that wait for the person.
-        waiting: u32,
-        /// Those that are Done.
-        done: u32,
-        /// Those that work.
-        working: u32,
-        /// Whether they show.
-        fold: ListFold,
-        /// What a tap on it toggles.
-        toggle: ListToggle,
-    },
-    /// A session another started, under its fold, on one line.
-    Child {
-        /// The session.
-        row: u32,
-    },
-    /// The line over the sessions of an active family settled or snoozed
-    /// on their own, which follow it as [`ListItem::Child`] while open.
-    Settled {
-        /// How many it holds.
-        count: u32,
-        /// Whether they show.
-        fold: ListFold,
-        /// What a tap on it toggles.
-        toggle: ListToggle,
-    },
-    /// A snoozed or settled session, on one line.
+    /// A snoozed or settled session.
     Shelved {
-        /// The session.
+        /// Index in the listing.
         row: u32,
-        /// Under its starter's fold, so indented as a child is.
-        nested: bool,
     },
-    /// Under an open shelf that holds sessions back: shows `count` more.
+    /// The next page of a shelf.
     More {
-        /// How many the next page adds.
+        /// Rows the next page adds.
         count: u32,
-        /// What a tap on it toggles.
+        /// Action to fetch the page.
         toggle: ListToggle,
     },
 }
@@ -351,22 +307,8 @@ pub enum ListItem {
 /// What a tap on the list opens, folds or pages.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ListToggle {
-    /// The leads' cards, under their header.
+    /// Open or close the leads section.
     Leads,
-    /// The fold under a session that started others.
-    Fold {
-        /// The starter's machine.
-        machine: String,
-        /// The starter.
-        session: String,
-    },
-    /// The settled line of a starter's fold, or a lead's done line.
-    Settled {
-        /// The starter's machine.
-        machine: String,
-        /// The starter, or the lead.
-        session: String,
-    },
     /// A shelf, by its header.
     Shelf {
         /// Which.
@@ -415,22 +357,16 @@ pub(super) fn listing<'a>(
             list_row(list, row, &named)
         })
         .collect();
-    let at = |ix: usize| {
-        let at = index.get(&list.row_at(ix).id).copied();
-        debug_assert!(at.is_some(), "the list points at a row it hides");
-        at
-    };
     SessionListing {
-        sections: sections(list, &at, pull_requests),
+        sections: sections(list, &index, pull_requests),
         rows,
     }
 }
 
-/// `list`'s items in sections, by where its headers and cards begin; see
-/// [`ListSection`]. The leads' header heads the first card.
+/// Each header starts a section. Without leads the first session has no header.
 fn sections(
     list: &SessionList,
-    at: &impl Fn(usize) -> Option<u32>,
+    index: &HashMap<&SessionKey, u32>,
     pull_requests: &HashMap<SessionKey, SessionPullRequests>,
 ) -> Vec<ListSection> {
     fn start(sections: &mut Vec<ListSection>, id: String, header: Option<SectionHeader>) {
@@ -441,8 +377,6 @@ fn sections(
         });
     }
     let mut sections: Vec<ListSection> = Vec::new();
-    // Whether the last section takes the next line: not after a card's end.
-    let mut open = false;
     for &item in list.items() {
         let header = match item {
             Item::Leads(line) => Some(("leads".to_owned(), leads_header(line))),
@@ -465,29 +399,14 @@ fn sections(
         };
         if let Some((id, header)) = header {
             start(&mut sections, id, Some(header));
-            open = true;
             continue;
         }
-        if item == Item::LeadEnd {
-            open = false;
-            continue;
-        }
-        let Some(line) = line(list, item, at, pull_requests) else {
+        let Some(line) = line(list, item, index, pull_requests) else {
             continue;
         };
-        let first_card = |sections: &[ListSection]| {
-            sections
-                .last()
-                .is_some_and(|last| last.id == "leads" && last.lines.is_empty())
-        };
-        if matches!(item, Item::Lead(_)) {
-            if !(open && first_card(&sections)) {
-                start(&mut sections, line.id.clone(), None);
-            }
-        } else if !open {
+        if sections.is_empty() {
             start(&mut sections, "sessions".to_owned(), None);
         }
-        open = true;
         if let Some(last) = sections.last_mut() {
             last.lines.push(line);
         }
@@ -555,94 +474,60 @@ pub(super) fn list_row<'a>(
 fn line(
     list: &SessionList,
     item: Item,
-    at: &impl Fn(usize) -> Option<u32>,
+    index: &HashMap<&SessionKey, u32>,
     pull_requests: &HashMap<SessionKey, SessionPullRequests>,
 ) -> Option<ListLine> {
-    let key = |ix: usize| line_key(list.row_at(ix));
+    let at = |ix| index.get(&list.row_at(ix).id).copied();
+    let key = |ix| line_key(list.row_at(ix));
     let (id, item) = match item {
-        Item::Draft(_)
-        | Item::Gap
-        | Item::Leads(_)
-        | Item::Sessions
-        | Item::Header(_)
-        | Item::LeadEnd
-        // No holder rows (`Sessions::set_saved`), so no sessions under one.
-        | Item::Holder(_)
-        | Item::Held(_) => return None,
-        Item::Lead(ix) => (format!("lead-{}", key(ix)), ListItem::Lead { row: at(ix)? }),
-        Item::Ask(line) => {
-            let asked = asked(list, line)?;
+        Item::Draft(_) | Item::Gap | Item::Leads(_) | Item::Sessions | Item::Header(_) => {
+            return None
+        }
+        Item::Lead(ix) => {
+            let summary = list.lead_summary(ix, |id| pr_state(pull_requests, id));
+            let activity = InboxActivity {
+                waiting: count(summary.waiting),
+                only_request: summary
+                    .only_request
+                    .as_ref()
+                    .and_then(|id| index.get(id).copied()),
+                lost: count(summary.lost),
+                failing: count(summary.failing),
+                working: count(summary.working),
+                merged: count(summary.merged),
+                total: count(summary.total),
+                ..InboxActivity::default()
+            };
             (
-                asked.id,
-                ListItem::Ask {
-                    row: at(line.row)?,
-                    input: asked.input,
-                    question: asked.question,
+                format!("lead-{}", key(ix)),
+                ListItem::Lead {
+                    row: at(ix)?,
+                    activity,
                 },
             )
         }
-        Item::Stream(ix) => {
-            let stream = list.stream_at(ix);
-            // A workstream's workers show nowhere here, as on the desktop:
-            // its orchestrator's and its lead's agents list them
-            // (`agents.rs`); the one that asks shows under its Ask.
+        Item::Session(ix) => {
+            let row = list.row_at(ix);
+            let activity = list.agent_counts(&row.id).map(|counts| InboxActivity {
+                waiting: count(counts.waiting),
+                only_request: list
+                    .only_request(&row.id)
+                    .and_then(|id| index.get(id).copied()),
+                working: count(counts.working),
+                done: count(counts.done),
+                ..InboxActivity::default()
+            });
             (
-                stream_id(list, stream),
-                ListItem::Stream {
-                    row: at(stream.row)?,
-                    kind: stream.kind,
-                    mark: stream_mark(list, stream, pull_requests),
+                format!("session-{}", key(ix)),
+                ListItem::Session {
+                    row: at(ix)?,
+                    activity,
                 },
             )
         }
-        Item::LeadDone(line) => (
-            format!("done-{}", key(line.lead)),
-            ListItem::LeadDone {
-                count: count(line.count),
-                fold: list_fold(line.fold),
-                toggle: settled_toggle(list, line.lead),
-            },
-        ),
-        Item::Session(ix) => (
-            format!("session-{}", key(ix)),
-            ListItem::Session { row: at(ix)? },
-        ),
-        Item::Fold(line) => (
-            format!("fold-{}", key(line.starter)),
-            ListItem::Fold {
-                agents: count(line.counts.agents),
-                waiting: count(line.counts.waiting),
-                done: count(line.counts.done),
-                working: count(line.counts.working),
-                fold: list_fold(line.fold),
-                toggle: ListToggle::Fold {
-                    machine: machine_of(list, line.starter),
-                    session: session_of(list, line.starter),
-                },
-            },
-        ),
-        Item::Child(ix) => (
-            format!("child-{}", key(ix)),
-            ListItem::Child { row: at(ix)? },
-        ),
-        Item::Settled(line) => (
-            format!("settled-{}", key(line.starter)),
-            ListItem::Settled {
-                count: count(line.count),
-                fold: if line.open {
-                    ListFold::Open
-                } else {
-                    ListFold::Closed
-                },
-                toggle: settled_toggle(list, line.starter),
-            },
-        ),
         Item::Shelved(ix) => (
             format!("shelved-{}", key(ix)),
-            ListItem::Shelved {
-                row: at(ix)?,
-                nested: matches!(list.row_at(ix).family, Family::Started { .. }),
-            },
+            ListItem::Shelved { row: at(ix)? },
         ),
         Item::More(shelf) => (
             format!("more-{}", shelf.label().to_lowercase()),
@@ -653,23 +538,6 @@ fn line(
         ),
     };
     Some(ListLine { id, item })
-}
-
-/// The toggle of the settled line of row `ix`'s fold, or of its card's
-/// done line if it is a lead.
-fn settled_toggle(list: &SessionList, ix: usize) -> ListToggle {
-    ListToggle::Settled {
-        machine: machine_of(list, ix),
-        session: session_of(list, ix),
-    }
-}
-
-fn machine_of(list: &SessionList, ix: usize) -> String {
-    list.row_at(ix).id.machine.to_string()
-}
-
-fn session_of(list: &SessionList, ix: usize) -> String {
-    list.row_at(ix).id.id.as_str().to_owned()
 }
 
 fn status_mark(status: Status) -> Mark {

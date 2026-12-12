@@ -124,7 +124,11 @@ fn a_device_registers_for_push_where_its_machine_sends_it() {
     let desktop = connected(&fake.machine("devbox".to_owned()));
     let paired = block_on(within(
         "the redeem",
-        pair(fake.pairing_code("devbox"), "iPhone".to_owned()),
+        pair(
+            fake.pairing_code("devbox"),
+            "iPhone".to_owned(),
+            "phone".to_owned(),
+        ),
     ))
     .expect("the code pairs");
     let phone = connected(&Machine {
@@ -257,7 +261,11 @@ fn removal_unregisters_the_old_pairing_not_its_replacement() {
 
         let paired = within(
             "the replacement pairing",
-            pair(fake.pairing_code("devbox"), "replacement".to_owned()),
+            pair(
+                fake.pairing_code("devbox"),
+                "replacement".to_owned(),
+                "phone".to_owned(),
+            ),
         )
         .await
         .expect("the code pairs");
@@ -432,7 +440,11 @@ fn paired_phone() -> (FakeMachine, Client, Client) {
     let reader = connected(&fake.machine("reader".to_owned()));
     let first = block_on(within(
         "the first pairing",
-        pair(fake.pairing_code("devbox"), "iPhone".to_owned()),
+        pair(
+            fake.pairing_code("devbox"),
+            "iPhone".to_owned(),
+            "phone".to_owned(),
+        ),
     ))
     .expect("the first code pairs");
     let client = connected(&Machine {
@@ -446,7 +458,11 @@ fn paired_phone() -> (FakeMachine, Client, Client) {
 async fn replace_phone(client: &Client, fake: &FakeMachine) {
     let replacement = within(
         "the replacement pairing",
-        pair(fake.pairing_code("devbox"), "iPhone".to_owned()),
+        pair(
+            fake.pairing_code("devbox"),
+            "iPhone".to_owned(),
+            "phone".to_owned(),
+        ),
     )
     .await
     .expect("the replacement code pairs");
@@ -522,6 +538,7 @@ fn removal_cleanup_is_bounded_and_closes_a_stalled_link() {
         pair(
             bridge.pairing_code(&bridge.address().to_string(), "devbox"),
             "iPhone".to_owned(),
+            "phone".to_owned(),
         ),
     ))
     .expect("the code pairs");

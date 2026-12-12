@@ -97,47 +97,51 @@ private struct MessageLine {
     }
 }
 
-/// The words of an origin row after its dot, with its sender's chip. At
-/// accessibility sizes the chip takes its own line rather than squeeze the
-/// words beside it.
 private struct MessageRowLine: View {
     let line: MessageLine
     let machine: String
     @Binding var open: Bool
-    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledLayout private var layout
 
     var body: some View {
-        if typeSize.isAccessibilitySize, line.sender != nil {
-            VStack(alignment: .leading, spacing: layout[Space.part]) {
-                sender
-                rowButton
+        if let sender = line.sender {
+            if open {
+                HStack(spacing: layout[Space.sibling]) {
+                    chip(sender)
+                    Spacer()
+                    FoldButton(open: $open) {
+                        Chevron(open: open)
+                            .frame(width: Control.hitArea.points)
+                    }
+                    .accessibilityLabel("Collapse message")
+                    .accessibilityIdentifier("origin-message")
+                }
+            } else {
+                VStack(alignment: .leading, spacing: layout[Space.part]) {
+                    chip(sender)
+                    rowButton
+                }
             }
         } else {
-            HStack(alignment: .firstTextBaseline, spacing: layout[Space.sibling]) {
-                sender
-                rowButton
-            }
+            rowButton
         }
     }
 
-    @ViewBuilder private var sender: some View {
-        if let sender = line.sender {
-            NavigationLink(value: Route.session(SessionKey(machine: machine, id: sender.id))) {
-                Label(sender.title, systemImage: "message")
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .font(.caption.weight(.medium))
-                    .padding(.horizontal, layout[Pill.padX])
-                    .padding(.vertical, layout[Pill.padY])
-                    .background(.fill.tertiary, in: .capsule)
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .frame(minWidth: Control.hitArea.points, minHeight: Control.hitArea.points)
-            .accessibilityLabel(sender.title)
-            .accessibilityIdentifier("origin-message-sender")
+    private func chip(_ sender: MessageLine.Sender) -> some View {
+        NavigationLink(value: Route.session(SessionKey(machine: machine, id: sender.id))) {
+            Label(sender.title, systemImage: "message")
+                .lineLimit(1)
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, layout[Pill.padX])
+                .padding(.vertical, layout[Pill.padY])
+                .background(.fill.tertiary, in: .capsule)
+                .foregroundStyle(.secondary)
+                .frame(minWidth: Control.hitArea.points, minHeight: Control.hitArea.points)
+                .contentShape(.rect)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(sender.title)
+        .accessibilityIdentifier("origin-message-sender")
     }
 
     private var rowButton: some View {
@@ -146,6 +150,7 @@ private struct MessageRowLine: View {
                 Text(line.text)
                     .foregroundStyle(line.tone == .accent ? .primary : .secondary)
                     .multilineTextAlignment(.leading)
+                    .lineLimit(line.sender == nil ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
                 Chevron(open: open)
             }

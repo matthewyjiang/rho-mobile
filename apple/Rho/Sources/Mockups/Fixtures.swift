@@ -367,6 +367,20 @@ enum Fixtures {
         state: .idle
     )
 
+    static let longMessage = timeline(
+        [
+            user(
+                String(repeating: "Compare the latest build with the reference images and note any changes to the release checklist. ", count: 10)
+                    + "Send the final report before lunch.",
+                images: [held(screenshot), held(icon, index: 1)],
+                origin: .session(id: shipLead.id, title: "Review the mobile release candidate build")
+            ),
+            user("The build is ready.", origin: .session(id: shipLead.id, title: "Ship the release")),
+            user("The build finished.", origin: .rho(.notification)),
+        ],
+        state: .idle
+    )
+
     /// The titled session's message in `messageOrigins`, open.
     static let messageOriginOpen: Folds = {
         let entry = messageOrigins.rows.compactMap { row -> UInt32? in

@@ -21,7 +21,7 @@ final class SubagentUITests: XCTestCase {
             let app = follow(fake)
             send(app, "subagent")
 
-            let agents = app.buttons["Agents"]
+            let agents = app.buttons["session-agents"]
             XCTAssertTrue(agents.waitForExistence(timeout: wait), "the parent offers its agents: \(app.debugDescription)")
             fake.ask(id: "sub-1", question: "Which file?")
             agents.tap()

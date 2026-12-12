@@ -7,6 +7,22 @@ import XCTest
 /// and the real `Client` reaches it over a WebSocket with the token handed
 /// in, as the app reaches a machine.
 final class ClientTests: XCTestCase {
+    @MainActor
+    func testPairingIdentitySurvivesReopeningAndPairingAgain() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phone = root.appending(path: "phone")
+        let first = try PairingIdentity.clientId(in: phone)
+        let tablet = try PairingIdentity.clientId(in: root.appending(path: "tablet"))
+        XCTAssertTrue(first != tablet)
+        let fake = FakeMachine.start()
+        let machine = try await pair(paste: fake.pairingCode(name: "devbox"), deviceName: "Phone", clientId: first)
+        let next = try PairingIdentity.clientId(in: phone)
+        XCTAssertTrue(next == first)
+        let again = try await pair(paste: fake.pairingCode(name: "devbox"), deviceName: "Phone", clientId: next)
+        XCTAssertTrue(machine.address == again.address && machine.token != again.token)
+    }
+
     override func setUp() {
         executionTimeAllowance = 60
     }

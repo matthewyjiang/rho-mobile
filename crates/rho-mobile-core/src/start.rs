@@ -205,7 +205,12 @@ impl Client {
     ) -> Result<Opened, ClientError> {
         let (daemon, _write) = self.daemon_for_write(machine)?;
         let setup = daemon
-            .new_session(Path::new(&new.folder), new.checkout, new.runtime)
+            .new_session(
+                Path::new(&new.folder),
+                &[],
+                new.checkout,
+                rho_ui_core::OpenWith::on(new.runtime),
+            )
             .await?;
         let session = Session::from_setup(setup);
         let id = session.id().clone();

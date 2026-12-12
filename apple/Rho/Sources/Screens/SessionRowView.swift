@@ -1,10 +1,35 @@
 import RhoMobileCore
 import SwiftUI
 
-/// A lead's or an active session's row, as the desktop's sidebar draws it:
-/// the projects it works in and what it's doing, or how long ago it last
-/// changed, then its title.
+extension InboxActivity {
+    var detail: (kind: MarkKind, text: String)? {
+        let progress = total > 0 ? "\(merged) of \(total) merged" : nil
+        let kind: MarkKind
+        let text: String
+        if waiting > 0 {
+            kind = .needsYou
+            text = waiting == 1 ? "1 needs you" : "\(waiting) need you"
+        } else if lost > 0 {
+            kind = .cantRestore
+            text = "Can't restore"
+        } else if failing > 0 {
+            kind = .ciFailing
+            text = "\(failing) failing"
+        } else if done > 0 {
+            kind = .done
+            text = "\(done) done"
+        } else if working > 0 {
+            kind = .working
+            text = "\(working) working"
+        } else {
+            return progress.map { (.merged, $0) }
+        }
+        return (kind, [text, progress].compactMap { $0 }.joined(separator: " · "))
+    }
+}
+
 struct SessionRowView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let row: ListRow
     /// The machine's label, shown when the list spans more than one.
     let machine: String?
@@ -14,7 +39,13 @@ struct SessionRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: layout[Space.part]) {
-            HStack {
+            Text(row.title)
+                .fontWeight(row.status?.kind == .needsYou ? .semibold : .regular)
+                .fixedSize(horizontal: false, vertical: true)
+            let layoutAxis = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: layout[Space.part]))
+                : AnyLayout(HStackLayout())
+            layoutAxis {
                 // Each part shows whole or not at all, never cut mid-word:
                 // the machine gives way first, then the projects' names,
                 // down to the first one's, which the badges still show.
@@ -26,15 +57,12 @@ struct SessionRowView: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(projectsLabel)
-                Spacer(minLength: layout[Space.sibling])
+                if !typeSize.isAccessibilitySize { Spacer(minLength: layout[Space.sibling]) }
                 RowStatus(row: row, clock: clock)
-                    .fixedSize()
+                    .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
             }
             .font(.subheadline)
-            .lineLimit(1)
-            Text(row.title)
-                .fontWeight(row.status?.kind == .needsYou ? .semibold : .regular)
-                .lineLimit(2)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
         }
         .padding(.vertical, layout[Row.verticalInset])
         .frame(minHeight: Control.hitArea.points)
@@ -70,7 +98,7 @@ struct SessionRowView: View {
     }
 }
 
-/// A session on one line: under its starter's fold, or on a shelf. Its
+/// A session on one line: in Agents or on a shelf. Its
 /// title, then what it's doing, when it wakes, or its age.
 struct LineRowView: View {
     let row: ListRow
@@ -162,7 +190,7 @@ struct MarkLabel: View {
     }
 }
 
-/// In a lead's card, a request under the lead that waits on the person:
+/// In Agents, a request under the lead that waits on the person:
 /// what it asks, over who asks.
 struct AskRowView: View {
     let question: String
@@ -188,7 +216,7 @@ struct AskRowView: View {
     }
 }
 
-/// In a lead's card, a workstream: a glyph for an orchestrator or a worker
+/// In Agents, a workstream: a glyph for an orchestrator or a worker
 /// on its own, its title, and what it comes to under it. A finished one is
 /// muted.
 struct StreamRowView: View {
@@ -262,46 +290,13 @@ struct FoldHeader<Title: View>: View {
     }
 }
 
-/// A line that folds the sessions under it, indented as they are: a fold,
-/// a settled line, a lead's done line. A tap opens or closes it, unless
-/// the search holds it open.
-struct FoldLine<Title: View>: View {
-    let fold: ListFold
-    let toggle: () -> Void
-    @ViewBuilder let title: Title
-    @ScaledLayout private var layout
-
-    var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: layout[Space.compact]) {
-                if fold != .held {
-                    Chevron(open: fold == .open)
-                }
-                title
-                Spacer(minLength: Space.joined.points)
-            }
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .contentShape(.rect)
-            .frame(minHeight: Control.hitArea.points)
-        }
-        .buttonStyle(.plain)
-        .disabled(fold == .held)
-        .accessibilityValue(fold == .closed ? "Folded" : "Open")
-    }
-}
-
-/// "· 1 needs you · 2 working": each that counts any, in its mark's
-/// color, as rho-ui's fold lines say them.
 struct Tally: View {
     var waiting: UInt32 = 0
     var done: UInt32 = 0
-    var working: UInt32 = 0
 
     var body: some View {
         part(waiting, waiting > 1 ? "need you" : "needs you", .needsYou)
         part(done, "done", .done)
-        part(working, "working", .working)
     }
 
     @ViewBuilder private func part(_ count: UInt32, _ word: String, _ mark: MarkKind) -> some View {
