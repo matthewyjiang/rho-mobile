@@ -516,8 +516,11 @@ extension Fixtures {
     static func agent(_ text: String) -> TimelineRow { .agent(entry: 0, text: text) }
 
     /// A card rho sent: one event, and its body.
-    static func card(_ text: String, _ urgency: Urgency, _ tone: NoticeTone, detail: String?) -> TimelineRow {
-        .notice(entry: 0, lines: [NoticeLine(text: text, urgency: urgency, tone: tone)], detail: detail)
+    static func card(
+        _ text: String, _ urgency: Urgency, _ tone: NoticeTone, detail: String?, isProcess: Bool = false
+    ) -> TimelineRow {
+        let line = NoticeLine(text: text, urgency: urgency, tone: tone, isProcess: isProcess)
+        return .notice(entry: 0, lines: [line], detail: detail)
     }
 
     /// A turn rho began of its own, as a card above says why.

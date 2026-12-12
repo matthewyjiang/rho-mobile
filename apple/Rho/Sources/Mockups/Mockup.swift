@@ -135,7 +135,6 @@ struct Mockup: Identifiable {
         Mockup(id: "04-session-steer", path: [tally], seed: Seed(draft: "Also cover three-way ties", focusComposer: true)),
         Mockup(id: "04-session-done", path: [tally], change: done),
         Mockup(id: "04-session-command-notice", path: [tally]) { store in
-            done(store)
             let command = """
             Completed · set -e;
             python3 - <<'PY'
@@ -150,7 +149,7 @@ struct Mockup: Identifiable {
             store.timelines[Fixtures.tally] = Fixtures.timeline([
                 Fixtures.user("Count the fruit in the sample."),
                 Fixtures.card("Started", .notable, .accent, detail: "Reading the sample."),
-                Fixtures.card(command, .notable, .success, detail: "Three distinct fruits."),
+                Fixtures.card(command, .notable, .success, detail: "Three distinct fruits.", isProcess: true),
             ], state: .idle)
         },
         Mockup(id: "04-session-worked", path: [tally], seed: Seed(folds: worked), change: done),

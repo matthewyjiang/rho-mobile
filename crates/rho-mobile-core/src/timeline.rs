@@ -322,13 +322,30 @@ pub enum TimelineRow {
 /// rail draws it.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct NoticeLine {
-    /// The event in words, one line of plain text, such as "Needs a
-    /// decision · Wire the list".
+    /// The full event in plain text, including any newlines in a command.
     pub text: String,
     /// What it asks of the reader: whether its dot is filled.
     pub urgency: Urgency,
     /// How it reads: its dot's color, where its urgency leaves room.
     pub tone: NoticeTone,
+    /// Whether the event is about a background process.
+    pub is_process: bool,
+}
+
+impl NoticeLine {
+    fn new(
+        text: &str,
+        urgency: Urgency,
+        tone: NoticeTone,
+        subject: Option<&NotificationSubject>,
+    ) -> Self {
+        Self {
+            text: text.to_owned(),
+            urgency,
+            tone,
+            is_process: matches!(subject, Some(NotificationSubject::Process { .. })),
+        }
+    }
 }
 
 /// A run of tool calls and thoughts, which shows as one line.
@@ -728,18 +745,22 @@ impl TimelineRow {
 /// per event it tells of, each as urgent and in the tone rho says of it,
 /// or its title alone from a rho that doesn't say.
 fn lines(notice: &Notice) -> Vec<NoticeLine> {
-    let items = notice.items().iter().map(|item| NoticeLine {
-        text: item.text.clone(),
-        urgency: notice.item_urgency(item),
-        tone: notice.item_tone(item),
+    let items = notice.items().iter().map(|item| {
+        NoticeLine::new(
+            &item.text,
+            notice.item_urgency(item),
+            notice.item_tone(item),
+            Some(&item.subject),
+        )
     });
     let lines: Vec<NoticeLine> = items.collect();
     if lines.is_empty() {
-        return vec![NoticeLine {
-            text: notice.title().to_owned(),
-            urgency: notice.urgency(),
-            tone: notice.tone(),
-        }];
+        return vec![NoticeLine::new(
+            notice.title(),
+            notice.urgency(),
+            notice.tone(),
+            None,
+        )];
     }
     lines
 }
@@ -943,7 +964,22 @@ pub(crate) fn index(n: usize) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::without_routing;
+    use super::{without_routing, NoticeLine, NoticeTone, NotificationSubject, SessionId, Urgency};
+
+    #[test]
+    fn only_a_process_subject_marks_a_command() {
+        let text = "Completed · set -e;\nprint tally";
+        let line = |subject| NoticeLine::new(text, Urgency::Notable, NoticeTone::Success, subject);
+        let process = NotificationSubject::Process { id: "p".to_owned() };
+        let session = NotificationSubject::Session {
+            id: SessionId::new("s"),
+        };
+        let command = line(Some(&process));
+        assert!(command.is_process);
+        assert_eq!(command.text, text);
+        assert!(!line(Some(&session)).is_process);
+        assert!(!line(None).is_process);
+    }
 
     /// A card about a session opens with rho's routing line, which names
     /// the session by its id: its body starts after it. A body that opens

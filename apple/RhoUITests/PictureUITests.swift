@@ -58,6 +58,34 @@ final class PictureUITests: XCTestCase {
         }
     }
 
+    func testAProcessNoticeFoldsToOneLineAtAccessibilitySize() {
+        let app = XCUIApplication()
+        app.terminate()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: wait))
+        app.launchArguments = [
+            "-mockup", "04-session-command-notice",
+            "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityLarge.rawValue,
+        ]
+        app.launch()
+
+        let started = app.buttons["Started"]
+        let command = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Completed · set -e;'")).firstMatch
+        XCTAssertTrue(command.waitForExistence(timeout: wait))
+        XCTAssertTrue(started.exists)
+        let oneLine = started.frame.height
+        XCTAssertEqual(command.frame.height, oneLine, accuracy: 1)
+        command.tap()
+        holds(command, "value == 'Open'", "the command opens")
+        XCTAssertTrue(command.label.contains("Tally complete"))
+        XCTAssertGreaterThan(command.frame.height, oneLine)
+        let detail = app.descendants(matching: .any)["notice-detail"]
+        XCTAssertTrue(detail.waitForExistence(timeout: wait))
+        command.tap()
+        XCTAssertTrue(detail.waitForNonExistence(timeout: wait))
+        holds(command, "value == 'Folded'", "the command folds again")
+        XCTAssertEqual(command.frame.height, oneLine, accuracy: 1)
+    }
+
     func testAnEditOpensAndFoldsAtAccessibilitySize() {
         withFakeMachine { fake in
             let app = follow(fake, textSize: .accessibilityLarge)
