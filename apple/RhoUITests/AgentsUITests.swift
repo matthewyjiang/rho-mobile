@@ -69,14 +69,14 @@ final class AgentsUITests: XCTestCase {
             let lead = row("Ship the phone")
             XCTAssertTrue(lead.waitForExistence(timeout: wait))
             lead.tap()
-            XCTAssertTrue(app.buttons["Agents"].waitForExistence(timeout: wait))
-            app.buttons["Agents"].tap()
+            XCTAssertTrue(app.buttons["session-agents"].waitForExistence(timeout: wait))
+            app.buttons["session-agents"].tap()
             let stream = row("Wire the list")
             XCTAssertTrue(stream.waitForExistence(timeout: wait), "the workstream is listed: \(app.debugDescription)")
             stream.tap()
             XCTAssertTrue(app.navigationBars["Wire the list"].waitForExistence(timeout: wait), "the workstream opened")
 
-            let agents = app.buttons["Agents"]
+            let agents = app.buttons["session-agents"]
             XCTAssertTrue(agents.waitForExistence(timeout: wait), "it offers its agents: \(app.debugDescription)")
             agents.tap()
             XCTAssertTrue(app.navigationBars["Agents"].waitForExistence(timeout: wait), "its agents opened")
