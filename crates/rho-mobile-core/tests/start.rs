@@ -306,7 +306,7 @@ fn starts_a_session_in_a_new_worktree_on_the_model_picked() {
         assert_eq!(machine.fake.prompts(&id), 1, "one turn");
         assert_eq!(machine.model(&id).await, ModelRef::new("fake", "large"));
         listed(&client, &id, |item| match *item {
-            ListItem::Session { row } => Some(row),
+            ListItem::Session { row, .. } => Some(row),
             _ => None,
         })
         .await;
@@ -320,19 +320,26 @@ fn starts_a_session_in_its_project_on_another_runtime() {
     let machine = Machine::start();
     block_on(async {
         let client = machine.client().await;
+        let new = || NewSession {
+            folder: path(&machine.project()),
+            checkout: Checkout::Local,
+            runtime: Runtime::Antigravity,
+            model: None,
+        };
+        let refused = client.open_session("devbox", new()).await;
+        assert!(
+            matches!(refused, Err(ClientError::Daemon { message }) if message.contains("Plan or Bypass"))
+        );
+        machine.fake.edit_agent_setting(
+            "general.permission_mode",
+            rho_ui_core::agent_settings::SettingValue::Text("plan".to_owned()),
+        );
         let id = client
-            .open_session(
-                "devbox",
-                NewSession {
-                    folder: path(&machine.project()),
-                    checkout: Checkout::Local,
-                    runtime: Runtime::Antigravity,
-                    model: None,
-                },
-            )
+            .open_session("devbox", new())
             .await
             .expect("the session opens")
             .session;
+        assert_eq!(machine.fake.asked_mode(), None);
         assert_eq!(machine.fake.asked_runtime(), Some(Runtime::Antigravity));
         assert_eq!(machine.fake.engine(&id), Some(Runtime::Antigravity));
         assert_eq!(machine.fake.worktrees(), 0);
@@ -363,7 +370,7 @@ fn starts_a_lead_in_a_folder_named_from_its_first_prompt() {
 
         assert_eq!(run(&client, &id, "move").await, "Moved.");
         listed(&client, &id, |item| match *item {
-            ListItem::Lead { row } => Some(row),
+            ListItem::Lead { row, .. } => Some(row),
             _ => None,
         })
         .await;

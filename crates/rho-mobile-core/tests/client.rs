@@ -20,11 +20,11 @@ use futures::FutureExt as _;
 use rho_mobile_core::{
     AgentItem, AgentPart, AgentsListing, BridgeRefusal, ChildRole, Client, ClientError,
     ClientEvent, Composing, ConnectionFailure, ConnectionState, DetachReason, Focus, Heard,
-    ImageError, ImageRef, InputForm, InputReply, Lead, ListFold, ListItem, ListState, ListToggle,
-    Machine, MarkKind, NoticeLine, NoticeTone, OptionKind, Origin, OutgoingAttachment, PromptKey,
-    Resume, RhoNotice, RowSpan, SearchLine, SectionHeader, SessionListing, SessionMove,
-    SessionOrigin, SessionTimeline, SessionWriter, Shelf, Snooze, StreamKind, TimelineRow,
-    ToolBody, ToolFact, ToolKind, Turn, TurnState, Urgency, WorkStep,
+    ImageError, ImageRef, InboxActivity, InputForm, InputReply, Lead, ListFold, ListItem,
+    ListState, ListToggle, Machine, MarkKind, NoticeLine, NoticeTone, OptionKind, Origin,
+    OutgoingAttachment, PromptKey, Resume, RhoNotice, RowSpan, SearchLine, SectionHeader,
+    SessionListing, SessionMove, SessionOrigin, SessionTimeline, SessionWriter, Shelf, Snooze,
+    StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn, TurnState, Urgency, WorkStep,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -287,11 +287,16 @@ fn header<'a>(list: &'a SessionListing, id: &str) -> Option<&'a SectionHeader> {
     section.header.as_ref()
 }
 
-/// The sessions `list` draws at the top level: the leads and the active
-/// sessions.
+fn lead_activity(list: &SessionListing) -> Option<&InboxActivity> {
+    items(list).find_map(|item| match item {
+        ListItem::Lead { activity, .. } => Some(activity),
+        _ => None,
+    })
+}
+
 fn top(list: &SessionListing) -> Vec<&str> {
     drawn(list, |item| match *item {
-        ListItem::Lead { row } | ListItem::Session { row } => Some(row),
+        ListItem::Lead { row, .. } | ListItem::Session { row, .. } => Some(row),
         _ => None,
     })
 }
@@ -2310,27 +2315,14 @@ fn a_session_started_from_another_machine_folds_under_its_starter() {
         .expect("a valid machine");
     block_on(async {
         let list = listed(&client, "the worker's family", |list| {
-            lines(list, "sessions").contains(&"fold-devbox/s1".to_owned())
-        })
-        .await;
-        assert_eq!(
-            lines(&list, "sessions"),
-            ["session-devbox/s1", "fold-devbox/s1"],
-            "the worker folds under its starter, not on its own: {list:#?}"
-        );
-        assert!(
-            items(&list).any(|item| matches!(item, ListItem::Fold { working: 1, .. })),
-            "the fold counts it at work: {list:#?}"
-        );
-        client.toggle(&ListToggle::Fold {
-            machine: "devbox".to_owned(),
-            session: "s1".to_owned(),
-        });
-        let list = listed(&client, "the family open", |list| {
-            lines(list, "sessions").len() == 3
-        })
-        .await;
-        assert_eq!(lines(&list, "sessions")[2], "child-mac/worker");
+            items(list).any(|item| matches!(item, ListItem::Session { activity: Some(activity), .. } if activity.working == 1))
+        }).await;
+        assert_eq!(lines(&list, "sessions"), ["session-devbox/s1"]);
+        let agents = client.agents("devbox", "s1").expect("the starter's agents");
+        assert!(agents
+            .rows
+            .iter()
+            .any(|row| row.id == "worker" && row.machine == "mac"));
 
         client
             .steer("mac", "worker", "that's enough", Vec::new())
@@ -2778,12 +2770,8 @@ fn a_removed_machine_lists_nothing_more() {
     assert!(!laptop(&client.sessions()));
 }
 
-/// A lead's tree lists as rho-ui's sidebar lists it: the lead and the
-/// person's own session at the top, the orchestrator the lead started in
-/// the lead's card as its workstream, and a worker's question as the
-/// lead's ask. The workers show nowhere on their own.
 #[test]
-fn a_lead_lists_its_workstreams_and_asks_not_its_workers() {
+fn a_lead_summarizes_its_workers_and_targets_only_a_sole_requester() {
     let machine = Machine1::start(Script::default());
     let fake = &machine.fake;
     fake.save_lead("lead", Path::new("/leads/ship"), "Ship the phone", &[]);
@@ -2801,12 +2789,10 @@ fn a_lead_lists_its_workstreams_and_asks_not_its_workers() {
         .expect("a valid machine");
     block_on(async {
         let list = listed(&client, "the worker's question", |list| {
-            items(list).any(|item| matches!(item, ListItem::Ask { .. }))
+            lead_activity(list).is_some_and(|a| a.waiting == 1)
         })
         .await;
         assert_eq!(top(&list), ["lead", "mine"], "{list:#?}");
-        // The lead's card, under the leads' header, then the person's own
-        // session under its own.
         assert_eq!(sections(&list), ["leads", "sessions", "shelf-settled"]);
         assert!(matches!(
             header(&list, "leads"),
@@ -2816,43 +2802,19 @@ fn a_lead_lists_its_workstreams_and_asks_not_its_workers() {
                 ..
             })
         ));
-        let streams = drawn(&list, |item| match *item {
-            ListItem::Stream {
-                row,
-                kind: StreamKind::Orchestrator,
-                ..
-            } => Some(row),
-            _ => None,
-        });
-        assert_eq!(streams, ["orch"], "the lead's one workstream");
-        let asks: Vec<(&str, &str)> = items(&list)
-            .filter_map(|item| match item {
-                ListItem::Ask { row, question, .. } => Some((id(&list, *row), question.as_str())),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(asks, [("w1", "Merge #12 first?")]);
-        let elsewhere = drawn(&list, |item| match *item {
-            ListItem::Child { row } | ListItem::Shelved { row, .. } => Some(row),
-            _ => None,
-        });
-        assert!(elsewhere.is_empty(), "{elsewhere:?}");
-        let ask = items(&list)
-            .find_map(|item| match item {
-                ListItem::Ask { input, .. } => Some(format!("ask-devbox/w1-{input}")),
-                _ => None,
-            })
-            .expect("the worker's ask");
-        let card: Vec<&str> = list.sections[0]
-            .lines
-            .iter()
-            .map(|line| line.id.as_str())
-            .collect();
+        assert_eq!(lines(&list, "leads"), ["lead-devbox/lead"]);
+        let activity = lead_activity(&list).expect("the lead's activity");
         assert_eq!(
-            card,
-            ["lead-devbox/lead", ask.as_str(), "stream-devbox/orch",],
-            "{list:#?}"
+            id(&list, activity.only_request.expect("one requester")),
+            "w1"
         );
+        assert_eq!(activity.total, 2);
+        fake.pose("w2", Pose::Question("Ready to ship?"));
+        let both = listed(&client, "both workers waiting", |list| {
+            lead_activity(list).is_some_and(|a| a.waiting == 2)
+        })
+        .await;
+        assert_eq!(lead_activity(&both).expect("the lead").only_request, None);
         assert!(
             list.rows.iter().any(|row| row.id == "w2"),
             "listed, not drawn"
@@ -2891,20 +2853,16 @@ fn pull_requests_mark_workstreams_and_watchers() {
     client
         .connect(&machine.machine(TOKEN))
         .expect("a valid machine");
-    let stream_mark = |list: &SessionListing| {
-        items(list).find_map(|item| match item {
-            ListItem::Stream { row, mark, .. } if id(list, *row) == "orch" => Some(mark.clone()),
-            _ => None,
-        })
-    };
     block_on(async {
         let list = listed(&client, "the workers' pull requests", |list| {
-            stream_mark(list).is_some_and(|mark| mark.progress.is_some())
+            lead_activity(list).is_some_and(|a| a.merged == 1)
         })
         .await;
-        let mark = stream_mark(&list).expect("the orchestrator's mark");
-        assert_eq!(mark.progress.as_deref(), Some("1 of 2 merged"));
-        assert_eq!(mark.kind, MarkKind::CiFailing);
+        let activity = lead_activity(&list).expect("the lead's progress");
+        assert_eq!(
+            (activity.merged, activity.total, activity.failing),
+            (1, 2, 1)
+        );
         assert_ne!(status(&list, "w2"), Some(MarkKind::Watching));
 
         client
@@ -2960,7 +2918,7 @@ fn agents_list_a_leads_tree_and_an_orchestrators_workers() {
         .expect("a valid machine");
     block_on(async {
         listed(&client, "the worker's question", |list| {
-            items(list).any(|item| matches!(item, ListItem::Ask { .. }))
+            lead_activity(list).is_some_and(|a| a.waiting == 1)
         })
         .await;
 
@@ -3045,7 +3003,7 @@ fn a_followed_sessions_agents_change_though_the_list_does_not() {
     client
         .connect(&machine.machine(TOKEN))
         .expect("a valid machine");
-    let asks = |list: &SessionListing| items(list).any(|item| matches!(item, ListItem::Ask { .. }));
+    let asks = |list: &SessionListing| lead_activity(list).is_some_and(|a| a.waiting == 1);
     let asked = |agents: &AgentsListing| -> Vec<String> {
         (agents.parts.iter())
             .flat_map(|part| &part.lines)
@@ -3119,7 +3077,7 @@ fn a_leads_done_workstreams_and_subagents_finish() {
         |part: AgentPart| move |agents: &AgentsListing| agents.parts.iter().any(|p| p.part == part);
     block_on(async {
         listed(&client, "the workstream", |list| {
-            items(list).any(|item| matches!(item, ListItem::Stream { .. }))
+            list.rows.iter().any(|row| row.id == "orch")
         })
         .await;
         let lead = client.agents("devbox", "lead").expect("a lead's agents");
@@ -3729,7 +3687,7 @@ fn quiet_sessions_settle_under_a_folded_shelf() {
         })
         .await;
         let shelved = drawn(&list, |item| match *item {
-            ListItem::Shelved { row, nested: false } => Some(row),
+            ListItem::Shelved { row } => Some(row),
             _ => None,
         });
         assert_eq!(shelved, ["s1", "old"], "newest first");
@@ -3763,48 +3721,21 @@ fn folds_open_and_shelves_page_as_toggled() {
         .expect("a valid machine");
     block_on(async {
         let list = listed(&client, "the family", |list| {
-            items(list).any(|item| matches!(item, ListItem::Fold { .. }))
-        })
-        .await;
-        // Each lead a card of its own, the first under the leads' header.
-        let mut cards: Vec<String> = list.sections[..2]
-            .iter()
-            .flat_map(|section| section.lines.iter().map(|line| line.id.clone()))
-            .collect();
-        cards.sort();
-        assert_eq!(
-            cards,
-            ["lead-devbox/lead", "lead-devbox/other"],
-            "{list:#?}"
-        );
-        let first = lines(&list, "leads");
-        assert_eq!(first.len(), 1, "a card under the header");
-        let second = cards.iter().find(|card| **card != first[0]);
-        assert_eq!(Some(&list.sections[1].id), second, "{list:#?}");
-        assert_eq!(list.sections[1].header, None, "a card of its own");
-        assert_eq!(
-            lines(&list, "sessions"),
-            ["session-devbox/mine", "fold-devbox/mine"],
-            "the family folded"
-        );
-
-        let fold = items(&list).find_map(|item| match item {
-            ListItem::Fold { toggle, .. } => Some(toggle.clone()),
-            _ => None,
-        });
-        assert_eq!(
-            fold,
-            Some(ListToggle::Fold {
-                machine: "devbox".to_owned(),
-                session: "mine".to_owned(),
+            items(list).any(|item| {
+                matches!(
+                    item,
+                    ListItem::Session {
+                        activity: Some(_),
+                        ..
+                    }
+                )
             })
-        );
-        client.toggle(&fold.expect("the fold"));
-        let list = listed(&client, "the family open", |list| {
-            lines(list, "sessions").len() == 3
         })
         .await;
-        assert_eq!(lines(&list, "sessions")[2], "child-devbox/sub");
+        let mut leads = lines(&list, "leads");
+        leads.sort();
+        assert_eq!(leads, ["lead-devbox/lead", "lead-devbox/other"]);
+        assert_eq!(lines(&list, "sessions"), ["session-devbox/mine"]);
 
         let Some(SectionHeader::Leads { toggle, .. }) = header(&list, "leads") else {
             panic!("the leads' header: {list:#?}");

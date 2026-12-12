@@ -112,15 +112,21 @@ async fn runtimes(daemon: &Daemon) -> Result<Vec<RuntimeChoice>, ClientError> {
     let mut runtimes = Vec::with_capacity(listed.len());
     for info in listed {
         let runtime = info.runtime();
+        let label = if info.preview() {
+            format!("{} preview", runtime.name())
+        } else {
+            runtime.name().to_owned()
+        };
         let unavailable = info.unavailable().map(str::to_owned);
         let choice = match info.models() {
             RuntimeModels::Session => RuntimeChoice {
+                label,
                 unavailable,
                 ..rho(daemon).await
             },
             RuntimeModels::Listed { models, default } => RuntimeChoice {
                 runtime,
-                label: runtime.label().to_owned(),
+                label,
                 unavailable,
                 default_model: models
                     .iter()
@@ -130,7 +136,7 @@ async fn runtimes(daemon: &Daemon) -> Result<Vec<RuntimeChoice>, ClientError> {
             },
             RuntimeModels::Unlisted => RuntimeChoice {
                 runtime,
-                label: runtime.label().to_owned(),
+                label,
                 unavailable,
                 models: Vec::new(),
                 default_model: None,
@@ -152,7 +158,7 @@ async fn rho(daemon: &Daemon) -> RuntimeChoice {
     let models = daemon.list_models().await.unwrap_or_default();
     RuntimeChoice {
         runtime: Runtime::Rho,
-        label: Runtime::Rho.label().to_owned(),
+        label: Runtime::Rho.name().to_owned(),
         unavailable: None,
         models: models.iter().map(pick).collect(),
         default_model: None,

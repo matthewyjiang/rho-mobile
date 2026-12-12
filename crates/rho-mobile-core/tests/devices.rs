@@ -125,7 +125,11 @@ fn pairs_lists_and_revokes_another_device() {
 
         let ipad = within(
             "the redeem",
-            pair(code.pairing.clone(), "Matt's iPad".to_owned()),
+            pair(
+                code.pairing.clone(),
+                "Matt's iPad".to_owned(),
+                "phone".to_owned(),
+            ),
         )
         .await
         .expect("the code pairs");
@@ -190,7 +194,11 @@ fn revokes_this_device() {
     let first = connected(&fake.machine("devbox".to_owned()));
     let paired = block_on(within(
         "the redeem",
-        pair(fake.pairing_code("devbox"), "iPhone".to_owned()),
+        pair(
+            fake.pairing_code("devbox"),
+            "iPhone".to_owned(),
+            "phone".to_owned(),
+        ),
     ))
     .expect("the code pairs");
     let machine = Machine {

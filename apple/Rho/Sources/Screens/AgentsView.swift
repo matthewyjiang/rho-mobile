@@ -107,6 +107,7 @@ struct AgentsButton: View {
             }
         }
         .accessibilityLabel("Agents")
+        .accessibilityIdentifier("session-agents")
         .accessibilityValue(count > 0 ? "\(count)" : "")
     }
 }

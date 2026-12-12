@@ -1,9 +1,8 @@
 //! The session list: rho-ui-core's [`SessionList`], every machine's
 //! sessions in one, fed from each daemon as rho-ui's desktop feeds its
 //! sidebar, and laid out for the app as records ([`SessionListing`]): the
-//! leads first, each over its card of requests and workstreams, then the
-//! person's own sessions, with the sessions each started folded under it,
-//! then the Snoozed and Settled shelves. A session's agents, as rho-ui's
+//! leads first, then active sessions, then the Snoozed and Settled
+//! shelves. A session's agents, as rho-ui's
 //! desktop lists them in its Agents tab, come of the same list
 //! ([`AgentsListing`]).
 //!
@@ -40,8 +39,8 @@ pub use agents::{AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart};
 pub(crate) use follow::{follow, Freshness, PullRequestList, Read};
 use listing::listing;
 pub use listing::{
-    Heard, ListFold, ListItem, ListLine, ListRow, ListSection, ListToggle, Mark, MarkKind,
-    SectionHeader, SessionListing, SessionOrigin,
+    Heard, InboxActivity, ListFold, ListItem, ListLine, ListRow, ListSection, ListToggle, Mark,
+    MarkKind, SectionHeader, SessionListing, SessionOrigin,
 };
 pub use moves::{SessionMove, Snooze};
 use workspaces::Workspaces;
@@ -235,12 +234,6 @@ impl Sessions {
     pub(crate) fn toggle(&mut self, toggle: &ListToggle) {
         match toggle {
             ListToggle::Leads => self.list.toggle_leads(),
-            ListToggle::Fold { machine, session } => {
-                self.list.toggle_fold(&session_key(machine, session));
-            }
-            ListToggle::Settled { machine, session } => {
-                self.list.toggle_settled(&session_key(machine, session));
-            }
             ListToggle::Shelf { shelf } => self.list.toggle(*shelf),
             ListToggle::More { shelf } => self.list.show_more(*shelf),
         }

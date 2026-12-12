@@ -1,10 +1,6 @@
 import RhoMobileCore
 import XCTest
 
-/// The session list with a lead, in the ordinary app, paired with a fake
-/// machine (`Harness.swift`): as on the desktop, the lead and the person's
-/// own sessions list, and the sessions the lead started list in its card,
-/// not on their own.
 @MainActor
 final class LeadsUITests: XCTestCase {
     override func setUp() {
@@ -12,12 +8,7 @@ final class LeadsUITests: XCTestCase {
         executionTimeAllowance = 180
     }
 
-    /// A lead started an orchestrator, which started two workers, and one
-    /// of them asks the person something. The list shows the lead and the
-    /// person's session; the lead's card shows the orchestrator as its
-    /// workstream and the worker's question, but the workers have no rows
-    /// of their own. Tapping the workstream opens it.
-    func testALeadListsItsWorkstreamNotItsWorkers() {
+    func testLeadActivityOpensTheOnlyRequester() {
         withFakeMachine { fake in
             fake.saveSession(id: "mine", title: "Tidy my notes")
             fake.saveLead(id: "lead", title: "Ship the phone")
@@ -32,23 +23,23 @@ final class LeadsUITests: XCTestCase {
             let row = { (text: String) in
                 app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
             }
-            for shown in ["Ship the phone", "Tidy my notes", "Merge #12 first?", "Wire the list"] {
-                XCTAssertTrue(row(shown).waitForExistence(timeout: wait), "\(shown) is listed: \(app.debugDescription)")
-            }
-            XCTAssertFalse(row("Worker two").exists, "a worker has no row: \(app.debugDescription)")
-            let ownRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Worker one")).firstMatch
-            XCTAssertFalse(ownRow.exists, "the asking worker shows under its question alone")
-
-            row("Wire the list").tap()
-            XCTAssertTrue(app.navigationBars["Wire the list"].waitForExistence(timeout: wait), "the workstream opened")
-            eventually("the workstream is followed") { fake.followers(session: "orch") == 1 }
+            let activity = row("1 needs you")
+            XCTAssertTrue(activity.waitForExistence(timeout: wait))
+            XCTAssertTrue(activity.label.contains("0 of 2 merged"))
+            XCTAssertTrue(row("Ship the phone").exists)
+            XCTAssertTrue(row("Tidy my notes").exists)
+            XCTAssertFalse(row("Wire the list").exists)
+            XCTAssertFalse(row("Worker one").exists)
+            activity.tap()
+            XCTAssertTrue(app.navigationBars["Worker one"].waitForExistence(timeout: wait))
+            eventually("the requester is followed") { fake.followers(session: "w1") == 1 }
         }
     }
 
     /// With leads listed, the list shows the Leads header in full under
     /// the search field, which sits under the title, not tucked beneath it
     /// nor at the foot of the screen: right after pairing, and when the
-    /// app opens again. The lead's card lists its title.
+    /// app opens again. The lead's title is visible.
     func testTheLeadsHeaderShowsUnderTheSearchField() {
         withFakeMachine { fake in
             fake.saveSession(id: "mine", title: "Tidy my notes")
