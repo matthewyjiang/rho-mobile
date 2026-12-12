@@ -55,12 +55,16 @@ struct QuestionsForm: View {
                         VStack(alignment: .leading, spacing: layout[Space.part]) {
                             if let header = question.header {
                                 Text(header)
+                                    .font(.footnote)
+                                    .foregroundStyle(Color(uiColor: .secondaryLabel))
                             }
                             Text(question.prompt)
-                                .font(.headline)
-                                .foregroundStyle(.primary)
-                                .textCase(nil)
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(Color(uiColor: .label))
                         }
+                        .textCase(nil)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isHeader)
                     } footer: {
                         if let help = question.help { Text(help) }
                     }
@@ -94,23 +98,21 @@ struct QuestionsForm: View {
             // One answer to a single-choice question: a pick or the user's own.
             if !question.multiple { own[question.id] = nil }
         } label: {
-            // A checkmark at the end, as iOS marks a pick in a list (Settings,
-            // Clock's Repeat), whether one or several may be picked.
-            HStack(spacing: layout[Space.group]) {
-                VStack(alignment: .leading, spacing: layout[Row.detail]) {
+            VStack(alignment: .leading, spacing: layout[Row.detail]) {
+                HStack(alignment: .firstTextBaseline, spacing: layout[Space.group]) {
                     Text(choice.label)
-                    if let description = choice.description {
-                        Text(description)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(sending ? Color.secondary : Color.rhoAccent)
+                        .opacity(on ? 1 : 0)
+                        .accessibilityHidden(true)
                 }
-                Spacer(minLength: Space.joined.points)
-                Image(systemName: "checkmark")
-                    .fontWeight(.semibold)
-                    .foregroundStyle(sending ? Color.secondary : Color.rhoAccent)
-                    .opacity(on ? 1 : 0)
-                    .accessibilityHidden(true)
+                if let description = choice.description {
+                    Text(description)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
             .frame(minHeight: Control.hitArea.points)
             .contentShape(.rect)
