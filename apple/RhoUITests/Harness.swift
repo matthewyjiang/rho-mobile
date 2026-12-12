@@ -34,6 +34,7 @@ extension XCTestCase {
     /// Larger Text sets it.
     func launch(forgetting: Bool, textSize: UIContentSizeCategory? = nil) -> XCUIApplication {
         let app = XCUIApplication()
+        terminateBeforeLaunching(app)
         app.launchArguments = forgetting ? ["-forget-machines", "YES"] : []
         if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize.rawValue] }
         app.launch()
@@ -41,8 +42,19 @@ extension XCTestCase {
     }
 
     func relaunch(_ app: XCUIApplication) {
+        terminateBeforeLaunching(app)
         app.launchArguments = []
         app.launch()
+    }
+
+    /// A launch terminates a running instance itself, inside the same call
+    /// that asks Xcode to start the next one. Keep teardown separate, and
+    /// wait for XCTest to observe it, so one instance's termination never
+    /// overlaps the next instance's launch. Terminate unconditionally: the
+    /// state is only passively observed, so it can still be stale here.
+    private func terminateBeforeLaunching(_ app: XCUIApplication) {
+        app.terminate()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: wait), "the running app terminated")
     }
 
     /// Opens Pair from the empty session list, pastes `pairing` into it
@@ -126,10 +138,18 @@ extension XCTestCase {
 
     /// Types `text` into `field` once it has the keyboard: focus lands a
     /// moment after the tap or the button that gives it, and `typeText`
-    /// fails before then.
+    /// fails before then. Its keys can still be reaching the field when it
+    /// returns, so wait for all of them: Send can otherwise read only their
+    /// first one on a slow simulator.
     func typeText(_ text: String, into field: XCUIElement) {
         XCTAssertTrue(field.wait(for: \.hasKeyboardFocus, toEqual: true, timeout: wait), "the keyboard is in \(field)")
+        let before = field.value as? String ?? ""
         field.typeText(text)
+        let typed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", before + text),
+            object: field
+        )
+        XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: wait), .completed, "the field took the whole message")
     }
 
     /// Keeps a screenshot of `app` as `name`, for the pull request.
@@ -142,7 +162,7 @@ extension XCTestCase {
 
     /// The composer's glass: the field and its controls.
     func composerBar(_ app: XCUIApplication) -> XCUIElement {
-        let bar = app.descendants(matching: .any).matching(identifier: "Composer bar").firstMatch
+        let bar = app.otherElements["Composer bar"]
         XCTAssertTrue(bar.waitForExistence(timeout: wait), "the composer")
         return bar
     }
@@ -198,7 +218,7 @@ extension XCTestCase {
 
     /// Types `text` in the composer, once it shows.
     func compose(_ app: XCUIApplication, _ text: String) {
-        let composer = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
+        let composer = app.textFields["Composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: wait), "the composer")
         composer.tap()
         typeText(text, into: composer)

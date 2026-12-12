@@ -138,8 +138,12 @@ jobs:
       # so the UI tests start on a settled device with the app's cold first
       # launch behind them: that launch has taken 93 s here, past the 60 s
       # XCUIApplication gives Xcode to start the app. simctl's launch
-      # returns once the process exists, so leave it running to finish;
-      # XCTest terminates it for its own clean first launch.
+      # returns before that launch finishes, so leave this instance running:
+      # terminating it here can cut the warm-up short, and the first UI
+      # test terminates it before launching its own. XCTest reads its
+      # application-state timeout once, through the runner's undocumented
+      # XCUIApplicationStateTimeout default; give it 180 s before the runner
+      # starts.
       - name: Boot the Simulator and launch the app once
         timeout-minutes: 10
         run: |
@@ -148,6 +152,7 @@ jobs:
           id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
           xcrun simctl install "$SIMULATOR" "$app"
           xcrun simctl launch "$SIMULATOR" "$id"
+          xcrun simctl spawn "$SIMULATOR" defaults write "$id.uitests.xctrunner" XCUIApplicationStateTimeout -float 180
       - name: XCTest and UI tests in the Simulator
         id: tests
         run: |
