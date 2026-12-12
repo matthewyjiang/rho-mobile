@@ -7,7 +7,10 @@
 
 use rho_ui_core::{DevicePushRegisterParams, DevicePushRegisterResponse, PushError};
 
-use crate::{client::Client, event::ClientError};
+use crate::{
+    client::{Client, PushOwnership},
+    event::ClientError,
+};
 
 /// Which of the push service's environments a token is for: APNs' sandbox
 /// for development builds, production for the builds testers and the App
@@ -103,19 +106,21 @@ impl Client {
     ) -> Result<PushRegistration, ClientError> {
         let (link, daemon, _write) = self.daemon_for_pairing_write(machine, pairing)?;
         let registration = DevicePushRegisterParams::new(token, environment.into(), key);
-        let _push_order = link.push_write_order().await;
+        let mut ownership = link.push_write_order().await;
         if self.machine_pairing(machine) != Some(pairing) {
             return Err(ClientError::UnknownMachine {
                 machine: machine.to_owned(),
             });
         }
-        Ok(PushRegistration::of(
-            daemon.register_push(&registration).await?,
-        ))
+        let registered = daemon.register_push(&registration).await?;
+        *ownership = PushOwnership::Registered;
+        Ok(PushRegistration::of(registered))
     }
 
     /// Stops pairing `pairing` of `machine`'s push notifications to the
-    /// device the app runs on. Returns whether it was registered: `false`
+    /// device the app runs on. Without a confirmed registration by this
+    /// installation, no request is sent (a v1 paste can be shared).
+    /// Returns whether it was registered: `false`
     /// is no error, so an unregister may be sent again. A suspend waits
     /// for it to be answered. A pairing removed or replaced meanwhile
     /// reads as unknown rather than unregistering its replacement.
@@ -125,12 +130,17 @@ impl Client {
     /// As [`Self::register_push`], bar a refused token, environment or key.
     pub async fn unregister_push(&self, machine: &str, pairing: u64) -> Result<bool, ClientError> {
         let (link, daemon, _write) = self.daemon_for_pairing_write(machine, pairing)?;
-        let _push_order = link.push_write_order().await;
+        let mut ownership = link.push_write_order().await;
         if self.machine_pairing(machine) != Some(pairing) {
             return Err(ClientError::UnknownMachine {
                 machine: machine.to_owned(),
             });
         }
-        Ok(daemon.unregister_push().await?)
+        if *ownership == PushOwnership::Idle {
+            return Ok(false);
+        }
+        let removed = daemon.unregister_push().await?;
+        *ownership = PushOwnership::Idle;
+        Ok(removed)
     }
 }

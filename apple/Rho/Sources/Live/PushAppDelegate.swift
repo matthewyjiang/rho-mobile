@@ -20,7 +20,7 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
                 UNNotificationCategory(identifier: $0, actions: [], intentIdentifiers: [])
             }
         ))
-        application.registerForRemoteNotifications()
+        if PushCenter.shared.injectedPermission == nil { application.registerForRemoteNotifications() }
         return true
     }
 
@@ -28,6 +28,7 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         _ application: UIApplication,
         didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
     ) {
+        guard PushCenter.shared.injectedPermission == nil else { return }
         PushCenter.shared.setDeviceToken(deviceToken.map { String(format: "%02x", $0) }.joined())
     }
 
@@ -35,7 +36,7 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         _ application: UIApplication,
         didFailToRegisterForRemoteNotificationsWithError error: any Error
     ) {
-        // APNs' error carries no device token.
+        guard PushCenter.shared.injectedPermission == nil else { return }
         log.error("registering for remote notifications failed: \(error.localizedDescription, privacy: .public)")
         PushCenter.shared.setRegistrationFailure(error)
     }

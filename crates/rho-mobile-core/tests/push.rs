@@ -167,6 +167,68 @@ fn a_device_registers_for_push_where_its_machine_sends_it() {
     });
 }
 
+/// Two phones can reuse a v1 bridge paste. A switch that never registered,
+/// or already finished turning off, must not unregister the other phone.
+#[test]
+fn a_reusable_pairing_does_not_imply_ownership() {
+    let fake = FakeMachine::start();
+    let machine = fake.machine("devbox".to_owned());
+    let first = connected(&machine);
+    let second = connected(&machine);
+    block_on(async {
+        register(&first, PushEnvironment::Production)
+            .await
+            .expect("first registers");
+        assert_eq!(unregister(&second).await, Ok(false), "never enabled");
+        assert_eq!(unregister(&first).await, Ok(true), "first still owns push");
+        register(&second, PushEnvironment::Sandbox)
+            .await
+            .expect("second registers");
+        assert_eq!(unregister(&first).await, Ok(false), "already off");
+        first.connect(&machine).expect("same device reconnects");
+        within("the reconnect", async {
+            loop {
+                if let ClientEvent::Connection {
+                    state: ConnectionState::Connected,
+                    ..
+                } = first.next_event().await
+                {
+                    break;
+                }
+            }
+        })
+        .await;
+        assert_eq!(unregister(&first).await, Ok(false), "off after reconnect");
+        assert!(
+            first.remove_unregistering_push("devbox", pairing(&first)),
+            "remove the idle pairing"
+        );
+        first.connect(&machine).expect("re-add the first device");
+        within("the new connection", async {
+            loop {
+                if let ClientEvent::Connection {
+                    state: ConnectionState::Connected,
+                    ..
+                } = first.next_event().await
+                {
+                    break;
+                }
+            }
+        })
+        .await;
+        assert_eq!(
+            unregister(&first).await,
+            Ok(false),
+            "removal cleanup completed"
+        );
+        assert_eq!(
+            unregister(&second).await,
+            Ok(true),
+            "the second phone kept its registration"
+        );
+    });
+}
+
 /// Forgetting a pairing removes it from the client at once, while its own
 /// connection unregisters in the background. A replacement under the same
 /// machine ID is another pairing: neither that background unregister nor

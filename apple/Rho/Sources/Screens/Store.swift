@@ -147,7 +147,7 @@ final class Store {
             switch token {
             case let .kept(token):
                 store.machines.append(MachineSummary(saved, state: .connecting))
-                store.connect(Machine(id: saved.id, address: saved.address, token: token), with: client)
+                store.connect(saved, token: token, with: client)
             case let .refused(refusal):
                 store.machines.append(MachineSummary(saved, state: .failed(failure: .refused(refusal))))
             }
@@ -246,10 +246,15 @@ final class Store {
         reconcilePush(machine: machine)
     }
 
-    private func connect(_ machine: Machine, with client: Client) {
+    private func connect(_ saved: SavedMachine, token: String, with client: Client) {
+        let machine = Machine(id: saved.id, address: saved.address, token: token)
         machinePairings[machine.id] = nil
         do {
-            try client.connect(machine: machine)
+            if saved.pushRegistered {
+                try client.connectWithRegisteredPush(machine: machine)
+            } else {
+                try client.connect(machine: machine)
+            }
             machinePairings[machine.id] = client.machinePairing(id: machine.id)
         } catch {
             if let index = machines.firstIndex(where: { $0.id == machine.id }) {
@@ -527,8 +532,10 @@ final class Store {
     private func performPush(_ action: PushAction, operation: PushOperationKey) async {
         guard let client else { return }
         do {
+            let registered: Bool
             switch action {
             case let .register(token, key):
+                registered = true
                 _ = try await client.registerPush(
                     machine: operation.machine,
                     pairing: operation.pairing,
@@ -537,10 +544,16 @@ final class Store {
                     key: key
                 )
             case .unregister:
+                registered = false
                 _ = try await client.unregisterPush(machine: operation.machine, pairing: operation.pairing)
             }
             if currentPairing(operation.pairing, machine: operation.machine) {
                 setPushProblem(.network, machine: operation.machine, problem: nil)
+                do {
+                    try MachineBook.recordRegistration(registered, machine: operation.machine)
+                } catch {
+                    setPushProblem(.persistence, machine: operation.machine, problem: words(of: error))
+                }
             }
         } catch {
             if currentPairing(operation.pairing, machine: operation.machine) {
@@ -610,7 +623,7 @@ final class Store {
         } else {
             machines.append(summary)
         }
-        connect(Machine(id: saved.id, address: saved.address, token: paired.token), with: client)
+        connect(saved, token: paired.token, with: client)
     }
 
     /// Forgets `machine`, its token, push key and sessions, and disconnects
