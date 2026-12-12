@@ -164,6 +164,18 @@ jobs:
       - name: Remove the App Store Connect key
         if: always()
         run: '[ -z "${ASC_KEY_PATH:-}" ] || rm -f "$ASC_KEY_PATH"'
+      # The proof fails unless the exported app and its notification
+      # extension are exactly the App IDs the profiles must cover, with
+      # production APNs on the app. It prints only those verified values,
+      # never entitlements or team identifiers.
+      - name: Check the exported push shape
+        if: env.UPLOAD == 'true' && env.EXPORT_ONLY == 'true'
+        run: |
+          unpacked="$RUNNER_TEMP/export-check"
+          ipa=$(find "$RUNNER_TEMP/export" -maxdepth 1 -name '*.ipa' | head -n 1)
+          [ -n "$ipa" ] || { echo "::error::The export wrote no .ipa"; exit 1; }
+          unzip -q "$ipa" -d "$unpacked"
+          scripts/check-exported-push.py "$unpacked/Payload/rho.app"
       # Each bundle the .ipa holds, the app and its extensions: its bundle
       # ID and versions, the certificate that signed it and its
       # entitlements, the team ID (a secret here) shown as TEAM. Once the key
