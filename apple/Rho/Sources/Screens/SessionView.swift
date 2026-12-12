@@ -1,6 +1,10 @@
 import RhoMobileCore
 import SwiftUI
 
+extension FocusedValues {
+    @Entry var sessionComposerFocus: FocusState<Bool>.Binding?
+}
+
 /// A shifted navigation destination can be rebuilt while its session is
 /// still open. Its draft, including an in-flight send, belongs to that
 /// session until its last screen leaves the stack.
@@ -272,6 +276,7 @@ struct SessionView: View {
             attachDisabled: running && (!connected || machine?.steersWithAttachments == false),
             action: composerAction
         )
+        .focusedValue(\.sessionComposerFocus, $composing)
     }
 
     private var running: Bool {

@@ -9,6 +9,7 @@ struct AppRoot: View {
     private let seeded: Route?
     @State private var path: [Route]
     @Environment(Store.self) private var store
+    @FocusedValue(\.sessionComposerFocus) private var composerFocus
 
     init(path: [Route] = [], seed: Seed = Seed()) {
         self.seed = seed
@@ -79,6 +80,9 @@ struct AppRoot: View {
         }
         // A tap pushes rather than popping intervening sessions.
         if path.last != route {
+            // Restoring focus on Back can leave the keyboard over a composer
+            // whose position in the stack changed while it was covered.
+            composerFocus?.wrappedValue = false
             path.append(route)
         }
     }
