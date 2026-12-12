@@ -58,6 +58,28 @@ final class PictureUITests: XCTestCase {
         }
     }
 
+    func testAnEditOpensAndFoldsAtAccessibilitySize() {
+        withFakeMachine { fake in
+            let app = follow(fake, textSize: .accessibilityLarge)
+            send(app, "move")
+            XCTAssertTrue(app.staticTexts["Moved."].waitForExistence(timeout: wait))
+            let worked = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Worked for'")).firstMatch
+            XCTAssertTrue(worked.waitForExistence(timeout: wait))
+            worked.tap()
+
+            let edit = app.buttons.matching(NSPredicate(format: "label CONTAINS 'apply_patch'")).firstMatch
+            XCTAssertTrue(edit.waitForExistence(timeout: wait))
+            XCTAssertTrue(edit.label.contains("+1"))
+            XCTAssertTrue(edit.label.contains("−1"))
+            edit.tap()
+            let added = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'hello, moved'")).firstMatch
+            XCTAssertTrue(added.waitForExistence(timeout: wait), "the added line in the patch")
+            edit.tap()
+            XCTAssertTrue(added.waitForNonExistence(timeout: wait))
+            holds(edit, "value == 'Folded'", "the edit folds without closing the turn")
+        }
+    }
+
     /// Markdown keeps prices as prose rather than math, its prose selects
     /// for copying, and a picture linked to its own file opens that file
     /// full screen rather than the dead relative link.
