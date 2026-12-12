@@ -79,9 +79,14 @@ private struct StepView: View {
         WorkLine(
             open: open,
             title: open == true && step.isThought ? "Thought" : step.line,
-            preview: open == false,
+            preview: open == false || showsTitleBelow,
             facts: facts
         ) { icon }
+    }
+
+    private var showsTitleBelow: Bool {
+        guard open == true, case let .tool(tool) = step else { return false }
+        return tool.title != nil
     }
 
     private var facts: Text? {
@@ -131,7 +136,7 @@ private extension DisclosureGroupStyle where Self == WorkLineDisclosure {
     static var workLine: WorkLineDisclosure { WorkLineDisclosure() }
 }
 
-/// Only folded previews can truncate. Opening a step reveals its full label or thought.
+/// Limit previews, never a summary or the only copy of an expanded label.
 private struct WorkLine<Icon: View>: View {
     let open: Bool?
     let title: String
