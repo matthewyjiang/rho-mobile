@@ -9,14 +9,15 @@ import XCTest
 final class ClientTests: XCTestCase {
     @MainActor
     func testPairingIdentitySurvivesReopeningAndPairingAgain() async throws {
-        let suite = UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let first = PairingIdentity.clientId(in: defaults)
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phone = root.appending(path: "phone")
+        let first = try PairingIdentity.clientId(in: phone)
+        let tablet = try PairingIdentity.clientId(in: root.appending(path: "tablet"))
+        XCTAssertTrue(first != tablet)
         let fake = FakeMachine.start()
         let machine = try await pair(paste: fake.pairingCode(name: "devbox"), deviceName: "Phone", clientId: first)
-        let reopened = try XCTUnwrap(UserDefaults(suiteName: suite))
-        let next = PairingIdentity.clientId(in: reopened)
+        let next = try PairingIdentity.clientId(in: phone)
         XCTAssertTrue(next == first)
         let again = try await pair(paste: fake.pairingCode(name: "devbox"), deviceName: "Phone", clientId: next)
         XCTAssertTrue(machine.address == again.address && machine.token != again.token)

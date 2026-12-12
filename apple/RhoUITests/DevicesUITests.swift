@@ -29,7 +29,7 @@ final class DevicesUITests: XCTestCase {
         XCTAssertTrue(app.images["QR code"].exists, "and its QR code")
         let pairing = string.label
         XCTAssertTrue(pairing.hasPrefix("rho_pair_2_"), "a one-time code's string")
-        let ipad = try await RhoMobileCore.pair(paste: pairing, deviceName: "Test iPad")
+        let ipad = try await RhoMobileCore.pair(paste: pairing, deviceName: "Test iPad", clientId: "test-ipad")
         XCTAssertEqual(fake.paired().map(\.name).dropFirst(), ["Test iPad"], "the phone, then the other device")
         XCTAssertTrue(ipad.token.hasPrefix("rho_daemon_"), "the other device has a token of its own")
         app.buttons["Done"].tap()

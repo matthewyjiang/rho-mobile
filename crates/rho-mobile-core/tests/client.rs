@@ -287,8 +287,6 @@ fn header<'a>(list: &'a SessionListing, id: &str) -> Option<&'a SectionHeader> {
     section.header.as_ref()
 }
 
-/// The sessions `list` draws at the top level: the leads and the active
-/// sessions.
 fn lead_activity(list: &SessionListing) -> Option<&InboxActivity> {
     items(list).find_map(|item| match item {
         ListItem::Lead { activity, .. } => Some(activity),

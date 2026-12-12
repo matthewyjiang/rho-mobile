@@ -363,8 +363,7 @@ pub(super) fn listing<'a>(
     }
 }
 
-/// `list`'s items in sections, by where its headers and cards begin; see
-/// [`ListSection`]. The leads' header heads the first card.
+/// Each header starts a section. Without leads the first session has no header.
 fn sections(
     list: &SessionList,
     index: &HashMap<&SessionKey, u32>,
@@ -378,7 +377,6 @@ fn sections(
         });
     }
     let mut sections: Vec<ListSection> = Vec::new();
-    // Whether the last section takes the next line: not after a card's end.
     for &item in list.items() {
         let header = match item {
             Item::Leads(line) => Some(("leads".to_owned(), leads_header(line))),
@@ -542,8 +540,6 @@ fn line(
     Some(ListLine { id, item })
 }
 
-/// The toggle of the settled line of row `ix`'s fold, or of its card's
-/// done line if it is a lead.
 fn status_mark(status: Status) -> Mark {
     let kind = match status {
         Status::Working(_) => MarkKind::Working,

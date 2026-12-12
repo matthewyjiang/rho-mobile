@@ -19,11 +19,14 @@ final class AgentsUITests: XCTestCase {
                 fake.startSession(parent: "lead", id: id, title: "Worker \(id)", agent: "pr-worker")
                 fake.ask(id: id, question: "Ready for \(id)?")
             }
+            fake.deliver(session: "lead", reply: "Ready for review.")
             let app = launch(forgetting: true)
             pair(app, fake.pairing(name: "devbox"))
             pairingClosed(app)
             let activity = app.buttons.matching(NSPredicate(format: "label CONTAINS '2 need you'")).firstMatch
             XCTAssertTrue(activity.waitForExistence(timeout: wait))
+            let lead = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Ship the phone'")).firstMatch
+            eventually("lead has an unread result") { lead.label.contains("Done") }
             activity.tap()
             XCTAssertTrue(app.navigationBars["Agents"].waitForExistence(timeout: wait))
             for id in ["one", "two"] {
@@ -33,6 +36,13 @@ final class AgentsUITests: XCTestCase {
             app.navigationBars["Agents"].buttons.element(boundBy: 0).tap()
             XCTAssertTrue(activity.waitForExistence(timeout: wait))
             eventually("leaving Agents lets the lead go") { fake.followers(session: "lead") == 0 }
+            XCTAssertTrue(lead.label.contains("Done"))
+            lead.tap()
+            let bar = app.navigationBars["Ship the phone"]
+            XCTAssertTrue(bar.waitForExistence(timeout: wait))
+            bar.buttons.element(boundBy: 0).tap()
+            XCTAssertTrue(lead.waitForExistence(timeout: wait))
+            eventually("opening the transcript clears Done") { !lead.label.contains("Done") }
         }
     }
 
