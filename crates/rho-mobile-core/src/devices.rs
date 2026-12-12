@@ -11,7 +11,7 @@ use std::{
 
 use rho_ui_core::{DeviceError, DevicePairResponse, PAIRING_CODE_TTL_SECS};
 
-use crate::{client::Client, event::ClientError};
+use crate::{client::Client, event::ClientError, push::PushEnvironment};
 
 /// A device paired with a machine's bridge.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -32,6 +32,9 @@ pub struct PairedDevice {
     /// Whether it is the device the app runs on: the one whose token this
     /// connection came through.
     pub this_device: bool,
+    /// The push environment it registered in, when it is registered; one a
+    /// newer rho names that this core doesn't know reads as none.
+    pub push: Option<PushEnvironment>,
 }
 
 impl PairedDevice {
@@ -44,6 +47,12 @@ impl PairedDevice {
             last_seen: device.last_seen.map(unix_seconds),
             connected: device.connected,
             this_device: paired.this_device,
+            push: match device.push {
+                Some(rho_ui_core::PushEnvironment::Sandbox) => Some(PushEnvironment::Sandbox),
+                Some(rho_ui_core::PushEnvironment::Production) => Some(PushEnvironment::Production),
+                // rho-protocol's enum is non-exhaustive: a newer one reads as none.
+                _ => None,
+            },
         }
     }
 }

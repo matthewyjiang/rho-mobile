@@ -9,6 +9,7 @@ struct AppRoot: View {
     private let seeded: Route?
     @State private var path: [Route]
     @Environment(Store.self) private var store
+    @FocusedValue(\.sessionComposerFocus) private var composerFocus
 
     init(path: [Route] = [], seed: Seed = Seed()) {
         self.seed = seed
@@ -17,12 +18,28 @@ struct AppRoot: View {
     }
 
     var body: some View {
+        navigation
+            .onChange(of: store.pushCenter.pendingOpen, initial: true) { openNotification() }
+            #if DEBUG && targetEnvironment(simulator)
+            .overlay { testNotifications }
+            #endif
+            .alert(
+                "Couldn't move the session",
+                isPresented: Binding(get: { store.moveProblem != nil }, set: { if !$0 { store.moveProblem = nil } }),
+                presenting: store.moveProblem
+            ) { _ in
+                Button("OK") {}
+            } message: { problem in
+                Text(problem)
+            }
+            .tint(.rhoAccent)
+    }
+
+    private var navigation: some View {
         NavigationStack(path: $path) {
-            let root = seeded == nil ? seed : Seed()
-            SessionListView(filter: root.machineFilter, pairing: root.pairing, starting: root.starting) { path.append($0) }
-                .navigationDestination(for: Route.self) { route in
-                    screen(route, seed: route == seeded ? seed : Seed())
-                }
+            rootList.navigationDestination(for: Route.self) { route in
+                screen(route)
+            }
         }
         // The sessions the stack shows are followed, however deep: one
         // stays followed under a screen pushed over it. The top one is on
@@ -30,29 +47,68 @@ struct AppRoot: View {
         .onChange(of: path, initial: true) {
             store.follow(Set(path.compactMap(\.session)), onScreen: path.last?.seen)
         }
-        // A machine removed, or revoked here, takes its screens with it.
-        .onChange(of: store.machines.map(\.id)) { _, machines in
-            if let gone = path.firstIndex(where: { $0.machine.map { !machines.contains($0) } ?? false }) {
-                path.removeSubrange(gone...)
+        // A notification can put Machines above an open session. Its
+        // subscription belongs to the old pairing, not the reused ID.
+        .onChange(of: store.machinePairings) { before, after in
+            path.removeAll { route in
+                guard let id = route.session?.machine, let old = before[id] else { return false }
+                return after[id] != old
             }
         }
-        // Over the whole stack: the row that moved may be gone by then.
-        .alert(
-            "Couldn't move the session",
-            isPresented: Binding(get: { store.moveProblem != nil }, set: { if !$0 { store.moveProblem = nil } }),
-            presenting: store.moveProblem
-        ) { _ in
-            Button("OK") {}
-        } message: { problem in
-            Text(problem)
+        // A machine removed, or revoked here, takes its screens with it.
+        // Keep unrelated routes in order. SwiftUI may still recreate a view
+        // whose position in the stack changes.
+        .onChange(of: store.machines.map(\.id)) { _, machines in
+            path.removeAll { route in
+                route.machine.map { !machines.contains($0) } ?? false
+            }
         }
-        .tint(.rhoAccent)
     }
 
-    @ViewBuilder private func screen(_ route: Route, seed: Seed) -> some View {
+    private var rootList: some View {
+        let root = seeded == nil ? seed : Seed()
+        return SessionListView(filter: root.machineFilter, pairing: root.pairing, starting: root.starting) { route in
+            path.append(route)
+        }
+    }
+
+    private func openNotification() {
+        guard let target = store.pushCenter.takePendingOpen() else { return }
+        let route = switch target {
+        case let .session(key): Route.session(key)
+        case .machines: Route.machines
+        }
+        // A tap pushes rather than popping intervening sessions.
+        if path.last != route {
+            // Restoring focus on Back can leave the keyboard over a composer
+            // whose position in the stack changed while it was covered.
+            composerFocus?.wrappedValue = false
+            path.append(route)
+        }
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    // Inject only the result of a notification tap. The Simulator
+    // cannot deliver the real APNs alert that opens this stack.
+    @ViewBuilder private var testNotifications: some View {
+        if UserDefaults.standard.bool(forKey: "test-push-navigation"), path.isEmpty || path.last?.session != nil {
+            HStack {
+                ForEach(store.machines, id: \.id) { machine in
+                    Button("Notify \(machine.label)") {
+                        store.pushCenter.pendingOpen = .session(SessionKey(machine: machine.id, id: "s1"))
+                    }
+                }
+                Button("Notify fallback") { store.pushCenter.pendingOpen = .machines }
+            }
+        }
+    }
+    #endif
+
+    @ViewBuilder private func screen(_ route: Route) -> some View {
+        let seed: Seed = route == seeded ? self.seed : Seed()
         switch route {
         case let .session(key):
-            SessionView(key: key, seed: seed)
+            SessionView(key: key, draft: store.draft(for: key, seed: seed), seed: seed)
         case let .agents(key):
             AgentsView(key: key, seed: seed)
         case .machines: MachinesView(pairing: seed.pairing)

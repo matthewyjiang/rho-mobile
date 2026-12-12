@@ -39,10 +39,37 @@ targets:
     # Resources holds the app icon and privacy manifest, apart from the
     # screens' code. The icon, AppIcon.icon, is an Icon Composer document
     # (layers, glass and appearances): edit it in Icon Composer.
-    sources: [Rho/Sources, Rho/Resources]
+    sources: [Rho/Sources, Rho/Resources, RhoShared]
+    info:
+      path: Rho/Info.plist
+      properties:
+        CFBundleDevelopmentRegion: $(DEVELOPMENT_LANGUAGE)
+        CFBundleDisplayName: rho
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundlePackageType: APPL
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        LSRequiresIPhoneOS: true
+        NSCameraUsageDescription: Scan pairing codes and take photos to send.
+        NSLocalNetworkUsageDescription: Reach the rho bridges on your machines.
+        NSPhotoLibraryUsageDescription: Choose photos to send.
+        RhoKeychainAccessGroup: $(DEVELOPMENT_TEAM).com.matthewyjiang.rho.shared
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations: {}
+        UILaunchScreen: {}
     dependencies:
       - package: RhoMobileCore
       - package: Textual
+      - target: RhoNotifications
+        embed: true
+        codeSign: true
+        copy:
+          destination: plugins
     preBuildScripts:
       # A core built with --test-support carries FakeMachine, which no build
       # the app ships may (AGENTS.md); both builds write the same package.
@@ -63,34 +90,77 @@ targets:
         # unsigned, the app's Keychain calls fail, and pairing keeps the
         # token there.
         "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
-        INFOPLIST_KEY_CFBundleDisplayName: rho
-        # The pairing screen scans a machine's QR code, and the composer
-        # takes a photo to send.
-        INFOPLIST_KEY_NSCameraUsageDescription: Scan pairing codes and take photos to send.
-        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: Choose photos to send.
-        # A bridge on a VPN's address (Tailscale's or NetBird's 100.64/10)
-        # may count as the local network, which iOS asks before the app
-        # reaches.
-        INFOPLIST_KEY_NSLocalNetworkUsageDescription: Reach the rho bridges on your machines.
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
-        # The app's only encryption is TLS to a bridge (rustls on ring) and
-        # the Keychain: standard algorithms, which need no export
-        # documentation outside France's App Store, so TestFlight asks
-        # nothing per build. Answer again before the App Store in France.
-        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        # The explicit Info.plist above carries the push keychain group:
+        # generated Info.plist keys drop a target's custom key. The app's
+        # only encryption is TLS to a bridge (rustls on ring) and the
+        # Keychain: standard algorithms, which need no export documentation
+        # outside France's App Store. Answer again before the App Store in
+        # France.
         TARGETED_DEVICE_FAMILY: "1"
         # TestFlight builds take the workflow's run number instead
         # (.github/workflows/testflight.yml).
         CURRENT_PROJECT_VERSION: "1"
         MARKETING_VERSION: "0.1.0"
+      configs:
+        Debug:
+          APS_ENVIRONMENT: development
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) PUSH_ENVIRONMENT_SANDBOX
+        Release:
+          APS_ENVIRONMENT: production
+    entitlements:
+      path: Rho/Rho.entitlements
+      properties:
+        aps-environment: $(APS_ENVIRONMENT)
+        keychain-access-groups:
+          # The app-specific group stays first, so bridge tokens already in
+          # the Keychain remain in the default group; push keys name the
+          # shared group explicitly.
+          - $(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
+          - $(AppIdentifierPrefix)com.matthewyjiang.rho.shared
+  # The notification service extension. It opens payloads with CryptoKit
+  # alone and deliberately does not depend on RhoMobileCore: an extension's
+  # memory limit is about 24 MB, below the Rust core's cost.
+  RhoNotifications:
+    type: app-extension
+    platform: iOS
+    sources: [RhoNotifications, RhoShared]
+    info:
+      path: RhoNotifications/Info.plist
+      properties:
+        CFBundleDevelopmentRegion: $(DEVELOPMENT_LANGUAGE)
+        CFBundleDisplayName: rho notifications
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundlePackageType: XPC!
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        RhoKeychainAccessGroup: $(DEVELOPMENT_TEAM).com.matthewyjiang.rho.shared
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    settings:
+      base:
+        PRODUCT_NAME: RhoNotifications
+        PRODUCT_BUNDLE_IDENTIFIER: $(RHO_BUNDLE_ID_PREFIX).rho.notifications
+        "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.1.0"
+    entitlements:
+      path: RhoNotifications/RhoNotifications.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
+          - $(AppIdentifierPrefix)com.matthewyjiang.rho.shared
   # The core through its Swift bindings, without the app: no host app, so
   # the app never launches for them.
   RhoTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [RhoTests]
+    sources: [RhoTests, RhoShared, Rho/Sources/Live/PushProblems.swift]
     dependencies:
       - package: RhoMobileCore
     settings:

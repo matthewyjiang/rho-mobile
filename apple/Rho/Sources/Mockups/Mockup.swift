@@ -70,6 +70,20 @@ struct Mockup: Identifiable {
         Mockup(id: "02-machines", path: [.machines]),
         Mockup(id: "02-machines-states", path: [.machines]) { $0.machines = failures },
         Mockup(id: "02-machine", path: [.machines, .machine(Fixtures.workstation)]),
+        Mockup(id: "02-machine-push-off", path: [.machines, .machine(Fixtures.devbox)]),
+        Mockup(id: "02-machine-push-on", path: [.machines, .machine(Fixtures.devbox)]) {
+            $0.setPush(true, machine: Fixtures.devbox)
+        },
+        Mockup(id: "02-machine-push-denied", path: [.machines, .machine(Fixtures.devbox)]) {
+            $0.pushCenter.notificationsDenied = true
+        },
+        Mockup(id: "02-machine-push-denied-on", path: [.machines, .machine(Fixtures.devbox)]) {
+            $0.setPush(true, machine: Fixtures.devbox)
+            $0.pushCenter.notificationsDenied = true
+        },
+        Mockup(id: "02-machine-push-unavailable", path: [.machines, .machine(Fixtures.devbox)]) {
+            $0.machines[1].canPush = false
+        },
         Mockup(id: "02-machine-refused", path: [.machines, .machine("nas")]) { $0.machines = failures },
     ]
 
@@ -297,10 +311,10 @@ struct Mockup: Identifiable {
         Mockup(id: "08-lock-screen-actions", system: .lockScreenActions),
         Mockup(id: "08-lock-screen-sealed", system: .lockScreenSealed),
         Mockup(id: "08-banner", system: .banner),
-        Mockup(id: "08-permission", path: [.machines, .machine(Fixtures.devbox)]) {
+        Mockup(id: "08-permission", path: [.machines, .machine(Fixtures.devbox)]) { store in
             // As a tap on the toggle does: iOS asks over the screen.
-            $0.setPush(true, machine: Fixtures.devbox)
-            Task { await askForNotifications() }
+            store.setPush(true, machine: Fixtures.devbox)
+            Task { _ = try? await store.pushCenter.askForNotifications() }
         },
         Mockup(id: "08-opened", path: [flaky]),
     ]

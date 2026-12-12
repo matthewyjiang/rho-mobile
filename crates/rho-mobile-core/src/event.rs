@@ -19,6 +19,9 @@ pub enum ClientEvent {
     Connection {
         /// The machine, as [`crate::Machine::id`] named it.
         machine: String,
+        /// Which pairing of the machine this connection serves: a stale
+        /// event can't pass for a replacement pairing of the same ID.
+        pairing: u64,
         /// Where its connection is now.
         state: ConnectionState,
     },

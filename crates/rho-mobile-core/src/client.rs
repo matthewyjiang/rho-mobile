@@ -11,7 +11,10 @@ use std::{
     fmt,
     future::Future,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, Weak},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, MutexGuard, Weak,
+    },
     time::{Duration, Instant},
 };
 
@@ -196,9 +199,11 @@ impl Client {
         let (sender, events) = mpsc::unbounded_channel();
         let inner = Arc::new(Inner {
             handle: runtime.handle().clone(),
+            next_pairing: AtomicU64::new(1),
             machines: Mutex::new(Machines {
                 events: Events(sender),
                 entries: BTreeMap::new(),
+                retiring: Vec::new(),
                 sessions: Sessions::default(),
                 focus: Focus::Focused,
             }),
@@ -222,17 +227,31 @@ impl Client {
     /// [`ClientError::InvalidAddress`] or [`ClientError::InvalidToken`];
     /// nothing is dialed then.
     pub fn connect(&self, machine: &Machine) -> Result<(), ClientError> {
-        let address = BridgeAddress::parse(&machine.address).map_err(|message| {
-            ClientError::InvalidAddress {
-                message: message.to_owned(),
-            }
-        })?;
-        let token = machine
-            .token
-            .parse()
-            .map_err(|_| ClientError::InvalidToken)?;
-        self.connect_target(&machine.id, BridgeTarget::with_token(address, token));
-        Ok(())
+        self.connect_machine(machine, PushOwnership::default())
+    }
+
+    /// Restores push state for this exact bridge token. Only a one-time
+    /// redemption owns an interrupted registration before its reply.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::connect`].
+    pub fn connect_with_push(
+        &self,
+        machine: &Machine,
+        ownership: PushOwnership,
+    ) -> Result<(), ClientError> {
+        self.connect_machine(machine, ownership)
+    }
+
+    /// Which pairing of machine `id` is connected now: a fresh number each
+    /// time the app connects one, so a write or event meant for a machine
+    /// removed or replaced meanwhile can never act on its replacement.
+    pub fn machine_pairing(&self, id: &str) -> Option<u64> {
+        lock(&self.inner.machines)
+            .entries
+            .get(id)
+            .map(|entry| entry.link.pairing)
     }
 
     /// Disconnects machine `id` and forgets it, with its sessions.
@@ -242,6 +261,35 @@ impl Client {
         if let Some(link) = removed {
             link.retire();
         }
+    }
+
+    /// Disconnects pairing `pairing` of machine `id` and forgets it at
+    /// once, with its sessions, while unregistering its push registration
+    /// on that pairing's own connection in the background. The unregister
+    /// is bounded best-effort: the wait for a push write already under way
+    /// and the unregister together get the connection transport budget, so
+    /// a stalled answer can't keep the old link open, and it always closes.
+    /// A machine re-paired under the same ID is another pairing the late
+    /// write can't touch. Returns whether that pairing was connected.
+    pub fn remove_unregistering_push(&self, machine: &str, pairing: u64) -> bool {
+        // Bound first, so the machines lock is released before retiring.
+        let removed = {
+            let mut machines = lock(&self.inner.machines);
+            if machines
+                .entries
+                .get(machine)
+                .is_none_or(|entry| entry.link.pairing != pairing)
+            {
+                return false;
+            }
+            machines
+                .remove(machine)
+                .map(|link| machines.retire_push(link))
+        };
+        if let Some((link, done)) = removed {
+            link.retire_unregistering_push(&self.inner, done);
+        }
+        true
     }
 
     /// The next change, in the order they happened. One loop in the app
@@ -788,7 +836,7 @@ impl Client {
     /// with a quick heartbeat.
     #[cfg(feature = "test-support")]
     pub fn connect_bridge(&self, id: &str, target: BridgeTarget) {
-        self.connect_target(id, target);
+        self.connect_target(id, target, PushOwnership::default());
     }
 
     /// Changes how long a redial waits between tries, and how long a first
@@ -810,14 +858,75 @@ impl Client {
         self.inner.machine(id)?.daemon_for_write(id)
     }
 
-    fn connect_target(&self, id: &str, target: BridgeTarget) {
+    /// Takes pairing `pairing`'s connection for one write. A pairing
+    /// removed or replaced meanwhile reads as an unknown machine rather
+    /// than writing through the machine now under its ID.
+    pub(crate) fn daemon_for_pairing_write(
+        &self,
+        id: &str,
+        pairing: u64,
+    ) -> Result<(Arc<MachineLink>, Daemon, WriteLease), ClientError> {
+        let link = self.inner.machine(id)?;
+        if link.pairing != pairing {
+            return Err(ClientError::UnknownMachine {
+                machine: id.to_owned(),
+            });
+        }
+        let (daemon, write) = link.daemon_for_write(id)?;
+        Ok((link, daemon, write))
+    }
+
+    fn connect_machine(
+        &self,
+        machine: &Machine,
+        ownership: PushOwnership,
+    ) -> Result<(), ClientError> {
+        let address = BridgeAddress::parse(&machine.address).map_err(|message| {
+            ClientError::InvalidAddress {
+                message: message.to_owned(),
+            }
+        })?;
+        let token = machine
+            .token
+            .parse()
+            .map_err(|_| ClientError::InvalidToken)?;
+        self.connect_target(
+            &machine.id,
+            BridgeTarget::with_token(address, token),
+            ownership,
+        );
+        Ok(())
+    }
+
+    fn connect_target(&self, id: &str, target: BridgeTarget, ownership: PushOwnership) {
         let (commands, received) = mpsc::unbounded_channel();
         let mut machines = lock(&self.inner.machines);
         // One step, so two connects of one ID can't both keep a machine.
         let replaced = machines.remove(id);
+        let mut push_writes = Arc::new(AsyncMutex::new(ownership));
+        let retirement = replaced.and_then(|link| {
+            if matches!(&link.target, DaemonTarget::Bridge(old) if old == &target) {
+                // A reconnect of the same device must not unregister it.
+                push_writes = Arc::clone(&link.push_writes);
+                link.retire();
+                None
+            } else {
+                Some(machines.retire_push(link))
+            }
+        });
+        machines
+            .retiring
+            .retain(|(_, done)| done.has_changed().is_ok());
+        let predecessors = machines
+            .retiring
+            .iter()
+            .filter(|(address, _)| address == target.address())
+            .map(|(_, done)| done.clone())
+            .collect();
         let (changes, _) = watch::channel(0);
         let machine = Arc::new(MachineLink {
             id: id.to_owned(),
+            pairing: self.inner.next_pairing.fetch_add(1, Ordering::Relaxed),
             target: DaemonTarget::Bridge(target),
             commands,
             task: Mutex::new(None),
@@ -826,6 +935,8 @@ impl Client {
             state: Mutex::new(LinkState::new(machines.link_events())),
             changes,
             reads: AsyncMutex::new(()),
+            push_writes,
+            predecessors,
         });
         let task = self.inner.spawn(link::drive(
             Arc::clone(&self.inner),
@@ -841,8 +952,8 @@ impl Client {
             },
         );
         drop(machines);
-        if let Some(link) = replaced {
-            link.retire();
+        if let Some((link, done)) = retirement {
+            link.retire_unregistering_push(&self.inner, done);
         }
     }
 }
@@ -910,6 +1021,7 @@ async fn tick(inner: Weak<Inner>) {
 pub(crate) struct Inner {
     handle: tokio::runtime::Handle,
     machines: Mutex<Machines>,
+    next_pairing: AtomicU64,
     pub(crate) timing: Mutex<link::Timing>,
 }
 
@@ -931,6 +1043,9 @@ impl Events {
 struct Machines {
     events: Events,
     entries: BTreeMap<String, Entry>,
+    /// A token belongs to its last writer on the bridge. A pairing must
+    /// wait for retiring writers even if it gets a new local machine ID.
+    retiring: Vec<(BridgeAddress, watch::Receiver<()>)>,
     sessions: Sessions,
     /// Whether the app is in front ([`Client::set_focus`]).
     focus: Focus,
@@ -950,6 +1065,14 @@ struct Entry {
 }
 
 impl Machines {
+    fn retire_push(&mut self, link: Arc<MachineLink>) -> (Arc<MachineLink>, watch::Sender<()>) {
+        let (done, wait) = watch::channel(());
+        if let DaemonTarget::Bridge(target) = &link.target {
+            self.retiring.push((target.address().clone(), wait));
+        }
+        (link, done)
+    }
+
     /// Forgets machine `id`, with its sessions, and tells the app what that
     /// changes of the list. Its link tells the app nothing more;
     /// [`MachineLink::retire`] it once this lock is released.
@@ -1365,6 +1488,9 @@ impl Drop for WriteLease {
 /// One machine: how to reach it, and what its connection knows.
 pub(crate) struct MachineLink {
     id: String,
+    /// Which pairing of this ID this link serves: a call started for an
+    /// old pairing can never write through its replacement.
+    pairing: u64,
     pub(crate) target: DaemonTarget,
     commands: mpsc::UnboundedSender<Command>,
     task: Mutex<Option<JoinHandle<()>>>,
@@ -1379,6 +1505,22 @@ pub(crate) struct MachineLink {
     changes: watch::Sender<u64>,
     /// Held by the file read under way ([`Client::image`]).
     reads: AsyncMutex<()>,
+    /// Orders this machine's push writes. One whose answer another depends
+    /// on, as removal's unregister depends on a registration under way,
+    /// can't pass it on a daemon that runs one connection's requests
+    /// concurrently.
+    push_writes: Arc<AsyncMutex<PushOwnership>>,
+    predecessors: Vec<watch::Receiver<()>>,
+}
+
+/// A reusable v1 token requires an acknowledged registration. A redeemed
+/// device is ours, but even then only an attempted write needs cleanup.
+#[derive(Debug, Default, uniffi::Record)]
+pub struct PushOwnership {
+    /// The token came from redeeming a one-time code, not a reusable paste.
+    pub redeemed: bool,
+    /// An attempted registration on a redeemed token, or a confirmed one.
+    pub cleanup_due: bool,
 }
 
 /// What a machine's connection knows, whose events go out under its lock.
@@ -1877,6 +2019,46 @@ impl MachineLink {
         }
     }
 
+    /// Ends a removed or replaced machine's connection task, but keeps its
+    /// connection open only for its own bounded best-effort unregister. The
+    /// write holds the connection object itself, so re-pairing the machine's
+    /// ID can't make it unregister the replacement, and the push order keeps
+    /// it behind a registration already under way on that pairing. The wait
+    /// for that write and the unregister share the first-connect transport
+    /// budget: a stalled answer can't keep the old link open, which closes
+    /// either way.
+    fn retire_unregistering_push(self: &Arc<Self>, inner: &Inner, done: watch::Sender<()>) {
+        if let Some(task) = lock(&self.task).take() {
+            task.abort();
+        }
+        if let Some(daemon) = self.state().daemon.take() {
+            let link = Arc::clone(self);
+            let budget = lock(&inner.timing).first_connect;
+            inner.spawn(async move {
+                let unregister = async {
+                    let push_order = link.push_write_order().await;
+                    if push_order.cleanup_due {
+                        let _ = daemon.unregister_push().await;
+                    }
+                };
+                let _ = tokio::time::timeout(budget, unregister).await;
+                daemon.close();
+                drop(done);
+            });
+        }
+    }
+
+    /// The turn to write this machine's push registration. rho's daemon
+    /// runs concurrent requests concurrently, so only an answered earlier
+    /// write orders a later one after it.
+    pub(crate) async fn push_write_order(&self) -> tokio::sync::MutexGuard<'_, PushOwnership> {
+        for mut done in self.predecessors.iter().cloned() {
+            // Retirement drops its sender after closing the old connection.
+            let _ = done.changed().await;
+        }
+        self.push_writes.lock().await
+    }
+
     fn daemon(&self, id: &str) -> Result<Daemon, ClientError> {
         self.state()
             .daemon
@@ -1932,6 +2114,7 @@ impl MachineLink {
         held.connection = Some(state.clone());
         held.events.send(ClientEvent::Connection {
             machine: self.id.clone(),
+            pairing: self.pairing,
             state,
         });
         self.touch();

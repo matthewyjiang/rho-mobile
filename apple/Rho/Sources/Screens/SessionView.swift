@@ -1,6 +1,28 @@
 import RhoMobileCore
 import SwiftUI
 
+extension FocusedValues {
+    @Entry var sessionComposerFocus: FocusState<Bool>.Binding?
+}
+
+/// A shifted navigation destination can be rebuilt while its session is
+/// still open. Its draft, including an in-flight send, belongs to that
+/// session until its last screen leaves the stack.
+@MainActor @Observable
+final class SessionDraft {
+    var text: String
+    let attachments: ComposerAttachments
+    var sending: Bool
+    var problem: String?
+
+    init(seed: Seed) {
+        text = seed.draft
+        attachments = ComposerAttachments(items: seed.attachments, problem: seed.attachmentProblem)
+        sending = seed.sending
+        problem = seed.problem
+    }
+}
+
 /// One session: its transcript as it streams, what it asks you, and the
 /// composer, which sends a prompt, steers a running turn, or stops it. The
 /// session is followed while the screen is in the navigation stack
@@ -9,20 +31,14 @@ struct SessionView: View {
     let key: SessionKey
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var draft: String
-    /// The draft's attachments, until sent or removed.
-    @State private var attachments = ComposerAttachments()
+    @Bindable private var draft: SessionDraft
+    private var attachments: ComposerAttachments { draft.attachments }
     @FocusState private var composing: Bool
     @State private var folds: Folds
     @State private var position: ScrollPosition
     /// Whether the newest rows show, so rows that stream in keep them in
     /// view; scrolled up, the transcript stays put.
     @State private var atBottom: Bool
-    /// Whether the draft is on its way, until its turn began or the steer
-    /// was taken.
-    @State private var sending: Bool
-    /// Why the last send or stop failed, in rho's words, until the next.
-    @State private var problem: String?
     /// Each open request's card: kept here, it outlasts the card while
     /// the keyboard hides it. By the whole request, not its id: after the
     /// daemon loads the session again, another request may take the id
@@ -39,13 +55,10 @@ struct SessionView: View {
     /// Its opening scroll offset when it doesn't open at the bottom.
     private let transcriptY: CGFloat?
 
-    init(key: SessionKey, seed: Seed = Seed()) {
+    init(key: SessionKey, draft: SessionDraft, seed: Seed) {
         self.key = key
-        _draft = State(initialValue: seed.draft)
-        _attachments = State(initialValue: ComposerAttachments(items: seed.attachments, problem: seed.attachmentProblem))
+        self.draft = draft
         _folds = State(initialValue: seed.folds)
-        _sending = State(initialValue: seed.sending)
-        _problem = State(initialValue: seed.problem)
         _cards = State(initialValue: seed.cards)
         _position = State(initialValue: seed.transcriptY.map { ScrollPosition(y: $0) } ?? ScrollPosition(edge: .bottom))
         _atBottom = State(initialValue: seed.transcriptY == nil)
@@ -133,7 +146,7 @@ struct SessionView: View {
                     // the next.
                     .id(input)
                 }
-                if let problem {
+                if let problem = draft.problem {
                     ProblemLabel(problem)
                         .frame(maxWidth: .infinity, minHeight: Control.hitArea.points, alignment: .leading)
                         .padding(.horizontal)
@@ -195,7 +208,7 @@ struct SessionView: View {
             // Focus can't start set; this is the mockups' keyboard.
             if focusComposer { composing = true }
         }
-        .onChange(of: draft) { problem = nil }
+        .onChange(of: draft.text) { draft.problem = nil }
         .onChange(of: attachRefused) { _, refused in
             if let refused { attachments.refuseAll(because: refused) }
         }
@@ -256,13 +269,14 @@ struct SessionView: View {
     private var composer: some View {
         Composer(
             hint: composerHint,
-            text: $draft,
+            text: $draft.text,
             focus: $composing,
             attachments: attachments,
             attachRefused: attachRefused,
             attachDisabled: running && (!connected || machine?.steersWithAttachments == false),
             action: composerAction
         )
+        .focusedValue(\.sessionComposerFocus, $composing)
     }
 
     private var running: Bool {
@@ -282,12 +296,12 @@ struct SessionView: View {
     /// and the draft is empty or can't steer, Steer once the draft can.
     private var composerAction: ComposerAction {
         let running = timeline?.state.runningTurn != nil
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let open = connected && !deleted
         let attaching = attachments.loading > 0
         let content = !text.isEmpty || !attachments.items.isEmpty
         let steerTakesThem = attachments.items.isEmpty || machine?.steersWithAttachments == true
-        if sending { return .busy("Sending") }
+        if draft.sending { return .busy("Sending") }
         if running {
             if attaching || (content && steerTakesThem) {
                 return .steer(.init(enabled: open && !attaching, run: send))
@@ -308,7 +322,7 @@ struct SessionView: View {
     /// While a request waits, puts away a keyboard up for nothing typed,
     /// so the request's card shows.
     private func putKeyboardAway() {
-        if asking != nil, draft.isEmpty { composing = false }
+        if asking != nil, draft.text.isEmpty { composing = false }
     }
 
     private func followBottom() {
@@ -320,13 +334,14 @@ struct SessionView: View {
     /// waiting to go again is given up once the screen leaves the stack
     /// (`Store.send`).
     private func send() {
-        let sent = draft
+        let sent = draft.text
         let sentAttachments = attachments.items
         let followingUp = if case .ended(continuable: true) = writer { true } else { false }
-        sending = true
-        problem = nil
+        draft.sending = true
+        draft.problem = nil
         Task {
-            defer { sending = false }
+            defer { draft.sending = false }
+            guard store.isCurrent(draft, for: key) else { return }
             do {
                 try await store.send(
                     sent.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -334,8 +349,8 @@ struct SessionView: View {
                     to: key
                 )
                 // Unless either was changed meanwhile.
-                if draft == sent {
-                    draft = ""
+                if draft.text == sent {
+                    draft.text = ""
                     putKeyboardAway()
                 }
                 attachments.removeSent(sentAttachments)
@@ -343,23 +358,23 @@ struct SessionView: View {
                 // A follow-up the daemon refused as busy is kept in the
                 // box, as on the desktop; the status line says why.
                 if case .Busy = error, followingUp {
-                    problem = nil
+                    draft.problem = nil
                 } else {
-                    problem = store.words(of: error)
+                    draft.problem = store.words(of: error)
                 }
             } catch {
-                problem = store.words(of: error)
+                draft.problem = store.words(of: error)
             }
         }
     }
 
     private func stop() {
-        problem = nil
+        draft.problem = nil
         Task {
             do {
                 try await store.stop(key)
             } catch {
-                problem = store.words(of: error)
+                draft.problem = store.words(of: error)
             }
         }
     }

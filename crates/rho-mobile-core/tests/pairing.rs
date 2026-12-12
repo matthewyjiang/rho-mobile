@@ -87,6 +87,7 @@ fn a_code_pairs_this_device_with_a_token_of_its_own() {
     assert!(pairing_needs_client_id(&code));
     let paired =
         block_on(pair(code, DEVICE.to_owned(), "phone".to_owned())).expect("the code pairs");
+    assert!(paired.redeemed, "the token came from redemption");
     assert_eq!(paired.name, "devbox");
     assert_eq!(paired.address, started_with.address);
     assert!(paired.token.starts_with("rho_daemon_"), "a bridge's token");
@@ -110,6 +111,7 @@ fn a_version_1_string_carries_its_token() {
     let paste = format!(" {}\n", fake.pairing("devbox"));
     assert!(!pairing_needs_client_id(&paste));
     let paired = block_on(pair(paste, DEVICE.to_owned(), String::new())).expect("the string pairs");
+    assert!(!paired.redeemed, "a reusable paste is not a redemption");
     let started_with = fake.machine("devbox".to_owned());
     assert_eq!(
         (paired.name.as_str(), &paired.address, &paired.token),

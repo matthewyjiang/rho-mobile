@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct RhoApp: App {
+    @UIApplicationDelegateAdaptor(PushAppDelegate.self) private var delegate
     /// The app's one store, which owns its one client; none while the
     /// mockups show instead.
     @State private var store: Store? = Self.openStore()
