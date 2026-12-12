@@ -107,11 +107,21 @@ enum MachineBook {
         // A file that doesn't read isn't written over.
         var machines = try read() ?? []
         let index = machines.firstIndex { $0.address == paired.address }
+        let id = index.map { machines[$0].id } ?? UUID().uuidString
+        // An on choice is inherited only with the key it registered. One
+        // revoked, or deleted while its off write failed, is no durable
+        // opt-in: making a fresh key here would opt the machine back in.
+        let pushOn: Bool
+        if index.map({ machines[$0].pushOn }) == true {
+            pushOn = try PushKeychain.hasKey(for: id)
+        } else {
+            pushOn = false
+        }
         let machine = SavedMachine(
-            id: index.map { machines[$0].id } ?? UUID().uuidString,
+            id: id,
             label: paired.name,
             address: paired.address,
-            pushOn: index.map { machines[$0].pushOn } ?? false
+            pushOn: pushOn
         )
         // One that doesn't read is as good as none.
         let before = try? TokenKeychain.token(for: machine.id)

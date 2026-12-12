@@ -51,8 +51,11 @@ else
   ext_binary="$extension/$(ext_info CFBundleExecutable)"
   if [ ! -f "$ext_binary" ]; then
     fail "RhoNotifications has no executable at $ext_binary"
-  elif nm "$ext_binary" 2>/dev/null | grep -Eq 'rho_mobile_core|RhoMobileCoreFFI'; then
-    fail "RhoNotifications links the Rust core"
+  elif ext_symbols=$(nm "$ext_binary" 2>/dev/null); then
+    grep -Eq 'rho_mobile_core|RhoMobileCoreFFI' <<< "$ext_symbols" &&
+      fail "RhoNotifications links the Rust core"
+  else
+    fail "RhoNotifications symbols aren't readable"
   fi
 fi
 

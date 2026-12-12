@@ -148,6 +148,95 @@ final class PushUITests: XCTestCase {
         XCTAssertEqual(toggle.value as? String, "1", "the persisted choice doesn't change")
     }
 
+    /// Token revocation can delete the push key while its off write fails.
+    /// Pairing the machine again must not treat the stale file's on choice
+    /// as a durable opt-in and register a fresh key.
+    func testFailedRetirePersistenceDoesNotReOptInOnRePairing() async throws {
+        let fake = FakeMachine.start()
+        defer { withExtendedLifetime(fake) {} }
+        let app = launchWithPush()
+        pair(app, fake.pairingCode(name: "devbox"))
+        openMachine(app, "devbox")
+        expectConnected(app)
+        let toggle = app.switches["Notifications"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: wait), "push is offered")
+        let reader = try await connectedReader(fake)
+        tap(toggle)
+        eventually("the toggle is on") { toggle.value as? String == "1" }
+        await eventuallyAsync("the device registers") {
+            let registration = await pushRegistration(reader)
+            return registration.read && registration.environments.contains(.sandbox)
+        }
+
+        let phone = await phoneDeviceName(reader)
+        try await reader.revokeDevice(machine: "reader", name: phone)
+        app.terminate()
+        app.launchArguments = [
+            "-push-token", token,
+            "-push-permission", "granted",
+            "-fail-push-persistence", "YES",
+        ]
+        app.launch()
+        openMachine(app, "devbox")
+        let refused = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "The bridge refused this device's token. Pair again.")
+        ).firstMatch
+        XCTAssertTrue(refused.waitForExistence(timeout: wait), "the token refusal retires the key")
+
+        app.navigationBars.buttons.firstMatch.tap()
+        pairAgain(app, fake.pairingCode(name: "devbox"))
+        let row = app.staticTexts["devbox"]
+        XCTAssertTrue(row.waitForExistence(timeout: wait), "the machine is listed again")
+        row.tap()
+        expectConnected(app)
+        XCTAssertTrue(toggle.waitForExistence(timeout: wait), "push is offered again")
+        XCTAssertEqual(toggle.value as? String, "0", "a keyless stale intent is not inherited")
+        await assertNoRegistration(reader, "a keyless stale intent registered again")
+    }
+
+    /// Re-pairing before APNs answers makes a distinct bridge device that
+    /// cannot move the old registration. The old device's own connection
+    /// retires it; turning the new choice off then has nothing extra to do.
+    func testRePairBeforeTokenRetiresOldRegistration() async throws {
+        let fake = FakeMachine.start()
+        defer { withExtendedLifetime(fake) {} }
+        let reader = try await connectedReader(fake)
+        let app = launchWithPush()
+        pair(app, fake.pairingCode(name: "devbox"))
+        openMachine(app, "devbox")
+        expectConnected(app)
+        let toggle = app.switches["Notifications"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: wait), "push is offered")
+        tap(toggle)
+        eventually("the toggle is on") { toggle.value as? String == "1" }
+        await eventuallyAsync("the first device registers") {
+            let registration = await pushRegistration(reader)
+            return registration.read && registration.environments.contains(.sandbox)
+        }
+
+        app.terminate()
+        app.launchArguments = ["-push-permission", "granted"]
+        app.launch()
+        openMachine(app, "devbox")
+        expectConnected(app)
+        app.navigationBars.buttons.firstMatch.tap()
+        pairAgain(app, fake.pairingCode(name: "devbox"))
+        let row = app.staticTexts["devbox"]
+        XCTAssertTrue(row.waitForExistence(timeout: wait), "the machine is listed again")
+        row.tap()
+        expectConnected(app)
+
+        await eventuallyAsync("the replaced device unregisters") {
+            let registration = await pushRegistration(reader)
+            return registration.read && registration.environments.isEmpty
+        }
+        XCTAssertTrue(toggle.waitForExistence(timeout: wait), "push is offered again")
+        XCTAssertEqual(toggle.value as? String, "1", "the keyed choice is inherited")
+        tap(toggle)
+        eventually("the toggle is off") { toggle.value as? String == "0" }
+        await assertNoRegistration(reader, "the replacement or old device registered")
+    }
+
     /// A daemon that doesn't name push, though it still serves devices,
     /// offers no Notifications row.
     func testNotificationsToggleIsAbsentWherePushIsNotSetUp() {

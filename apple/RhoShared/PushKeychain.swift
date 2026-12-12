@@ -46,6 +46,11 @@ enum PushKeychain {
         PushContentOpening.base64urlEncode(try privateKey(for: machine).publicKey.rawRepresentation)
     }
 
+    /// Whether `machine` already has a key, making none.
+    static func hasKey(for machine: String) throws -> Bool {
+        try read(machine) != nil
+    }
+
     /// Every machine's key, for the extension, which tries each against a
     /// notification. Keychain errors read as no keys there: the clear alert
     /// then stays as sent, rather than the notification being lost.

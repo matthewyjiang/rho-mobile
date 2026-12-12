@@ -45,9 +45,11 @@ struct AppRoot: View {
             }
         }
         // A machine removed, or revoked here, takes its screens with it.
+        // Keep unrelated routes in order. SwiftUI may still recreate a view
+        // whose position in the stack changes.
         .onChange(of: store.machines.map(\.id)) { _, machines in
-            if let gone = path.firstIndex(where: { $0.machine.map { !machines.contains($0) } ?? false }) {
-                path.removeSubrange(gone...)
+            path.removeAll { route in
+                route.machine.map { !machines.contains($0) } ?? false
             }
         }
         // Over the whole stack: the row that moved may be gone by then.

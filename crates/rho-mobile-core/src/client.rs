@@ -261,8 +261,9 @@ impl Client {
     /// Disconnects pairing `pairing` of machine `id` and forgets it at
     /// once, with its sessions, while unregistering its push registration
     /// on that pairing's own connection in the background. The unregister
-    /// is best-effort: it waits on no timeout of the app's, but does wait
-    /// for a push write already under way so that write can't win after it.
+    /// is bounded best-effort: the wait for a push write already under way
+    /// and the unregister together get the connection transport budget, so
+    /// a stalled answer can't keep the old link open, and it always closes.
     /// A machine re-paired under the same ID is another pairing the late
     /// write can't touch. Returns whether that pairing was connected.
     pub fn remove_unregistering_push(&self, machine: &str, pairing: u64) -> bool {
@@ -873,6 +874,9 @@ impl Client {
         let mut machines = lock(&self.inner.machines);
         // One step, so two connects of one ID can't both keep a machine.
         let replaced = machines.remove(id);
+        let same_device = replaced.as_ref().is_some_and(
+            |link| matches!(&link.target, DaemonTarget::Bridge(old) if old == &target),
+        );
         let (changes, _) = watch::channel(0);
         let machine = Arc::new(MachineLink {
             id: id.to_owned(),
@@ -902,7 +906,14 @@ impl Client {
         );
         drop(machines);
         if let Some(link) = replaced {
-            link.retire();
+            if same_device {
+                // Replacing the connection object isn't re-pairing the
+                // bridge device: unregistering it would unregister the
+                // replacement too.
+                link.retire();
+            } else {
+                link.retire_unregistering_push(&self.inner);
+            }
         }
     }
 }
@@ -1946,21 +1957,28 @@ impl MachineLink {
         }
     }
 
-    /// Ends a removed machine's connection task, but keeps its connection
-    /// open only until its own unregister is answered or fails. The write
-    /// holds the connection object itself, so re-pairing the machine's ID
-    /// can't make it unregister the replacement, and the push order keeps
-    /// it behind a registration already under way on that pairing.
+    /// Ends a removed or replaced machine's connection task, but keeps its
+    /// connection open only for its own bounded best-effort unregister. The
+    /// write holds the connection object itself, so re-pairing the machine's
+    /// ID can't make it unregister the replacement, and the push order keeps
+    /// it behind a registration already under way on that pairing. The wait
+    /// for that write and the unregister share the first-connect transport
+    /// budget: a stalled answer can't keep the old link open, which closes
+    /// either way.
     fn retire_unregistering_push(self: &Arc<Self>, inner: &Inner) {
         if let Some(task) = lock(&self.task).take() {
             task.abort();
         }
         if let Some(daemon) = self.state().daemon.take() {
             let link = Arc::clone(self);
+            let budget = lock(&inner.timing).first_connect;
             inner.spawn(async move {
-                let push_order = link.push_write_order().await;
-                let _ = daemon.unregister_push().await;
-                drop(push_order);
+                let unregister = async {
+                    let push_order = link.push_write_order().await;
+                    let _ = daemon.unregister_push().await;
+                    drop(push_order);
+                };
+                let _ = tokio::time::timeout(budget, unregister).await;
                 daemon.close();
             });
         }

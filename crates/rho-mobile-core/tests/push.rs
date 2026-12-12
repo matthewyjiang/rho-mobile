@@ -262,6 +262,169 @@ fn pushes(listed: &PairedDevices) -> Vec<(&str, Option<PushEnvironment>)> {
         .collect()
 }
 
+/// Re-pairing a machine replaces its bridge device. The old device's own
+/// connection unregisters it in the background, while the replacement can
+/// register afresh; a normal reconnect never replaces the pairing, so it
+/// sends no such unregister.
+#[test]
+fn replacing_a_pairing_unregisters_its_old_device() {
+    const REPLACEMENT_TOKEN: &str = "replacement-device-token";
+
+    let fake = FakeMachine::start();
+    let reader = connected(&fake.machine("reader".to_owned()));
+    let first = block_on(within(
+        "the first pairing",
+        pair(fake.pairing_code("devbox"), "iPhone".to_owned()),
+    ))
+    .expect("the first code pairs");
+    let client = connected(&Machine {
+        id: "devbox".to_owned(),
+        address: first.address,
+        token: first.token,
+    });
+    block_on(async {
+        assert_eq!(
+            register(&client, PushEnvironment::Production).await,
+            Ok(registered("iPhone", None))
+        );
+
+        let replacement = within(
+            "the replacement pairing",
+            pair(fake.pairing_code("devbox"), "iPhone".to_owned()),
+        )
+        .await
+        .expect("the replacement code pairs");
+        client
+            .connect(&Machine {
+                id: "devbox".to_owned(),
+                address: replacement.address,
+                token: replacement.token,
+            })
+            .expect("a valid replacement");
+        within("the replacement connects", async {
+            loop {
+                if let ClientEvent::Connection { state, .. } = client.next_event().await {
+                    if state == ConnectionState::Connected {
+                        break;
+                    }
+                }
+            }
+        })
+        .await;
+
+        within("the old device unregisters", async {
+            loop {
+                let listed = within("a device list", reader.devices("reader"))
+                    .await
+                    .expect("the devices");
+                if pushes(&listed)
+                    .iter()
+                    .all(|(device, push)| *device != "iPhone" || push.is_none())
+                {
+                    break;
+                }
+                smol::Timer::after(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert_eq!(
+            register_with(&client, REPLACEMENT_TOKEN, PushEnvironment::Production).await,
+            Ok(registered("iPhone-2", None)),
+            "the replacement's registration is its own"
+        );
+    });
+}
+
+/// Replacing a connection with the same bridge device token is not
+/// re-pairing: its registration must survive, since unregistering the old
+/// connection's device would unregister the replacement's too.
+#[test]
+fn replacing_with_the_same_device_keeps_its_registration() {
+    let fake = FakeMachine::start();
+    let machine = fake.machine("devbox".to_owned());
+    let client = connected(&machine);
+    block_on(async {
+        assert_eq!(
+            register(&client, PushEnvironment::Production).await,
+            Ok(registered(DESKTOP, None))
+        );
+        client
+            .connect(&machine)
+            .expect("the same device connects again");
+        within("the same device connects", async {
+            loop {
+                if let ClientEvent::Connection { state, .. } = client.next_event().await {
+                    if state == ConnectionState::Connected {
+                        break;
+                    }
+                }
+            }
+        })
+        .await;
+        let listed = within("a device list", client.devices("devbox"))
+            .await
+            .expect("the devices");
+        assert_eq!(
+            pushes(&listed),
+            vec![(DESKTOP, Some(PushEnvironment::Production))],
+            "the same device's registration stays"
+        );
+    });
+}
+
+/// A stalled unregister is bounded best-effort, not a reason to keep the
+/// removed pairing's link open: once the transport budget expires the
+/// connection closes, which the daemon sees in the device list.
+#[test]
+fn removal_cleanup_is_bounded_and_closes_a_stalled_link() {
+    // rho-ui-core: re-export rho-protocol's DEVICE_PUSH_UNREGISTER for
+    // FakeBridge::swallow.
+    const DEVICE_PUSH_UNREGISTER: &str = "rho/device/push/unregister";
+
+    let (_fake, bridge, reader) = connected_to(Script::default());
+    let paired = block_on(within(
+        "the phone pairing",
+        pair(
+            bridge.pairing_code(&bridge.address().to_string(), "devbox"),
+            "iPhone".to_owned(),
+        ),
+    ))
+    .expect("the code pairs");
+    let phone = connected(&Machine {
+        id: "devbox".to_owned(),
+        address: paired.address,
+        token: paired.token,
+    });
+    phone.set_timing(Duration::from_millis(10), Duration::from_millis(100));
+    block_on(async {
+        assert_eq!(
+            register(&phone, PushEnvironment::Production).await,
+            Ok(registered("iPhone", None))
+        );
+        bridge.swallow(DEVICE_PUSH_UNREGISTER);
+        let old_pairing = pairing(&phone);
+        assert!(phone.remove_unregistering_push("devbox", old_pairing));
+
+        within("the bounded cleanup closes", async {
+            loop {
+                let listed = within("a device list", reader.devices("devbox"))
+                    .await
+                    .expect("the devices");
+                let phone = listed
+                    .devices
+                    .iter()
+                    .find(|device| device.name == "iPhone")
+                    .expect("the phone is listed");
+                if !phone.connected {
+                    break;
+                }
+                smol::Timer::after(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+    });
+}
+
 /// A daemon whose machine has no push set up doesn't send it, nor does a
 /// machine the client doesn't have.
 #[test]

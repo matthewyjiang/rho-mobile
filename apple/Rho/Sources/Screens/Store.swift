@@ -625,7 +625,7 @@ final class Store {
     /// blocking that durable forget, and the pairing check keeps the late
     /// write from touching a replacement under the same ID. The mockups
     /// change only their own fixtures, never the real machine file.
-    func remove(machine: String) async {
+    func remove(machine: String) {
         let pairing = machinePairings[machine]
         machines.removeAll { $0.id == machine }
         staleLists[machine] = nil
@@ -681,11 +681,21 @@ final class Store {
     /// Reads `machine`'s paired devices afresh. A read that fails keeps the
     /// devices last read, and says why.
     func loadDevices(of machine: String) async {
+        let pairing = machinePairings[machine]
+        await loadDevices(of: machine, pairing: pairing)
+    }
+
+    /// Reads `machine`'s devices as `loadDevices` does. With `pairing`, a
+    /// read started for that pairing writes nothing back once a replacement
+    /// has taken the machine ID.
+    private func loadDevices(of machine: String, pairing: UInt64?) async {
         guard let client else { return }
         do {
             let read = try await client.devices(machine: machine)
+            if let pairing, !currentPairing(pairing, machine: machine) { return }
             updateDevices(of: machine) { $0 = DeviceList(read) }
         } catch {
+            if let pairing, !currentPairing(pairing, machine: machine) { return }
             updateDevices(of: machine) { $0.problem = words(of: error) }
         }
     }
@@ -705,24 +715,30 @@ final class Store {
     // can't name it (it learns its own name only over a connection on
     // that token), so the user revokes it here.
     func revoke(_ device: PairedDevice, on machine: String) async {
+        let pairing = machinePairings[machine]
         updateDevices(of: machine) { $0.problem = nil }
         if let client {
             do {
                 try await client.revokeDevice(machine: machine, name: device.name)
             } catch {
-                updateDevices(of: machine) { $0.problem = words(of: error) }
+                if let pairing, currentPairing(pairing, machine: machine) {
+                    updateDevices(of: machine) { $0.problem = words(of: error) }
+                }
                 return
             }
+            // The answer may come after the machine was paired again: nothing
+            // of it may change the replacement's devices or remove it.
+            guard let pairing, currentPairing(pairing, machine: machine) else { return }
         } else {
             updateDevices(of: machine) { list in list.devices.removeAll { $0.name == device.name } }
         }
         // On a rho before 3.14 the bridge may still take this device's token,
         // as the screen says before the revoke; the token is forgotten here.
         if device.thisDevice {
-            await remove(machine: machine)
+            remove(machine: machine)
             return
         }
-        await loadDevices(of: machine)
+        await loadDevices(of: machine, pairing: pairing)
     }
 
     /// Changes `machine`'s devices as `change` does: nothing for a machine

@@ -164,22 +164,6 @@ jobs:
       - name: Remove the App Store Connect key
         if: always()
         run: '[ -z "${ASC_KEY_PATH:-}" ] || rm -f "$ASC_KEY_PATH"'
-      # The proof fails unless the exported app and its notification
-      # extension are exactly the App IDs the profiles must cover, with
-      # production APNs on the app. It prints only those verified values,
-      # never entitlements or team identifiers.
-      - name: Check the exported push shape
-        if: env.UPLOAD == 'true' && env.EXPORT_ONLY == 'true'
-        run: |
-          unpacked="$RUNNER_TEMP/export-check"
-          ipa=$(find "$RUNNER_TEMP/export" -maxdepth 1 -name '*.ipa' | head -n 1)
-          [ -n "$ipa" ] || { echo "::error::The export wrote no .ipa"; exit 1; }
-          unzip -q "$ipa" -d "$unpacked"
-          scripts/check-exported-push.py "$unpacked/Payload/rho.app"
-      # Each bundle the .ipa holds, the app and its extensions: its bundle
-      # ID and versions, the certificate that signed it and its
-      # entitlements, the team ID (a secret here) shown as TEAM. Once the key
-      # is gone: it needs none.
       - name: Say what was signed
         if: env.UPLOAD == 'true' && env.EXPORT_ONLY == 'true'
         env:
@@ -194,24 +178,76 @@ jobs:
           ipa=$(find "$RUNNER_TEMP/export" -maxdepth 1 -name '*.ipa' | head -n 1)
           [ -n "$ipa" ] || { echo "::error::The export wrote no .ipa"; exit 1; }
           unzip -q "$ipa" -d "$unpacked"
-          {
-            echo "## Signed, not uploaded"
-            find "$unpacked/Payload" \( -name '*.app' -o -name '*.appex' \) -type d | sort |
-              while read -r bundle; do
-                info="$bundle/Info.plist"
-                read_key() { /usr/libexec/PlistBuddy -c "Print :$1" "$info"; }
-                echo
-                echo "### $(read_key CFBundleIdentifier)"
-                echo
-                echo "Version $(read_key CFBundleShortVersionString), build $(read_key CFBundleVersion)"
-                echo
-                echo '```'
-                codesign -dvv "$bundle" 2>&1 | grep -E '^(Authority|TeamIdentifier)='
-                codesign -d --entitlements - --xml "$bundle"
-                echo
-                echo '```'
-              done
-          } | sed "s/$DEVELOPMENT_TEAM/TEAM/g" >> "$GITHUB_STEP_SUMMARY"
+          # Keep signing material out of logs and the summary, even on failure.
+          python3 - "$unpacked/Payload/rho.app" <<'PY'
+          import os
+          import plistlib
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          app = Path(sys.argv[1])
+          app_id = "com.matthewyjiang.rho"
+          team = os.environ["DEVELOPMENT_TEAM"]
+          if not team:
+              sys.exit("::error::Missing signing configuration")
+          shared = f"{team}.{app_id}.shared"
+          failures = []
+          verified = []
+
+          def check(ok, label, problem):
+              if ok:
+                  verified.append(label)
+              else:
+                  failures.append(problem)
+
+          def inspect(bundle, label, expected_id):
+              try:
+                  info = plistlib.loads((bundle / "Info.plist").read_bytes())
+                  if not isinstance(info, dict):
+                      raise ValueError
+              except Exception:
+                  failures.append(f"{label}: unreadable Info.plist")
+                  return
+              check(info.get("CFBundleIdentifier") == expected_id, f"{label}: {expected_id}",
+                    f"{label}: missing or incorrect bundle ID")
+              check(info.get("RhoKeychainAccessGroup") == shared, f"{label}: runtime group verified",
+                    f"{label}: missing or incorrect runtime group")
+              result = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", str(bundle)],
+                                      capture_output=True)
+              if result.returncode:
+                  failures.append(f"{label}: cannot read signed entitlements")
+                  return
+              if not result.stdout.strip():
+                  failures.append(f"{label}: no signed entitlements returned")
+                  return
+              try:
+                  signed = plistlib.loads(result.stdout)
+                  if not isinstance(signed, dict):
+                      raise ValueError
+              except Exception:
+                  failures.append(f"{label}: invalid signed entitlement plist")
+                  return
+              groups = signed.get("keychain-access-groups")
+              check(isinstance(groups, list) and groups.count(shared) == 1,
+                    f"{label}: signed shared group verified", f"{label}: missing or incorrect signed shared group")
+              if bundle == app:
+                  check(signed.get("aps-environment") == "production", "app: aps-environment production",
+                        "app: aps-environment missing" if "aps-environment" not in signed
+                        else "app: aps-environment not production")
+
+          inspect(app, "app", app_id)
+          inspect(app / "PlugIns/RhoNotifications.appex", "extension", app_id + ".notifications")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print("## Signed, not uploaded", file=summary)
+              for item in verified:
+                  print(f"verified {item}")
+                  print(f"- Verified {item}", file=summary)
+              for problem in failures:
+                  print(f"::error::{problem}")
+                  print(f"- Failed: {problem}", file=summary)
+          sys.exit(bool(failures))
+          PY
 
   # Off the Mac: the wait for App Store Connect's processing is most of it.
   testers:

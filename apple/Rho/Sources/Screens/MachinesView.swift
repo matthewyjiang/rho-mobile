@@ -124,7 +124,7 @@ struct MachineView: View {
                         .frame(minHeight: Control.hitArea.points)
                         .confirmationDialog("Remove \(machine.label)?", isPresented: $removing, titleVisibility: .visible) {
                             // Its screens go with it (`AppRoot`).
-                            Button("Remove", role: .destructive) { Task { await store.remove(machine: id) } }
+                            Button("Remove", role: .destructive) { store.remove(machine: id) }
                         }
                 }
             }
