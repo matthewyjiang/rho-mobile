@@ -618,7 +618,7 @@ final class Store {
         }
         let saved: SavedMachine
         do {
-            saved = try MachineBook.keep(paired)
+            saved = try MachineBook.keep(paired) { id in self.machine(id)?.pushRegistered }
         } catch {
             throw .notKept(error.localizedDescription)
         }
