@@ -1158,6 +1158,7 @@ fn a_report_is_one_line_with_its_body() {
                 text: "Done · TACO loader".to_owned(),
                 urgency: Urgency::Notable,
                 tone: NoticeTone::Success,
+                is_process: false,
             }]
         );
         assert!(!lines[0].text.contains("w2"), "no session id");

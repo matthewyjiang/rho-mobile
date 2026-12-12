@@ -26,7 +26,8 @@ struct Composer: View {
     /// The one control at the composer's trailing end.
     let action: ComposerAction
 
-    @ScaledLayout(relativeTo: .body) private var layout
+    // Scale the 30 pt action like a title, independently of the body text.
+    @ScaledLayout(relativeTo: .title) private var layout
 
     private var glyph: CGFloat { layout[ComposerLayout.buttonGlyph] }
 
@@ -45,9 +46,7 @@ struct Composer: View {
             HStack(alignment: .bottom, spacing: layout[Space.joined]) {
                 attachMenu
                 WrappingField(hint: hint, text: $text, lines: 1 ... 6, focus: focus, identifier: "Composer")
-                    .padding(.leading, layout[Space.sibling])
-                    .padding(.trailing, layout[Space.sibling])
-                    .padding(.vertical, layout[ComposerLayout.textVertical])
+                    .padding(.vertical, layout[Space.part])
                     .frame(maxWidth: .infinity, minHeight: end, alignment: .leading)
                     .contentShape(.rect)
                     .onTapGesture { focus.wrappedValue = true }
@@ -134,7 +133,9 @@ struct Composer: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: layout[Space.sibling]) {
                     ForEach(attachments.items) { attachment in
-                        AttachmentChip(attachment: attachment) { attachments.remove(attachment.id) }
+                        AttachmentChip(attachment: attachment, side: max(ComposerLayout.attachmentHeight.points, end)) {
+                            attachments.remove(attachment.id)
+                        }
                     }
                     if attachments.loading > 0 {
                         ProgressView()
@@ -142,9 +143,8 @@ struct Composer: View {
                             .accessibilityLabel("Attaching")
                     }
                 }
-                .padding(.horizontal, layout[Space.paneInset])
             }
-            .padding(.top, layout[Space.paneInset])
+            .padding([.horizontal, .top], layout[ComposerLayout.cornerInset])
         }
         if let problem = attachments.problem ?? attachRefused {
             ProblemLabel(problem)
@@ -166,17 +166,13 @@ enum ComposerAction {
 /// minimum hit area. The picture itself has no action.
 private struct AttachmentChip: View {
     let attachment: PendingAttachment
+    let side: CGFloat
     let remove: @MainActor () -> Void
-    @ScaledLayout(relativeTo: .body) private var layout
-
-    private var width: LayoutLength {
-        attachment.preview == nil ? ComposerLayout.attachmentFileWidth : ComposerLayout.attachmentHeight
-    }
+    @ScaledLayout(relativeTo: .title) private var layout
 
     var body: some View {
         content
-            .frame(minHeight: layout[ComposerLayout.attachmentHeight])
-            .frame(maxWidth: layout[width], alignment: .leading)
+            .frame(minHeight: side)
             .background(.fill.secondary, in: .rect(cornerRadius: Radius.content.points))
             .clipShape(.rect(cornerRadius: Radius.content.points))
     }
@@ -207,23 +203,20 @@ private struct AttachmentChip: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
-                    .frame(
-                        width: layout[ComposerLayout.attachmentHeight],
-                        height: layout[ComposerLayout.attachmentHeight]
-                    )
+                    .frame(width: side, height: side)
                     .clipped()
                 removeButton(alignment: .topTrailing)
             }
         } else {
-            HStack(spacing: layout[Space.sibling]) {
-                Image(systemName: "doc.text")
-                    .foregroundStyle(Color.accentColor)
-                Text(attachment.name)
+            HStack(spacing: layout[Space.joined]) {
+                Label(attachment.name, systemImage: "doc.text")
                     .font(.caption)
                     .lineLimit(1)
-                removeButton(alignment: .trailing)
+                    .truncationMode(.middle)
+                removeButton(alignment: .center)
             }
-            .padding(.horizontal, layout[Space.paneInset])
+            .padding(.leading, layout[Space.paneInset])
+            .frame(maxWidth: layout[ComposerLayout.attachmentFileWidth], alignment: .leading)
         }
     }
 }

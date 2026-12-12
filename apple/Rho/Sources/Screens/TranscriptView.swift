@@ -226,9 +226,11 @@ private struct NoticeView: View {
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(line.dot.color)
                         .accessibilityHidden(true)
-                    // A session's title may run long: the line wraps rather
-                    // than hide its end, which the body doesn't repeat.
-                    Text(line.text)
+                    let preview = line.isProcess && chevron && !open
+                    let title = preview ? line.text.split(whereSeparator: \.isNewline).joined(separator: " ") : line.text
+                    Text(title)
+                        .lineLimit(preview ? 1 : nil)
+                        .truncationMode(.tail)
                         .foregroundStyle(line.urgency == .needsYou ? .primary : .secondary)
                     if chevron && n == 0 { Chevron(open: open) }
                 }

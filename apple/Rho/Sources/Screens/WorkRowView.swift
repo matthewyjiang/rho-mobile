@@ -11,6 +11,7 @@ struct WorkRowView: View {
     /// Whether it is the newest row of a running turn.
     let live: Bool
     @Binding var folds: Folds
+    @Environment(\.dynamicTypeSize) private var size
     @ScaledLayout private var layout
 
     var body: some View {
@@ -20,15 +21,13 @@ struct WorkRowView: View {
             let listed = folds[.row(row.entry)]
             DisclosureGroup(isExpanded: $folds[.row(row.entry)]) {
                 ForEach(row.steps, id: \.entry) { step($0) }
-                    .padding(.leading, layout[Row.iconColumn] + layout[Space.sibling])
+                    .padding(.leading, layout[size.isAccessibilitySize ? Space.compact : Row.nestedIndent])
             } label: {
-                WorkLine(open: listed) {
+                let latest = live && !listed ? row.steps.last : nil
+                WorkLine(open: listed, title: latest?.line ?? row.summary.text, preview: latest != nil) {
                     if live { ProgressView().controlSize(.small) } else { summaryIcon }
-                } label: {
-                    // Listed, the newest step is right below, so the line
-                    // sums up the row instead.
-                    Text(live && !listed ? row.steps.last.map(\.line) ?? "" : row.summary.text)
                 }
+                .fontWeight(.medium)
             }
             .disclosureGroupStyle(.workLine)
         }
@@ -77,13 +76,32 @@ private struct StepView: View {
     }
 
     private func line(open: Bool?) -> some View {
-        WorkLine(open: open) {
-            icon
-        } label: {
-            // An open thought's text is right below.
-            Text(open == true && step.isThought ? "Thought" : step.line)
-        } facts: {
-            if case let .tool(tool) = step { LineFacts(facts: tool.facts) }
+        WorkLine(
+            open: open,
+            title: open == true && step.isThought ? "Thought" : step.line,
+            preview: open == false || showsTitleBelow,
+            facts: facts
+        ) { icon }
+    }
+
+    private var showsTitleBelow: Bool {
+        guard open == true, case let .tool(tool) = step else { return false }
+        return tool.title != nil
+    }
+
+    private var facts: Text? {
+        guard case let .tool(tool) = step else { return nil }
+        return tool.facts.reduce(nil as Text?) { result, fact in
+            let value: Text
+            switch fact {
+            case let .changed(added, removed):
+                let plus = Text("+\(added)").foregroundStyle(Color.rhoSuccess)
+                let minus = Text("−\(removed)").foregroundStyle(Color.rhoDanger)
+                value = Text("\(plus) \(minus)")
+            case let .stat(text): value = Text(text)
+            case .note, .error: return result
+            }
+            return result.map { Text("\($0)  \(value)") } ?? value
         }
     }
 
@@ -118,62 +136,40 @@ private extension DisclosureGroupStyle where Self == WorkLineDisclosure {
     static var workLine: WorkLineDisclosure { WorkLineDisclosure() }
 }
 
-/// A work row's or a step's line: an icon column, so labels line up, the
-/// label, facts that never truncate, and a chevron when it opens.
-private struct WorkLine<Icon: View, Label: View, Facts: View>: View {
-    /// Whether what it opens shows; nil when it opens nothing.
+/// Limit previews, never a summary or the only copy of an expanded label.
+private struct WorkLine<Icon: View>: View {
     let open: Bool?
+    let title: String
+    let preview: Bool
+    var facts: Text? = nil
     @ViewBuilder let icon: Icon
-    @ViewBuilder let label: Label
-    @ViewBuilder var facts: Facts
     @ScaledLayout private var layout
 
     var body: some View {
-        HStack(spacing: layout[Space.sibling]) {
-            icon
-                .frame(width: layout[Row.iconColumn])
-            label
-                .lineLimit(1)
-                .truncationMode(.tail)
-            facts
-                .fixedSize()
+        HStack(alignment: .firstTextBaseline, spacing: layout[Space.compact]) {
+            icon.frame(width: layout[Row.iconColumn])
+            content.frame(maxWidth: .infinity, alignment: .leading)
             if let open { Chevron(open: open) }
-            Spacer(minLength: Space.joined.points)
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)
-        // As tall as a fold's target, whether or not it opens.
+        .multilineTextAlignment(.leading)
+        .padding(.vertical, layout[Row.verticalInset])
         .frame(minHeight: Control.hitArea.points)
         .accessibilityElement(children: .combine)
     }
-}
 
-extension WorkLine where Facts == EmptyView {
-    init(open: Bool?, @ViewBuilder icon: () -> Icon, @ViewBuilder label: () -> Label) {
-        self.init(open: open, icon: icon, label: label, facts: { EmptyView() })
-    }
-}
-
-/// The facts short enough for a step's line: lines added and removed, and
-/// a short result such as `78 lines`.
-private struct LineFacts: View {
-    let facts: [ToolFact]
-    @ScaledLayout private var layout
-
-    var body: some View {
-        HStack(spacing: layout[Space.compact]) {
-            ForEach(Array(facts.enumerated()), id: \.offset) { _, fact in
-                switch fact {
-                case let .changed(added, removed):
-                    HStack(spacing: layout[Space.part]) {
-                        Text("+\(added)").foregroundStyle(Color.rhoSuccess)
-                        Text("−\(removed)").foregroundStyle(Color.rhoDanger)
-                    }
-                    .monospacedDigit()
-                case let .stat(text): Text(text)
-                case .note, .error: EmptyView()
-                }
+    @ViewBuilder private var content: some View {
+        let label = Text(title).lineLimit(preview ? 2 : nil)
+        if let facts {
+            let detail = facts.font(.caption).monospacedDigit()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: layout[Space.compact]) { label; detail }
+                    .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: layout[Row.detail]) { label; detail }
             }
+        } else {
+            label
         }
     }
 }

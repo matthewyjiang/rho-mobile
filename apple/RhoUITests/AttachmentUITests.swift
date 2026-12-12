@@ -43,7 +43,16 @@ final class AttachmentUITests: XCTestCase {
                 attach = bar.buttons["Attach"]
                 XCTAssertTrue(attach.waitForExistence(timeout: wait), "\(size): the attachment menu below the strip")
                 assertConcentric(attach, in: bar, "\(size): Attach below the strip", edge: .leading, oneLine: false)
+                let field = app.textFields["Composer"]
+                XCTAssertGreaterThan(field.frame.width, bar.frame.width / 2, "\(size): most of the bar is for writing")
                 keep(app, "paperclip-strip-\(size.rawValue)")
+
+                let remove = app.buttons["Remove Pasted image"]
+                XCTAssertTrue(remove.isHittable, "\(size): the remove control is reachable while editing")
+                remove.tap()
+                XCTAssertTrue(remove.waitForNonExistence(timeout: wait), "\(size): the attachment is removed")
+                assertConcentric(attach, in: bar, "\(size): Attach after removal", edge: .leading)
+                XCTAssertEqual(field.value as? String, "x", "\(size): removal preserves the draft")
             }
         }
     }

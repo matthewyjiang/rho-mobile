@@ -190,8 +190,8 @@ enum Pill {
 /// token model: the button's circle sits `cornerInset` from the field's
 /// rounded end, so the circle and the field end are concentric.
 enum ComposerLayout {
-    /// A button's filled circle, as Messages draws Send, scaling with the
-    /// composer's body text.
+    /// The action's filled circle, scaled relative to `.title` independently
+    /// of the composer's body text.
     static let buttonGlyph = LayoutLength(30)
     /// From the field's rounded end to the button circle. This is also the
     /// field corner's inset: `end` is the circle plus this inset on both
@@ -201,14 +201,9 @@ enum ComposerLayout {
     /// The composer's end corner as a share of its end square: half makes
     /// the end a semicircle concentric with the circular button inside it.
     static let endCornerRatio: CGFloat = 0.5
-    /// Above and below the prompt text, centering one line in the composer
-    /// while leaving room for the field to grow with more lines. Fixed
-    /// because the text's own line height already grows; scaling this too
-    /// would make one line taller than the composer's end.
-    static let textVertical = LayoutLength(14, scalesWithText: false)
-    /// An attachment chip's height: the thumbnail's side too, as rho-ui's
-    /// large cards, scaling so the picture stays visible at accessibility sizes.
-    static let attachmentHeight = LayoutLength(64)
+    /// Physical minimum for a thumbnail or file chip. Chips grow with the
+    /// end controls and can expand to fit their text and touch targets.
+    static let attachmentHeight = LayoutLength(64, scalesWithText: false)
     /// A file attachment chip's widest width: enough for its icon and a
     /// useful part of the file's name before the row scrolls sideways.
     static let attachmentFileWidth = LayoutLength(192)

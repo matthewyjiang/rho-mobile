@@ -134,6 +134,24 @@ struct Mockup: Identifiable {
         Mockup(id: "04-session-streaming", path: [tally]),
         Mockup(id: "04-session-steer", path: [tally], seed: Seed(draft: "Also cover three-way ties", focusComposer: true)),
         Mockup(id: "04-session-done", path: [tally], change: done),
+        Mockup(id: "04-session-command-notice", path: [tally]) { store in
+            let command = """
+            Completed · set -e;
+            python3 - <<'PY'
+            from collections import Counter
+            words = 'pear apple apple plum pear'.split()
+            counts = Counter(words)
+            for word in sorted(counts):
+                print(word, counts[word])
+            print('Tally complete')
+            PY
+            """
+            store.timelines[Fixtures.tally] = Fixtures.timeline([
+                Fixtures.user("Count the fruit in the sample."),
+                Fixtures.card("Started", .notable, .accent, detail: "Reading the sample."),
+                Fixtures.card(command, .notable, .success, detail: "Three distinct fruits.", isProcess: true),
+            ], state: .idle)
+        },
         Mockup(id: "04-session-worked", path: [tally], seed: Seed(folds: worked), change: done),
         Mockup(id: "04-session-steps", path: [tally], seed: Seed(folds: steps), change: done),
         Mockup(id: "04-session-step", path: [tally], seed: Seed(folds: Folds(
