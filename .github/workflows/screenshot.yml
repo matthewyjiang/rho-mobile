@@ -14,7 +14,7 @@ on:
   # Before dispatch is available, the owner can request a published SHA
   # as the last word of this workflow PR's title.
   pull_request:
-    types: [opened, edited]
+    types: [synchronize, edited]
     paths: [.github/workflows/screenshot.yml]
 
 permissions:
@@ -27,11 +27,11 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
        (github.head_ref == 'rho/rho-mobile-683f5c30' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
-        (github.event.action == 'opened' || github.event.changes.title)))
-    runs-on: xcode-27
-    timeout-minutes: 30
+        (github.event.action == 'synchronize' || github.event.changes.title)))
+    runs-on: macos-26
+    timeout-minutes: 60
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CARGO_BUILD_JOBS: 8
       FIXTURE: ${{ inputs.fixture || '04-session-worked' }}
       VISIBLE: ${{ inputs.visible || 'Made 2 edits' }}
@@ -39,19 +39,14 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Start the iPhone while the app builds
+      - name: Select the published source
         env:
           TITLE: ${{ github.event.pull_request.title }}
         run: |
           source=$GITHUB_SHA
           if [[ $GITHUB_EVENT_NAME == pull_request ]]; then source=${TITLE##* }; fi
           [[ $source =~ ^[0-9a-f]{40}$ && $FIXTURE =~ ^[a-z0-9-]+$ && $VISIBLE =~ [[:alnum:]] ]]
-          udid=$(xcrun simctl list devices 'iOS 27.0' -j | python3 -c 'import json, sys
-          print(next(x["udid"] for devices in json.load(sys.stdin)["devices"].values()
-                     for x in devices if x["name"] == "iPhone 17" and x["isAvailable"]))')
           echo "SOURCE_SHA=$source" >> "$GITHUB_ENV"
-          echo "DEVICE=$udid" >> "$GITHUB_ENV"
-          xcrun simctl boot "$udid" > "$RUNNER_TEMP/boot.log" 2>&1 &
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.SOURCE_SHA }}
@@ -67,11 +62,11 @@ jobs:
             git ls-files -s -- . ':!apple/Rho/Sources' ':!apple/RhoTests' ':!apple/RhoUITests';
           } | shasum -a 256 | cut -d' ' -f1)
           echo "key=$key" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
         id: core
         with:
           key: screenshot-core-${{ steps.inputs.outputs.key }}
-          path: |
+          path: &core-paths |
             apple/RhoMobileCore/RhoMobileCore.xcframework
             apple/RhoMobileCore/Sources/RhoMobileCore/RhoMobileCore.swift
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
@@ -82,6 +77,18 @@ jobs:
       - name: Build the production core and bindings on a miss
         if: steps.core.outputs.cache-hit != 'true'
         run: scripts/build-xcframework.sh
+      - uses: actions/cache/save@v6
+        if: steps.core.outputs.cache-hit != 'true'
+        with:
+          key: ${{ steps.core.outputs.cache-primary-key }}
+          path: *core-paths
+      - name: Start the iPhone while restoring packages and building Swift
+        run: |
+          udid=$(xcrun simctl list devices 'iOS 26.5' -j | python3 -c 'import json, sys
+          print(next(x["udid"] for devices in json.load(sys.stdin)["devices"].values()
+                     for x in devices if x["name"] == "iPhone 17" and x["isAvailable"]))')
+          echo "DEVICE=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
       - uses: actions/cache@v6
         with:
           key: screenshot-packages-${{ steps.inputs.outputs.key }}
