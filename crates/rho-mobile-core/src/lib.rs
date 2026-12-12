@@ -36,7 +36,7 @@ pub use image::{ImageError, ImageRef};
 pub use outgoing::{
     attachment_limits, byte_count, encoded_image_bytes, AttachmentLimits, OutgoingAttachment,
 };
-pub use pairing::{pair, PairFailure, PairedMachine};
+pub use pairing::{pair, pairing_needs_client_id, PairFailure, PairedMachine};
 pub use push::{PushEnvironment, PushRegistration};
 /// rho-ui-core's own, which the app sees as they are (`event.rs`,
 /// `session_list.rs`, `start.rs`, `timeline.rs`).

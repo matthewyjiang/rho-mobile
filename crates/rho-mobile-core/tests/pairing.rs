@@ -6,8 +6,8 @@
 use std::{net::TcpListener, time::Duration};
 
 use rho_mobile_core::{
-    certificate_words, pair, BridgeRefusal, CertificateProblem, Client, ClientEvent,
-    ConnectionState, FakeDevice, FakeMachine, Machine, PairFailure, PairedMachine,
+    certificate_words, pair, pairing_needs_client_id, BridgeRefusal, CertificateProblem, Client,
+    ClientEvent, ConnectionState, FakeDevice, FakeMachine, Machine, PairFailure, PairedMachine,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -83,12 +83,10 @@ fn machine_of(paired: &PairedMachine) -> Machine {
 fn a_code_pairs_this_device_with_a_token_of_its_own() {
     let fake = FakeMachine::start();
     let started_with = fake.machine("devbox".to_owned());
-    let paired = block_on(pair(
-        fake.pairing_code("devbox"),
-        DEVICE.to_owned(),
-        "phone".to_owned(),
-    ))
-    .expect("the code pairs");
+    let code = fake.pairing_code("devbox");
+    assert!(pairing_needs_client_id(&code));
+    let paired =
+        block_on(pair(code, DEVICE.to_owned(), "phone".to_owned())).expect("the code pairs");
     assert_eq!(paired.name, "devbox");
     assert_eq!(paired.address, started_with.address);
     assert!(paired.token.starts_with("rho_daemon_"), "a bridge's token");
@@ -109,12 +107,9 @@ fn a_code_pairs_this_device_with_a_token_of_its_own() {
 #[test]
 fn a_version_1_string_carries_its_token() {
     let fake = FakeMachine::start();
-    let paired = block_on(pair(
-        format!(" {}\n", fake.pairing("devbox")),
-        DEVICE.to_owned(),
-        String::new(),
-    ))
-    .expect("the string pairs");
+    let paste = format!(" {}\n", fake.pairing("devbox"));
+    assert!(!pairing_needs_client_id(&paste));
+    let paired = block_on(pair(paste, DEVICE.to_owned(), String::new())).expect("the string pairs");
     let started_with = fake.machine("devbox".to_owned());
     assert_eq!(
         (paired.name.as_str(), &paired.address, &paired.token),

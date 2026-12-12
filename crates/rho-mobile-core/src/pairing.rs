@@ -103,6 +103,16 @@ impl From<PairError> for PairFailure {
     }
 }
 
+/// Only code redemption requires access to the installation identity.
+#[uniffi::export]
+#[must_use]
+pub fn pairing_needs_client_id(paste: &str) -> bool {
+    matches!(
+        BridgePaste::read(paste.trim()),
+        Ok(BridgePaste::Code { .. })
+    )
+}
+
 /// Pairs with the machine `paste` names, a pairing string as pasted or
 /// scanned, whitespace around it and all: a version-1 string's token as
 /// it is, or a version-2 string's one-time code redeemed on the bridge for

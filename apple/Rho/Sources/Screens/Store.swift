@@ -339,15 +339,17 @@ final class Store {
     /// device going by `deviceName`, keeps it, and connects to it.
     func pair(_ pairing: String, deviceName: String) async throws(PairProblem) {
         guard let client else { return }
+        let clientId: String
         do {
             try MachineBook.checkReadable()
+            clientId = pairingNeedsClientId(paste: pairing) ? try PairingIdentity.clientId() : ""
         } catch {
             throw .notKept(error.localizedDescription)
         }
         let paired: PairedMachine
         do {
             paired = try await RhoMobileCore.pair(
-                paste: pairing, deviceName: deviceName, clientId: PairingIdentity.clientId()
+                paste: pairing, deviceName: deviceName, clientId: clientId
             )
         } catch let failure as PairFailure {
             throw .refused(failure)
