@@ -24,6 +24,22 @@ struct AppRoot: View {
                     screen(route, seed: route == seeded ? seed : Seed())
                 }
         }
+        #if DEBUG && targetEnvironment(simulator)
+        // Inject only the result of a notification tap. The Simulator
+        // cannot deliver the real APNs alert that opens this stack.
+        .overlay {
+            if UserDefaults.standard.bool(forKey: "test-push-navigation"), path.isEmpty || path.last?.session != nil {
+                HStack {
+                    ForEach(store.machines, id: \.id) { machine in
+                        Button("Notify \(machine.label)") {
+                            store.pushCenter.pendingOpen = .session(SessionKey(machine: machine.id, id: "s1"))
+                        }
+                    }
+                    Button("Notify fallback") { store.pushCenter.pendingOpen = .machines }
+                }
+            }
+        }
+        #endif
         // The sessions the stack shows are followed, however deep: one
         // stays followed under a screen pushed over it. The top one is on
         // screen.

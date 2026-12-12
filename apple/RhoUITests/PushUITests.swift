@@ -15,6 +15,87 @@ final class PushUITests: XCTestCase {
         executionTimeAllowance = 180
     }
 
+    func testDraftSurvivesRemovalBelowNotification() {
+        checkShiftedDraft(repair: false)
+    }
+
+    func testDraftSurvivesRePairingBelowNotification() {
+        checkShiftedDraft(repair: true)
+    }
+
+    private func checkShiftedDraft(repair: Bool) {
+        let first = FakeMachine.start()
+        let second = FakeMachine.start()
+        defer { withExtendedLifetime((first, second)) {} }
+        let app = XCUIApplication()
+        app.launchArguments = ["-forget-machines", "YES", "-test-push-navigation", "YES"]
+        app.launch()
+        pair(app, first.pairingCode(name: "devbox"))
+        pairingClosed(app)
+        let composer = app.descendants(matching: .any).matching(identifier: "Composer").firstMatch
+        let removeImage = app.buttons["Remove Pasted image"]
+
+        func notify(_ name: String) {
+            let button = app.buttons["Notify \(name)"]
+            XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: wait), "the notification can open")
+            button.tap()
+        }
+
+        func attachImage() {
+            UIPasteboard.general.image = UIGraphicsImageRenderer(size: CGSize(width: 48, height: 48)).image { context in
+                UIColor.systemBlue.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 48, height: 48))
+            }
+            app.buttons["Attach"].tap()
+            app.buttons["Paste"].tap()
+            XCTAssertTrue(removeImage.waitForExistence(timeout: wait), "the image joined the draft")
+        }
+
+        notify("fallback")
+        pairAgain(app, second.pairingCode(name: "laptop"))
+        app.navigationBars.buttons.firstMatch.tap()
+        notify("devbox")
+        eventually("devbox follows first") { first.followers(session: "s1") == 1 }
+        compose(app, "private devbox draft")
+        attachImage()
+        notify("laptop")
+        eventually("laptop follows its own first") { second.followers(session: "s1") == 1 }
+        XCTAssertTrue(composer.waitForExistence(timeout: wait), "laptop composer")
+        XCTAssertFalse(removeImage.exists, "a different machine starts empty")
+        compose(app, "laptop draft")
+        attachImage()
+        notify("fallback")
+        if repair {
+            pairAgain(app, first.pairingCode(name: "devbox"))
+        } else {
+            app.staticTexts["devbox"].tap()
+            app.buttons["Remove"].firstMatch.tap()
+            app.sheets["Remove devbox?"].buttons["Remove"].tap()
+        }
+        eventually("the original subscription is gone") { first.followers(session: "s1") == 0 }
+        XCTAssertTrue(app.navigationBars["Machines"].waitForExistence(timeout: wait), "back at Machines")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: wait), "back at laptop")
+        XCTAssertEqual(composer.value as? String, "laptop draft")
+        XCTAssertTrue(removeImage.exists, "the image stayed with the shifted draft")
+        app.buttons["Send"].tap()
+        eventually("laptop got the draft") { second.prompts(session: "s1") == 1 }
+        XCTAssertTrue(app.staticTexts["laptop draft"].waitForExistence(timeout: wait), "the sent text")
+        XCTAssertTrue(app.buttons["Attached image"].waitForExistence(timeout: wait), "the sent attachment")
+        XCTAssertTrue(removeImage.waitForNonExistence(timeout: wait), "sending cleared the image")
+        if !repair {
+            notify("fallback")
+            pairAgain(app, first.pairingCode(name: "devbox"))
+            app.navigationBars.buttons.firstMatch.tap()
+        }
+        notify("devbox")
+        eventually("the new devbox follows first") { first.followers(session: "s1") == 1 }
+        XCTAssertTrue(composer.waitForExistence(timeout: wait), "the replacement composer")
+        XCTAssertNotEqual(composer.value as? String, "private devbox draft")
+        XCTAssertFalse(removeImage.exists, "the old pairing's image is gone")
+        XCTAssertFalse(app.buttons["Send"].isEnabled, "the replacement has nothing to send")
+    }
+
     /// A machine whose daemon names push shows Notifications. Turning it on
     /// registers this device in the Debug build's sandbox environment;
     /// turning it off unregisters.
