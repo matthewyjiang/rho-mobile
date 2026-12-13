@@ -45,7 +45,9 @@ struct Composer: View {
             attachmentStrip
             HStack(alignment: .bottom, spacing: layout[Space.joined]) {
                 attachMenu
-                WrappingField(hint: hint, text: $text, lines: 1 ... 6, focus: focus, identifier: "Composer")
+                WrappingField(
+                    hint: hint, text: $text, lines: 1 ... 6, focus: focus, identifier: "Composer", wrapsHint: false
+                )
                     .padding(.vertical, layout[Space.part])
                     .frame(maxWidth: .infinity, minHeight: end, alignment: .leading)
                     .contentShape(.rect)
