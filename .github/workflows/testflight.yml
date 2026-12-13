@@ -1,8 +1,7 @@
 name: TestFlight
 
-# Pull requests build unsigned without a deployment environment. Only
-# reviewed upstream refs may archive with a development identity. Xcode
-# still signs for distribution in the cloud at export or upload.
+# Only protected main can export. PRs build unsigned with no deployment
+# environment. The upload uses the verified IPA, not another export.
 on:
   pull_request:
     paths:
@@ -62,7 +61,6 @@ jobs:
       - id: gate
         env:
           ENABLED: ${{ vars.IOS_SIGNING_ENABLED }}
-          PROOF_SHA: ${{ vars.IOS_SIGNING_PROOF_SHA }}
           UPLOAD: ${{ inputs.upload }}
           TESTERS: ${{ inputs.testers }}
         run: python3 scripts/signing.py gate
@@ -101,11 +99,9 @@ jobs:
     if: >-
       github.repository == 'matthewyjiang/rho-mobile' &&
       (needs.gate.outputs.mode == 'upload' || needs.gate.outputs.mode == 'export') &&
-      ((github.ref == 'refs/heads/main' && github.ref_protected &&
-        (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) ||
-       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat/push-app' &&
-        !inputs.upload && !inputs.testers && needs.gate.outputs.mode == 'export'))
-    environment: ${{ github.ref == 'refs/heads/main' && 'ios-signing' || 'ios-signing-proof' }}
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    environment: ios-signing
     runs-on: xcode-27
     timeout-minutes: 60
     concurrency:
@@ -115,6 +111,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
       BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
     outputs:
+      uploaded: ${{ steps.distribution.outputs.uploaded }}
       bundle-id: ${{ steps.check.outputs.bundle-id }}
       version: ${{ steps.check.outputs.version }}
       build: ${{ steps.check.outputs.build }}
@@ -141,12 +138,15 @@ jobs:
         env:
           ASC_KEY_P8: ${{ secrets.IOS_ASC_KEY_P8 }}
         run: ./scripts/write-asc-key.sh
-      - name: Sign for distribution
+      - name: Export once, verify, then upload only the checked IPA
+        id: distribution
         env:
           ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
           DEVELOPMENT_TEAM: ${{ secrets.IOS_DEVELOPMENT_TEAM }}
-          DESTINATION: ${{ needs.gate.outputs.mode }}
+          ENABLED: ${{ vars.IOS_SIGNING_ENABLED }}
+          UPLOAD: ${{ inputs.upload }}
+          TESTERS: ${{ inputs.testers }}
         run: python3 scripts/signing.py distribute
       - name: Remove signing material before action post steps
         if: always()
@@ -157,7 +157,9 @@ jobs:
     name: Hand to testers
     needs: [gate, archive]
     # Not after a run by hand that only exported.
-    if: github.ref == 'refs/heads/main' && github.ref_protected && needs.gate.outputs.mode == 'upload'
+    if: >-
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      needs.gate.outputs.mode == 'upload' && needs.archive.outputs.uploaded == 'true'
     environment: ios-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 60

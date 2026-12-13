@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import io
 import json
 import os
 import plistlib
@@ -33,8 +34,8 @@ def setting(name):
     return value
 
 
-def run(reason, *args):
-    result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True)
+def run(reason, *args, cwd=None):
+    result = subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True)
     require(result.returncode == 0, reason)
     return result.stdout
 
@@ -44,17 +45,17 @@ def mode(env):
     ref = env['GITHUB_REF']
     if env['GITHUB_REPOSITORY'] != 'matthewyjiang/rho-mobile' or event not in ('push', 'workflow_dispatch'):
         return 'skip'
-    if ref == 'refs/heads/main':
-        if event == 'push' and not env.get('ENABLED'):
-            return 'skip'
-        require(env.get('ENABLED') == 'true' and env.get('GITHUB_REF_PROTECTED') == 'true',
-                'main signing requires confirmed branch protection and setup')
-        return 'upload' if event == 'push' or env.get('UPLOAD') == 'true' else 'export'
-    require(event == 'workflow_dispatch' and ref == 'refs/heads/feat/push-app' and
-            env.get('UPLOAD') == env.get('TESTERS') == 'false' and
-            env.get('PROOF_SHA') == env['GITHUB_SHA'] and re.fullmatch('[0-9a-f]{40}', env['GITHUB_SHA']),
-            'expected reviewed proof revision with upload and testers off')
-    return 'export'
+    require(ref == 'refs/heads/main', 'only main can sign')
+    if event == 'push' and not env.get('ENABLED'):
+        return 'skip'
+    require(env.get('ENABLED') == 'true' and env.get('GITHUB_REF_PROTECTED') == 'true',
+            'main signing requires confirmed branch protection and setup')
+    if event == 'push':
+        return 'upload'
+    require(env.get('UPLOAD') in ('true', 'false') and env.get('TESTERS') in ('true', 'false'),
+            'expected boolean upload and testers inputs')
+    require(env['UPLOAD'] == 'true' or env['TESTERS'] == 'false', 'export cannot send to testers')
+    return 'upload' if env['UPLOAD'] == 'true' else 'export'
 
 
 def validate_settings(rows, team):
@@ -75,7 +76,8 @@ def validate_claims(target, team, info, signed, profile, development):
     bundle_id = TARGETS[target]
     own = f'{team}.{bundle_id}'
     shared = f'{team}.{APP}.shared'
-    allowed = profile['Entitlements']
+    allowed = profile.get('Entitlements')
+    require(isinstance(allowed, dict), f'{target}: missing profile entitlements')
     require(info.get('CFBundleIdentifier') == bundle_id, f'{target}: incorrect bundle ID')
     require(info.get('RhoKeychainAccessGroup') == shared, f'{target}: incorrect runtime group')
     require(profile.get('ApplicationIdentifierPrefix') == [team] and profile.get('TeamIdentifier') == [team],
@@ -186,25 +188,54 @@ def archive(work):
         output.write(outputs)
 
 
+def ipa_digest(export):
+    packages = list(export.glob('*.ipa'))
+    require(len(packages) == 1, 'expected one exported IPA')
+    ipa = packages[0]
+    require(ipa.is_file() and not ipa.is_symlink() and ipa.stat().st_size, 'invalid exported IPA')
+    digest = hashlib.sha256()
+    with ipa.open('rb') as stream:
+        for block in iter(lambda: stream.read(io.DEFAULT_BUFFER_SIZE), b''):
+            digest.update(block)
+    return ipa, digest.digest()
+
+
 def distribute(work):
+    destination = mode(os.environ)
+    require(destination in ('upload', 'export'), 'signing not authorized')
     team = setting('DEVELOPMENT_TEAM')
-    destination = setting('DESTINATION')
-    require(destination in ('upload', 'export'), 'unknown distribution destination')
+    key_id = setting('ASC_KEY_ID')
+    issuer = setting('ASC_ISSUER_ID')
+    key = Path(setting('ASC_KEY_PATH'))
+    require(re.fullmatch('[A-Za-z0-9]+', key_id) and key.is_file(), 'invalid cloud signing key configuration')
     options = plistlib.loads(Path('apple/ExportOptions.plist').read_bytes())
-    require(options['signingStyle'] == 'automatic', 'automatic distribution signing required')
-    options.update(teamID=team, destination=destination)
+    require(options['signingStyle'] == 'automatic' and options['method'] == 'app-store-connect',
+            'automatic App Store distribution signing required')
+    options.update(teamID=team, destination='export')
     path = work / 'ExportOptions.plist'
     path.write_bytes(plistlib.dumps(options))
     export = work / 'export'
-    run('cloud distribution failed', 'xcodebuild', '-exportArchive', '-archivePath', work / 'Rho.xcarchive',
+    run('cloud export failed', 'xcodebuild', '-exportArchive', '-archivePath', work / 'Rho.xcarchive',
         '-exportOptionsPlist', path, '-exportPath', export, '-allowProvisioningUpdates',
-        '-authenticationKeyPath', setting('ASC_KEY_PATH'), '-authenticationKeyID', setting('ASC_KEY_ID'),
-        '-authenticationKeyIssuerID', setting('ASC_ISSUER_ID'))
+        '-authenticationKeyPath', key, '-authenticationKeyID', key_id, '-authenticationKeyIssuerID', issuer)
+    ipa, digest = ipa_digest(export)
+    payload = work / 'unpacked/Payload'
+    run('could not extract IPA', 'ditto', '-x', '-k', ipa, payload.parent)
+    app = payload / 'rho.app'
+    require(list(payload.glob('*.app')) == [app], 'expected one app in exported IPA')
+    verify(app, team, development=False)
+    if destination == 'upload':
+        # altool finds the team key under ./private_keys in its private working directory.
+        keys = work / 'private_keys'
+        keys.mkdir()
+        key.rename(keys / f'AuthKey_{key_id}.p8')
+    require(ipa_digest(export) == (ipa, digest), 'IPA changed during validation')
     if destination == 'export':
-        packages = list(export.glob('*.ipa'))
-        require(len(packages) == 1, 'expected one exported IPA')
-        run('could not extract IPA', 'ditto', '-x', '-k', packages[0], work / 'unpacked')
-        verify(work / 'unpacked/Payload/rho.app', team, development=False)
+        return
+    run('verified IPA upload failed', 'xcrun', 'altool', '--upload-app', '-f', ipa, '-t', 'ios',
+        '--api-key', key_id, '--api-issuer', issuer, '--wait', cwd=work)
+    with open(setting('GITHUB_OUTPUT'), 'a') as output:
+        print('uploaded=true', file=output)
 
 
 def cleanup(work):
