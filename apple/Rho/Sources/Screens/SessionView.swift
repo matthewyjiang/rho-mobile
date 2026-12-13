@@ -185,7 +185,8 @@ struct SessionView: View {
                             Text("\(others)").monospacedDigit()
                         }
                         .foregroundStyle(Color.rhoWarning)
-                        .fontWeight(.semibold)
+                        .font(.subheadline.weight(.semibold))
+                        .imageScale(.small)
                     }
                     .accessibilityLabel("\(others) other sessions need you")
                 }
