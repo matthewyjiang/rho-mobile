@@ -32,6 +32,7 @@ struct SessionView: View {
     /// quarter of it.
     @State private var height: CGFloat = .infinity
     @ScaledLayout private var layout
+    @Environment(\.dynamicTypeSize) private var size
     /// What the screen opens with, once: the keyboard up.
     private let focusComposer: Bool
     /// Where its transcript opens, once.
@@ -67,6 +68,7 @@ struct SessionView: View {
     private var deleted: Bool { store.detached[key] == .deleted }
 
     var body: some View {
+        let title = row?.title ?? "Untitled"
         ScrollView {
             // Not lazy: a lazy stack guesses the heights of rows it hasn't
             // built, so it opened short of the bottom at large text sizes.
@@ -122,6 +124,20 @@ struct SessionView: View {
                     .padding(.horizontal)
             }
         }
+        .safeAreaInset(edge: .top, spacing: Space.joined.points) {
+            if size.isAccessibilitySize {
+                Text(title)
+                    .font(.headline)
+                    .lineLimit(1)
+                    // The navigation bar already exposes the full title, even
+                    // when its principal item has no room for the subtitle.
+                    .accessibilityLabel(subtitle)
+                    .accessibilityHidden(subtitle.isEmpty)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                    .background(.bar)
+            }
+        }
         // Not `safeAreaBar`: in a `safeAreaBar` (iOS 26.5), a field the
         // user taps never sets `composing`, so the card showed over the
         // keyboard and nothing could put the keyboard away for it.
@@ -147,8 +163,8 @@ struct SessionView: View {
         .fullScreenCover(item: Bindable(store.pictures).viewing) { viewing in
             PictureViewer(viewing: viewing, pictures: store.pictures)
         }
-        .navigationTitle(row?.title ?? "Untitled")
-        .navigationSubtitle(subtitle)
+        .navigationTitle(title)
+        .navigationSubtitle(size.isAccessibilitySize ? "" : subtitle)
         .navigationBarTitleDisplayMode(.inline)
         // Liquid Glass leaves the bar clear, while a subtitle makes it
         // taller than the soft edge alone separates. Use the system bar
@@ -158,6 +174,17 @@ struct SessionView: View {
         // doesn't size itself.
         .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
         .toolbar {
+            // Keep the navigation title for the stack. At large text sizes
+            // its visible heading sits below the controls, not between them.
+            if size.isAccessibilitySize {
+                ToolbarItem(placement: .principal) {
+                    ViewThatFits(in: .horizontal) {
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text("")
+                    }
+                    .accessibilityHidden(true)
+                }
+            }
             // As the desktop offers its Agents tab: for a lead, or a
             // session that started others.
             if let agents = store.agents[key] {
@@ -185,7 +212,8 @@ struct SessionView: View {
                             Text("\(others)").monospacedDigit()
                         }
                         .foregroundStyle(Color.rhoWarning)
-                        .fontWeight(.semibold)
+                        .font(.subheadline.weight(.semibold))
+                        .imageScale(.small)
                     }
                     .accessibilityLabel("\(others) other sessions need you")
                 }
