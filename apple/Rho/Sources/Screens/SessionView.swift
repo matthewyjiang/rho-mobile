@@ -55,6 +55,11 @@ struct SessionView: View {
         transcriptY = seed.transcriptY
     }
 
+    private struct TranscriptViewport: Equatable {
+        let bottomInset: CGFloat
+        let atBottom: Bool
+    }
+
     private var row: ListRow? { store.row(key) }
     /// Nil until the client attached it.
     private var timeline: SessionTimeline? { store.timelines[key] }
@@ -91,20 +96,24 @@ struct SessionView: View {
         .task {
             if let transcriptY { position.scrollTo(y: transcriptY) } else { position.scrollTo(edge: .bottom) }
         }
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.visibleRect.maxY >= geometry.contentSize.height - layout[TranscriptLayout.bottomFollowTolerance]
-        } action: { _, bottom in
-            atBottom = bottom
+        .onScrollGeometryChange(for: TranscriptViewport.self) { geometry in
+            TranscriptViewport(
+                bottomInset: geometry.contentInsets.bottom,
+                atBottom: geometry.visibleRect.maxY >= geometry.contentSize.height - layout[TranscriptLayout.bottomFollowTolerance]
+            )
+        } action: { old, new in
+            // Keep following through each step of keyboard or card growth,
+            // even before the scroll catches up with the smaller viewport.
+            if new.bottomInset > old.bottomInset, atBottom {
+                position.scrollTo(edge: .bottom)
+            } else {
+                atBottom = new.atBottom
+            }
         }
         // Streamed rows, and the whole timeline after a reattach, follow
         // the bottom while it shows: rows added, or the last one growing.
         .onChange(of: timeline?.rows.count) { followBottom() }
         .onChange(of: timeline?.rows.last) { followBottom() }
-        // The keyboard or a card shrinks the view from below: the newest
-        // rows stay in view above it.
-        .onScrollGeometryChange(for: CGFloat.self, of: \.contentInsets.bottom) { old, new in
-            if opensAtBottom, new > old { position.scrollTo(edge: .bottom) }
-        }
         .scrollDismissesKeyboard(.interactively)
         // Interactive dismissal can put the keyboard away without clearing
         // the composer's focus. Keep the focus with the drag that did it.
