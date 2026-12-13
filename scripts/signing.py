@@ -232,9 +232,9 @@ def distribute(work):
     require(ipa_digest(export) == (ipa, digest), 'IPA changed during validation')
     if destination == 'export':
         return
-    run('verified IPA upload failed', 'xcrun', 'altool', '--upload-app', '-f', ipa, '-t', 'ios',
-        '--api-key', key_id, '--api-issuer', issuer, '--wait', cwd=work)
     with open(setting('GITHUB_OUTPUT'), 'a') as output:
+        run('verified IPA upload failed', 'xcrun', 'altool', '--upload-app', '-f', ipa, '-t', 'ios',
+            '--api-key', key_id, '--api-issuer', issuer, '--wait', cwd=work)
         print('uploaded=true', file=output)
 
 

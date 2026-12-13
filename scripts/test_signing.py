@@ -64,8 +64,8 @@ class Distribution(unittest.TestCase):
             self.assertEqual(args[-2], self.ipa)
             (args[-1] / 'Payload/rho.app').mkdir(parents=True)
         elif command == 'xcrun':
-            self.assertEqual(args[:2], ('altool', '--upload-app'))
-            self.assertEqual(args[args.index('-f') + 1], self.ipa)
+            self.assertEqual(args, ('altool', '--upload-app', '-f', self.ipa, '-t', 'ios',
+                                    '--api-key', 'KEY', '--api-issuer', 'issuer', '--wait'))
             self.assertEqual(self.ipa.read_bytes(), b'one export')
             self.assertEqual((cwd / 'private_keys/AuthKey_KEY.p8').read_bytes(), b'fixture')
         else:
@@ -111,6 +111,13 @@ class Distribution(unittest.TestCase):
         self.assertNotIn('xcrun', self.events)
         self.assertFalse(self.output.exists())
 
+    def test_missing_output_prevents_upload(self):
+        del os.environ['GITHUB_OUTPUT']
+        with patch('signing.run', self.tool), patch('signing.verify', self.check):
+            with self.assertRaisesRegex(Failure, 'GITHUB_OUTPUT'):
+                distribute(self.work)
+        self.assertNotIn('xcrun', self.events)
+
     def test_failed_upload_does_not_authorize_testers(self):
         def fail_delivery(reason, command, *args, **kwargs):
             self.tool(reason, command, *args, **kwargs)
@@ -120,7 +127,7 @@ class Distribution(unittest.TestCase):
         with patch('signing.run', fail_delivery), patch('signing.verify', self.check):
             with self.assertRaisesRegex(Failure, 'upload failed'):
                 distribute(self.work)
-        self.assertFalse(self.output.exists())
+        self.assertEqual(self.output.read_text(), '')
 
 
 class Signing(unittest.TestCase):
