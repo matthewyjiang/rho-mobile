@@ -4,6 +4,27 @@ import XCTest
 /// account, and forgotten. This covers the Keychain query shape itself,
 /// which the payload opener's pure tests can't reach.
 final class PushKeychainTests: XCTestCase {
+    func testReplacingTheCredentialRotatesOnlyItsKeyAndRollsBackAFailedSave() throws {
+        let machine = "test-\(UUID().uuidString)"
+        let other = "test-\(UUID().uuidString)"
+        defer {
+            try? PushKeychain.delete(machine)
+            try? PushKeychain.delete(other)
+        }
+        do {
+            let first = try PushKeychain.publicKey(for: machine)
+            let unrelated = try PushKeychain.publicKey(for: other)
+            XCTAssertThrowsError(try PushKeychain.rotate(for: machine) { throw CocoaError(.fileWriteUnknown) })
+            XCTAssertEqual(try PushKeychain.publicKey(for: machine), first)
+            try PushKeychain.rotate(for: machine) {}
+            XCTAssertNotEqual(try PushKeychain.publicKey(for: machine), first)
+            XCTAssertEqual(try PushKeychain.publicKey(for: other), unrelated)
+            XCTAssertEqual(PushKeychain.allKeys().filter { $0.machine == machine }.count, 1)
+        } catch let failure as PushKeychainFailure where failure.status == errSecMissingEntitlement {
+            throw XCTSkip("the no-host unit-test runner can't use the Keychain")
+        }
+    }
+
     func testAPushKeyIsMadeOnceListedAndDeleted() throws {
         let machine = "test-\(UUID().uuidString)"
         defer { try? PushKeychain.delete(machine) }

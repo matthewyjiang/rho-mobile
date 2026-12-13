@@ -41,24 +41,28 @@ enum PushRoute: Equatable {
     case machines
 }
 
-/// Routes a tapped push from its sealed payload alone. A machine must
-/// still be paired now: one forgotten since the notification arrived has
-/// its key gone, and an unknown machine falls back to the machine list.
-enum PushRouting {
-    static func route(
-        enc: String?,
-        ct: String?,
+/// Resolve only when the navigation stack consumes the tap. The machine ID
+/// may survive replacement, but its old decryption key must not.
+enum PendingPush: Equatable {
+    case sealed(enc: String?, ct: String?)
+    #if DEBUG && targetEnvironment(simulator)
+    case simulated(PushRoute)
+    #endif
+
+    func route(
         machineKeys: [(machine: String, key: Curve25519.KeyAgreement.PrivateKey)],
         currentMachines: Set<String>
     ) -> PushRoute {
-        guard case let .opened(machine, content) = PushContentOpening.open(
-            encText: enc,
-            ctText: ct,
-            machineKeys: machineKeys
-        ), currentMachines.contains(machine) else {
-            return .machines
+        switch self {
+        case let .sealed(enc, ct):
+            guard case let .opened(machine, content) = PushContentOpening.open(
+                encText: enc, ctText: ct, machineKeys: machineKeys
+            ), currentMachines.contains(machine) else { return .machines }
+            return .session(machine: machine, id: content.session)
+        #if DEBUG && targetEnvironment(simulator)
+        case let .simulated(route): return route
+        #endif
         }
-        return .session(machine: machine, id: content.session)
     }
 }
 

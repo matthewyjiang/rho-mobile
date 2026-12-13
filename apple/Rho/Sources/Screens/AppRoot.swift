@@ -75,7 +75,7 @@ struct AppRoot: View {
     private func openNotification() {
         guard let target = store.pushCenter.takePendingOpen() else { return }
         let route = switch target {
-        case let .session(key): Route.session(key)
+        case let .session(machine, id): Route.session(SessionKey(machine: machine, id: id))
         case .machines: Route.machines
         }
         // A tap pushes rather than popping intervening sessions.
@@ -95,10 +95,10 @@ struct AppRoot: View {
             HStack {
                 ForEach(store.machines, id: \.id) { machine in
                     Button("Notify \(machine.label)") {
-                        store.pushCenter.pendingOpen = .session(SessionKey(machine: machine.id, id: "s1"))
+                        store.pushCenter.pendingOpen = .simulated(.session(machine: machine.id, id: "s1"))
                     }
                 }
-                Button("Notify fallback") { store.pushCenter.pendingOpen = .machines }
+                Button("Notify fallback") { store.pushCenter.pendingOpen = .simulated(.machines) }
             }
         }
     }

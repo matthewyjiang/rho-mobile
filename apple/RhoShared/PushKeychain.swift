@@ -51,6 +51,24 @@ enum PushKeychain {
         try read(machine) != nil
     }
 
+    /// Replace the single slot the app and extension read before publishing
+    /// a new credential. Never leave the previous key in the extension's list.
+    static func rotate(for machine: String, commit: () throws -> Void) throws {
+        guard let before = try read(machine) else { return try commit() }
+        func replace(_ key: Curve25519.KeyAgreement.PrivateKey) throws {
+            let values = [kSecValueData: key.rawRepresentation] as CFDictionary
+            let status = SecItemUpdate(query(machine) as CFDictionary, values)
+            guard status == errSecSuccess else { throw PushKeychainFailure(status: status) }
+        }
+        try replace(Curve25519.KeyAgreement.PrivateKey())
+        do {
+            try commit()
+        } catch {
+            try replace(before)
+            throw error
+        }
+    }
+
     /// Every machine's key, for the extension, which tries each against a
     /// notification. Keychain errors read as no keys there: the clear alert
     /// then stays as sent, rather than the notification being lost.

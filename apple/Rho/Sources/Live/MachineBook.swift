@@ -24,7 +24,7 @@ struct PushRecord: Codable, Hashable {
 }
 
 /// A paired machine as the app keeps it: everything but its token, which
-/// the Keychain keeps under `id` (`TokenKeychain`).
+/// the Keychain keeps under `tokenAccount` (`TokenKeychain`).
 struct SavedMachine: Codable, Hashable {
     /// The core's `Machine.id`, which the app made when it paired.
     let id: String
@@ -36,9 +36,11 @@ struct SavedMachine: Codable, Hashable {
     var pushOn: Bool = false
 
     var pushRecord = PushRecord()
+    var tokenSlot: UUID?
+    var tokenAccount: String { tokenSlot?.uuidString ?? id }
 
     private enum CodingKeys: String, CodingKey {
-        case id, label, address, pushOn, pushRecord
+        case id, label, address, pushOn, pushRecord, tokenSlot
     }
 
     init(id: String, label: String, address: String, pushOn: Bool = false) {
@@ -55,6 +57,7 @@ struct SavedMachine: Codable, Hashable {
         label = try container.decode(String.self, forKey: .label)
         address = try container.decode(String.self, forKey: .address)
         pushOn = try container.decodeIfPresent(Bool.self, forKey: .pushOn) ?? false
+        tokenSlot = try container.decodeIfPresent(UUID.self, forKey: .tokenSlot)
         pushRecord = try container.decodeIfPresent(PushRecord.self, forKey: .pushRecord) ?? PushRecord()
     }
 }
@@ -95,7 +98,7 @@ enum MachineBook {
         }
         return machines.map { machine in
             do throws(KeychainFailure) {
-                guard let token = try TokenKeychain.token(for: machine.id) else { return (machine, .refused(.noToken)) }
+                guard let token = try TokenKeychain.token(for: machine.tokenAccount) else { return (machine, .refused(.noToken)) }
                 var saved = machine
                 if !saved.pushRecord.matches(token) { saved.pushRecord = PushRecord(token: token) }
                 return (saved, .kept(token))
@@ -157,45 +160,50 @@ enum MachineBook {
             address: paired.address,
             pushOn: pushOn
         )
-        // One that doesn't read is as good as none.
-        let before = try? TokenKeychain.token(for: machine.id)
+        let previous = index.map { machines[$0] }
+        let before = try previous.flatMap { try TokenKeychain.token(for: $0.tokenAccount) }
         machine.pushRecord = PushRecord(token: paired.token, redeemed: paired.redeemed)
-        if let index, before == paired.token {
-            let existing = registration(id) ?? machines[index].pushRecord
+        if let previous, before == paired.token {
+            machine.tokenSlot = previous.tokenSlot
+            let existing = registration(id) ?? previous.pushRecord
             if existing.matches(paired.token) { machine.pushRecord = existing }
+        } else if previous != nil {
+            // Stage a replacement without overwriting the committed credential.
+            machine.tokenSlot = UUID()
         }
-        try TokenKeychain.save(paired.token, for: machine.id)
         if let index {
             machines[index] = machine
         } else {
             machines.append(machine)
         }
-        do {
+        if before == paired.token {
             try write(machines)
+            return machine
+        }
+        try TokenKeychain.save(paired.token, for: machine.tokenAccount)
+        do {
+            try PushKeychain.rotate(for: id) { try write(machines) }
         } catch {
-            // No token under a new ID, which nothing would reuse; a known
-            // machine's token before, if it had one that read, else the
-            // new one, for the same address.
-            if index == nil {
-                try? TokenKeychain.delete(machine.id)
-            } else if let before {
-                try? TokenKeychain.save(before, for: machine.id)
-            }
+            try? TokenKeychain.delete(machine.tokenAccount)
             throw error
         }
+        if let previous { try? TokenKeychain.delete(previous.tokenAccount) }
         return machine
     }
 
     /// Forgets machine `id` and its token, each whatever becomes of the
     /// other.
     static func forget(_ id: String) {
+        var account = id
         do {
-            try write((read() ?? []).filter { $0.id != id })
+            let machines = try read() ?? []
+            account = machines.first { $0.id == id }?.tokenAccount ?? id
+            try write(machines.filter { $0.id != id })
         } catch {
             log.error("forgetting a machine failed: \(String(describing: error), privacy: .public)")
         }
         do {
-            try TokenKeychain.delete(id)
+            try TokenKeychain.delete(account)
         } catch {
             log.error("forgetting a machine's token failed: \(String(describing: error), privacy: .public)")
         }
@@ -214,7 +222,7 @@ enum MachineBook {
         }
         #endif
         var machines = try read() ?? []
-        guard let index = machines.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = machines.firstIndex(where: { $0.id == id }) else { throw CocoaError(.fileNoSuchFile) }
         machines[index].pushOn = on
         machines[index].pushRecord = record
         try write(machines)

@@ -157,6 +157,38 @@ final class PushUITests: XCTestCase {
         XCTAssertEqual(toggle.value as? String, "1", "the switch shows the saved choice")
     }
 
+    func testSavedOnCanBeDisabledBeforeTheFirstHello() async throws {
+        let fake = FakeMachine.start()
+        defer { withExtendedLifetime(fake) {} }
+        let reader = try await connectedReader(fake)
+        let app = launchWithPush()
+        pair(app, fake.pairingCode(name: "devbox"))
+        openMachine(app, "devbox")
+        expectConnected(app)
+        let toggle = app.switches["Notifications"]
+        tap(toggle)
+        expectRecorded(app)
+
+        launchPush(app, extra: ["-test-push-offline", "YES"])
+        openMachine(app, "devbox")
+        XCTAssertTrue(toggle.waitForExistence(timeout: wait))
+        XCTAssertEqual(toggle.value as? String, "1")
+        tap(toggle)
+        XCTAssertTrue(toggle.waitForNonExistence(timeout: wait), "no new opt-in before a hello")
+        let offline = await pushRegistration(reader)
+        XCTAssertTrue(offline.read && offline.environments.contains(.sandbox))
+
+        launchPush(app)
+        openMachine(app, "devbox")
+        expectConnected(app)
+        XCTAssertTrue(toggle.waitForExistence(timeout: wait))
+        XCTAssertEqual(toggle.value as? String, "0")
+        await eventuallyAsync("offline opt-out reached the daemon") {
+            let registration = await pushRegistration(reader)
+            return registration.read && registration.environments.isEmpty
+        }
+    }
+
     func testPermissionRestorationRegistersOnlyMachinesStillEnabled() async throws {
         let first = FakeMachine.start()
         let second = FakeMachine.start()

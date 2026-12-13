@@ -148,6 +148,9 @@ final class Store {
             switch token {
             case let .kept(token):
                 store.machines.append(MachineSummary(saved, state: .connecting))
+                #if DEBUG && targetEnvironment(simulator)
+                if UserDefaults.standard.bool(forKey: "test-push-offline") { continue }
+                #endif
                 store.connect(saved, token: token, with: client)
             case let .refused(refusal):
                 store.machines.append(MachineSummary(saved, state: .failed(failure: .refused(refusal))))
@@ -412,6 +415,7 @@ final class Store {
     /// delivery, never the choice, even if the prompt answers much later.
     func setPush(_ on: Bool, machine: String) {
         guard let index = machines.firstIndex(where: { $0.id == machine }) else { return }
+        guard !on || machines[index].canPush else { return }
         guard client != nil else {
             machines[index].pushOn = on
             return

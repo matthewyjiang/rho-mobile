@@ -2,14 +2,6 @@ import Observation
 import UIKit
 import UserNotifications
 
-/// A place a notification tap opens.
-enum PushOpenTarget: Equatable {
-    /// The session whose key opened the notification.
-    case session(SessionKey)
-    /// No sealed content named one: the machine list.
-    case machines
-}
-
 /// What iOS currently lets the app's notifications do, as registration
 /// reconciliation reads it. Unknown until the first refresh, so a denied
 /// permission is never mistaken for a granted one.
@@ -35,7 +27,7 @@ final class PushCenter {
     /// machine screen draws its choice.
     private(set) var permission: PushPermission = .unknown
     /// What the last tapped notification opens; consumed by `AppRoot`.
-    var pendingOpen: PushOpenTarget?
+    var pendingOpen: PendingPush?
     /// The live store, reconciling registrations when token or permission
     /// input changes. The mockups have no registration to listen.
     var onInputsChange: (() -> Void)?
@@ -127,22 +119,12 @@ final class PushCenter {
     /// been skipped or timed out, and a notification can outlive a
     /// machine's pairing.
     func open(enc: String?, ct: String?) {
-        let route = PushRouting.route(
-            enc: enc,
-            ct: ct,
-            machineKeys: PushKeychain.allKeys(),
-            currentMachines: currentMachines?() ?? []
-        )
-        pendingOpen = switch route {
-        case let .session(machine, id): .session(SessionKey(machine: machine, id: id))
-        case .machines: .machines
-        }
+        pendingOpen = .sealed(enc: enc, ct: ct)
     }
 
-    /// Consumes the tap's target once the stack routes it.
-    func takePendingOpen() -> PushOpenTarget? {
-        guard let target = pendingOpen else { return nil }
+    func takePendingOpen() -> PushRoute? {
+        guard let pending = pendingOpen else { return nil }
         pendingOpen = nil
-        return target
+        return pending.route(machineKeys: PushKeychain.allKeys(), currentMachines: currentMachines?() ?? [])
     }
 }

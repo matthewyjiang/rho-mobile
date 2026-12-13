@@ -102,7 +102,7 @@ struct MachineView: View {
                         }
                     }
                 }
-                if machine.canPush {
+                if machine.canPush || machine.pushOn {
                     Section {
                         Toggle("Notifications", isOn: Binding {
                             machine.pushOn
