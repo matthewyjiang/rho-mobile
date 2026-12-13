@@ -1,0 +1,194 @@
+name: SE3 command and empty composer
+on:
+  push:
+    branches: [evidence/hint-208794a]
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: >-
+      github.repository == 'matthewyjiang/rho-mobile' && github.actor == github.repository_owner &&
+      github.event.created && github.run_attempt == 1
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      CARGO_BUILD_JOBS: 8
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Verify the iOS 26.5 runtime and primary destination before building
+        run: |
+          xcodebuild -version
+          runtime=com.apple.CoreSimulator.SimRuntime.iOS-26-5
+          xcrun simctl list runtimes -j | python3 -c 'import json, sys
+          if not any(r["identifier"] == sys.argv[1] and r["isAvailable"] for r in json.load(sys.stdin)["runtimes"]):
+              sys.exit("iOS 26.5 runtime unavailable")' "$runtime"
+          primary=$(xcrun simctl create 'Evidence iPhone SE (3rd generation)' com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$runtime")
+          xcrun simctl list devices -j | python3 -c 'import json, sys
+          devices = json.load(sys.stdin)["devices"].get(sys.argv[1], [])
+          if not any(d["udid"] == sys.argv[2] and d["isAvailable"] for d in devices):
+              sys.exit("Created iPhone SE (3rd generation) unavailable on iOS 26.5")' "$runtime" "$primary"
+          echo "iPhone SE (3rd generation) on $runtime: $primary"
+          echo "PRIMARY=$primary" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          ref: 208794a2ddbd117c9373536e015c7e326deaf44a
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: rust
+          cache: false
+      - name: Verify H1 and stage the AX5 driver in a disposable copy
+        run: |
+          git show -s --format='%H %T'
+          [[ $(git rev-parse HEAD) == 208794a2ddbd117c9373536e015c7e326deaf44a ]]
+          [[ $(git rev-parse 'HEAD^{tree}') == c4fa3401bb103327bfc89cbc3588245224008f0b ]]
+          scripts/build-xcframework.sh --test-support
+          cp -R apple "$RUNNER_TEMP/apple"
+          cat >> "$RUNNER_TEMP/apple/RhoUITests/Harness.swift" <<'SWIFT'
+          @MainActor
+          final class Capture: XCTestCase {
+              private let app = XCUIApplication()
+              private let prefix = "04-session-command-notice-AX5"
+
+              func testCommandAX5() {
+                  continueAfterFailure = false
+                  app.terminate()
+                  XCTAssertTrue(app.wait(for: .notRunning, timeout: wait))
+                  app.launchArguments = ["-mockup", "04-session-command-notice", "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue]
+                  app.launch()
+                  XCTAssertTrue(app.wait(for: .runningForeground, timeout: wait))
+                  let notice = button("Completed · set -e;")
+                  XCTAssertTrue(notice.waitForExistence(timeout: wait))
+                  shot("initial")
+                  notice.tap()
+                  let detail = app.descendants(matching: .any)["notice-detail"]
+                  XCTAssertTrue(detail.waitForExistence(timeout: wait))
+                  shot("open")
+                  let fullCommand = notice.label.contains("Tally complete") && notice.label.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("PY")
+                  let bar = composerBar(app)
+                  let transcript = app.scrollViews.containing(.button, identifier: "Started").firstMatch
+                  XCTAssertTrue(transcript.waitForExistence(timeout: wait))
+                  let top = app.navigationBars.firstMatch.frame.maxY
+                  let bottom = bar.frame.minY
+                  let visible = transcript.frame.intersection(CGRect(x: 0, y: top, width: app.frame.width, height: bottom - top))
+                  XCTAssertFalse(visible.isEmpty)
+                  let origin = app.coordinate(withNormalizedOffset: .zero)
+                  let start = origin.withOffset(CGVector(dx: visible.midX, dy: visible.maxY - visible.height * 0.2))
+                  var previousY = detail.frame.minY
+                  var reachedEnd = false
+                  var page = 0
+                  while true {
+                      let bounds = detail.frame
+                      let delta = previousY - bounds.minY
+                      let metrics = XCTAttachment(string: "viewport=\(visible) detail=\(bounds) progress=\(delta)")
+                      metrics.name = "geometry-\(prefix)-\(page)-view-\(Int(visible.minY))-\(Int(visible.maxY))-detail-\(Int(bounds.minY))-\(Int(bounds.maxY))-dy-\(Int(delta))"
+                      metrics.lifetime = .keepAlways
+                      add(metrics)
+                      if page > 0 { shot("open-page-\(page)") }
+                      reachedEnd = !bounds.isEmpty && bounds.minY >= visible.minY && bounds.maxY <= visible.maxY
+                      if reachedEnd || bounds.isEmpty || (page > 0 && delta < 1) { break }
+                      page += 1
+                      previousY = bounds.minY
+                      let remaining = bounds.maxY - visible.maxY
+                      let drag = min(visible.height * 0.6, max(visible.height * 0.1, remaining + 10))
+                      start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -drag)),
+                                  withVelocity: .slow, thenHoldForDuration: 0.3)
+                  }
+                  shot(reachedEnd ? "end" : "detail-not-visible")
+                  notice.tap()
+                  XCTAssertTrue(detail.waitForNonExistence(timeout: wait))
+                  shot("refolded")
+                  XCTAssertTrue(fullCommand, "Missing command tail")
+                  XCTAssertTrue(reachedEnd, "Stopped without the full detail above the composer")
+              }
+
+              private func shot(_ state: String) {
+                  XCTAssertEqual(app.state, .runningForeground)
+                  let frame = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
+                  frame.name = "rho-\(prefix)-\(state).png"
+                  frame.lifetime = .keepAlways
+                  add(frame)
+              }
+
+              private func button(_ title: String) -> XCUIElement {
+                  app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+              }
+
+          }
+          SWIFT
+      - name: Build for the verified Simulator
+        run: |
+          xcodebuild build-for-testing -project "$RUNNER_TEMP/apple/Rho.xcodeproj" -scheme Rho -configuration Debug \
+            -jobs 8 -destination "platform=iOS Simulator,id=$PRIMARY" -derivedDataPath "$RUNNER_TEMP/build" \
+            -onlyUsePackageVersionsFromResolvedFile | xcbeautify
+      - name: Capture the folded hint, command, detail and refold
+        run: |
+          device=$PRIMARY
+          build=$RUNNER_TEMP/build
+          appearance=light
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance "$appearance"
+          xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 --dataNetwork wifi
+          products=$build/Build/Products/Debug-iphonesimulator
+          runner=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$products/RhoUITests-Runner.app/Info.plist")
+          xcrun simctl spawn "$device" defaults write "$runner" XCUIApplicationStateTimeout -float 180
+          xcodebuild test-without-building -project "$RUNNER_TEMP/apple/Rho.xcodeproj" -scheme Rho -configuration Debug \
+            -jobs 8 -destination "platform=iOS Simulator,id=$PRIMARY" -derivedDataPath "$build" \
+            -parallel-testing-enabled NO -test-timeouts-enabled YES -resultBundlePath "$RUNNER_TEMP/hint.xcresult" \
+            -only-testing:RhoUITests/Capture/testCommandAX5 | xcbeautify
+      - name: Recover only named fixture PNGs even after a failed assertion
+        if: success() || failure()
+        run: |
+          rc=0
+          exported=$RUNNER_TEMP/exported
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/hint.xcresult" --output-path "$exported" || rc=$?
+          python3 - "$exported" "$RUNNER_TEMP/shots" <<'PYTHON'
+          import json, re, sys
+          from pathlib import Path
+          source, dest = map(Path, sys.argv[1:3])
+          dest.mkdir()
+          prefix = 'rho-04-session-command-notice-AX5-'
+          expected = {prefix + state for state in ('initial', 'open', 'end', 'refolded')}
+          # Xcode appends an attachment index and UUID to the name supplied by the driver.
+          uuid = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+          failed = False
+          for test in json.loads((source/'manifest.json').read_text()):
+              for attachment in test['attachments']:
+                  name = attachment.get('suggestedHumanReadableName') or ''
+                  if not name.startswith('rho-'):
+                      print('Skipping unrelated XCTest attachment')
+                      continue
+                  try:
+                      state = re.sub(rf'(_[0-9]+_{uuid})?\.png$', '', name)
+                      if state == name or not re.fullmatch(prefix + r'(initial|open|end|refolded|detail-not-visible|open-page-[1-9][0-9]*)', state):
+                          raise ValueError('unexpected evidence name')
+                      exported = attachment['exportedFileName']
+                      if not re.fullmatch(uuid + r'\.png', exported) or (source/exported).is_symlink():
+                          raise ValueError('invalid exported filename')
+                      data = (source/exported).read_bytes()
+                      if not data.startswith(b'\x89PNG\r\n\x1a\n') or not data.endswith(b'IEND\xaeB`\x82'):
+                          raise ValueError('invalid PNG envelope')
+                      with (dest/(state+'.png')).open('xb') as output:
+                          output.write(data)
+                  except (KeyError, OSError, ValueError, TypeError) as error:
+                      print(f'::error::{name}: {error}')
+                      failed = True
+          for state in sorted(expected):
+              if not (dest/(state+'.png')).exists():
+                  print(f'::error::Missing {state}.png')
+                  failed = True
+          if failed:
+              raise SystemExit('Incomplete export of named evidence PNGs')
+          PYTHON
+          exit "$rc"
+      - uses: actions/upload-artifact@v7
+        if: success() || failure()
+        with:
+          name: hint-208794a2ddbd117c9373536e015c7e326deaf44a-SE3-ios26.5-AX5-light
+          path: ${{ runner.temp }}/shots/*.png
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
