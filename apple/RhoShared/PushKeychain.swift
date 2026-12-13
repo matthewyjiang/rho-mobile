@@ -51,22 +51,43 @@ enum PushKeychain {
         try read(machine) != nil
     }
 
-    /// Replace the single slot the app and extension read before publishing
-    /// a new credential. Never leave the previous key in the extension's list.
-    static func rotate(for machine: String, commit: () throws -> Void) throws {
+    /// The machines file commits the token slot. During a swap the same
+    /// protected Keychain item holds both keys, but neither is offered to
+    /// the extension until the file selects one.
+    struct Rotation: Codable {
+        let alternate: Bool
+        let before: Data
+        let after: Data
+
+        func committedKey(alternate slot: Bool) -> Data { slot == alternate ? before : after }
+    }
+
+    static func rotate(for machine: String, alternate: Bool, commit: () throws -> Void) throws {
         guard let before = try read(machine) else { return try commit() }
-        func replace(_ key: Curve25519.KeyAgreement.PrivateKey) throws {
-            let values = [kSecValueData: key.rawRepresentation] as CFDictionary
-            let status = SecItemUpdate(query(machine) as CFDictionary, values)
-            guard status == errSecSuccess else { throw PushKeychainFailure(status: status) }
-        }
-        try replace(Curve25519.KeyAgreement.PrivateKey())
+        let rotation = Rotation(alternate: alternate, before: before.rawRepresentation,
+                                after: Curve25519.KeyAgreement.PrivateKey().rawRepresentation)
+        try replace(machine, with: JSONEncoder().encode(rotation))
         do {
             try commit()
         } catch {
-            try replace(before)
+            try replace(machine, with: rotation.before)
             throw error
         }
+        // The credential is already committed. If this fails the next load
+        // resumes the rotation instead of rolling back to a stale key.
+        try? replace(machine, with: rotation.after)
+    }
+
+    static func recover(for machine: String, alternate: Bool) throws {
+        guard let data = try readData(machine),
+              let rotation = try? JSONDecoder().decode(Rotation.self, from: data) else { return }
+        try replace(machine, with: rotation.committedKey(alternate: alternate))
+    }
+
+    private static func replace(_ machine: String, with data: Data) throws {
+        let values = [kSecValueData: data] as CFDictionary
+        let status = SecItemUpdate(query(machine) as CFDictionary, values)
+        guard status == errSecSuccess else { throw PushKeychainFailure(status: status) }
     }
 
     /// Every machine's key, for the extension, which tries each against a
@@ -105,6 +126,15 @@ enum PushKeychain {
     }
 
     private static func read(_ machine: String) throws -> Curve25519.KeyAgreement.PrivateKey? {
+        guard let data = try readData(machine) else { return nil }
+        do {
+            return try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: data)
+        } catch {
+            throw PushKeychainFailure(status: errSecDecode)
+        }
+    }
+
+    private static func readData(_ machine: String) throws -> Data? {
         var read = query(machine)
         read[kSecReturnData] = true
         read[kSecMatchLimit] = kSecMatchLimitOne
@@ -112,11 +142,7 @@ enum PushKeychain {
         switch SecItemCopyMatching(read as CFDictionary, &item) {
         case errSecSuccess:
             guard let data = item as? Data else { throw PushKeychainFailure(status: errSecDecode) }
-            do {
-                return try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: data)
-            } catch {
-                throw PushKeychainFailure(status: errSecDecode)
-            }
+            return data
         case errSecItemNotFound:
             return nil
         case let status:

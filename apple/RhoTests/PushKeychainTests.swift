@@ -4,6 +4,14 @@ import XCTest
 /// account, and forgotten. This covers the Keychain query shape itself,
 /// which the payload opener's pure tests can't reach.
 final class PushKeychainTests: XCTestCase {
+    func testInterruptedRotationRecoversOnlyTheCommittedSlot() throws {
+        let rotation = PushKeychain.Rotation(alternate: true, before: Data("before".utf8), after: Data("after".utf8))
+        let saved = try JSONEncoder().encode(rotation)
+        let recovered = try JSONDecoder().decode(PushKeychain.Rotation.self, from: saved)
+        XCTAssertEqual(recovered.committedKey(alternate: true), rotation.before)
+        XCTAssertEqual(recovered.committedKey(alternate: false), rotation.after)
+    }
+
     func testReplacingTheCredentialRotatesOnlyItsKeyAndRollsBackAFailedSave() throws {
         let machine = "test-\(UUID().uuidString)"
         let other = "test-\(UUID().uuidString)"
@@ -14,9 +22,9 @@ final class PushKeychainTests: XCTestCase {
         do {
             let first = try PushKeychain.publicKey(for: machine)
             let unrelated = try PushKeychain.publicKey(for: other)
-            XCTAssertThrowsError(try PushKeychain.rotate(for: machine) { throw CocoaError(.fileWriteUnknown) })
+            XCTAssertThrowsError(try PushKeychain.rotate(for: machine, alternate: false) { throw CocoaError(.fileWriteUnknown) })
             XCTAssertEqual(try PushKeychain.publicKey(for: machine), first)
-            try PushKeychain.rotate(for: machine) {}
+            try PushKeychain.rotate(for: machine, alternate: false) {}
             XCTAssertNotEqual(try PushKeychain.publicKey(for: machine), first)
             XCTAssertEqual(try PushKeychain.publicKey(for: other), unrelated)
             XCTAssertEqual(PushKeychain.allKeys().filter { $0.machine == machine }.count, 1)

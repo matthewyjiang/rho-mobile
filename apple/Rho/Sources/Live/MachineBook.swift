@@ -36,11 +36,11 @@ struct SavedMachine: Codable, Hashable {
     var pushOn: Bool = false
 
     var pushRecord = PushRecord()
-    var tokenSlot: UUID?
-    var tokenAccount: String { tokenSlot?.uuidString ?? id }
+    var alternateToken = false
+    var tokenAccount: String { alternateToken ? id + ".alternate" : id }
 
     private enum CodingKeys: String, CodingKey {
-        case id, label, address, pushOn, pushRecord, tokenSlot
+        case id, label, address, pushOn, pushRecord, alternateToken
     }
 
     init(id: String, label: String, address: String, pushOn: Bool = false) {
@@ -57,7 +57,7 @@ struct SavedMachine: Codable, Hashable {
         label = try container.decode(String.self, forKey: .label)
         address = try container.decode(String.self, forKey: .address)
         pushOn = try container.decodeIfPresent(Bool.self, forKey: .pushOn) ?? false
-        tokenSlot = try container.decodeIfPresent(UUID.self, forKey: .tokenSlot)
+        alternateToken = try container.decodeIfPresent(Bool.self, forKey: .alternateToken) ?? false
         pushRecord = try container.decodeIfPresent(PushRecord.self, forKey: .pushRecord) ?? PushRecord()
     }
 }
@@ -99,6 +99,7 @@ enum MachineBook {
         return machines.map { machine in
             do throws(KeychainFailure) {
                 guard let token = try TokenKeychain.token(for: machine.tokenAccount) else { return (machine, .refused(.noToken)) }
+                try? PushKeychain.recover(for: machine.id, alternate: machine.alternateToken)
                 var saved = machine
                 if !saved.pushRecord.matches(token) { saved.pushRecord = PushRecord(token: token) }
                 return (saved, .kept(token))
@@ -148,6 +149,7 @@ enum MachineBook {
         // An on choice is inherited only with the key it registered. One
         // revoked, or deleted while its off write failed, is no durable
         // opt-in: making a fresh key here would opt the machine back in.
+        if let index { try PushKeychain.recover(for: id, alternate: machines[index].alternateToken) }
         let pushOn: Bool
         if index.map({ machines[$0].pushOn }) == true {
             pushOn = try PushKeychain.hasKey(for: id)
@@ -164,12 +166,12 @@ enum MachineBook {
         let before = try previous.flatMap { try TokenKeychain.token(for: $0.tokenAccount) }
         machine.pushRecord = PushRecord(token: paired.token, redeemed: paired.redeemed)
         if let previous, before == paired.token {
-            machine.tokenSlot = previous.tokenSlot
+            machine.alternateToken = previous.alternateToken
             let existing = registration(id) ?? previous.pushRecord
             if existing.matches(paired.token) { machine.pushRecord = existing }
-        } else if previous != nil {
+        } else if let previous {
             // Stage a replacement without overwriting the committed credential.
-            machine.tokenSlot = UUID()
+            machine.alternateToken = !previous.alternateToken
         }
         if let index {
             machines[index] = machine
@@ -182,7 +184,11 @@ enum MachineBook {
         }
         try TokenKeychain.save(paired.token, for: machine.tokenAccount)
         do {
-            try PushKeychain.rotate(for: id) { try write(machines) }
+            if let previous {
+                try PushKeychain.rotate(for: id, alternate: previous.alternateToken) { try write(machines) }
+            } else {
+                try write(machines)
+            }
         } catch {
             try? TokenKeychain.delete(machine.tokenAccount)
             throw error
@@ -194,18 +200,17 @@ enum MachineBook {
     /// Forgets machine `id` and its token, each whatever becomes of the
     /// other.
     static func forget(_ id: String) {
-        var account = id
         do {
-            let machines = try read() ?? []
-            account = machines.first { $0.id == id }?.tokenAccount ?? id
-            try write(machines.filter { $0.id != id })
+            try write((read() ?? []).filter { $0.id != id })
         } catch {
             log.error("forgetting a machine failed: \(String(describing: error), privacy: .public)")
         }
-        do {
-            try TokenKeychain.delete(account)
-        } catch {
-            log.error("forgetting a machine's token failed: \(String(describing: error), privacy: .public)")
+        for account in [id, id + ".alternate"] {
+            do {
+                try TokenKeychain.delete(account)
+            } catch {
+                log.error("forgetting a machine's token failed: \(String(describing: error), privacy: .public)")
+            }
         }
         do {
             try PushKeychain.delete(id)
