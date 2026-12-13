@@ -129,11 +129,13 @@ struct SessionView: View {
                 Text(title)
                     .font(.headline)
                     .lineLimit(1)
+                    // The navigation bar already exposes the full title, even
+                    // when its principal item has no room for the subtitle.
+                    .accessibilityLabel(subtitle)
+                    .accessibilityHidden(subtitle.isEmpty)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal)
                     .background(.bar)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityValue(subtitle)
             }
         }
         // Not `safeAreaBar`: in a `safeAreaBar` (iOS 26.5), a field the
