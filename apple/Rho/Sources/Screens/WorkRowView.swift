@@ -24,7 +24,7 @@ struct WorkRowView: View {
                     .padding(.leading, layout[size.isAccessibilitySize ? Space.compact : Row.nestedIndent])
             } label: {
                 let latest = live && !listed ? row.steps.last : nil
-                WorkLine(open: listed, title: latest?.line ?? row.summary.text, preview: latest != nil) {
+                WorkLine(open: listed, title: Text(latest?.line ?? row.summary.text), preview: latest != nil) {
                     if live { ProgressView().controlSize(.small) } else { summaryIcon }
                 }
                 .fontWeight(.medium)
@@ -78,10 +78,20 @@ private struct StepView: View {
     private func line(open: Bool?) -> some View {
         WorkLine(
             open: open,
-            title: open == true && step.isThought ? "Thought" : step.line,
+            title: heading(open: open),
             preview: open == false || showsTitleBelow,
             facts: facts
         ) { icon }
+    }
+
+    private func heading(open: Bool?) -> Text {
+        guard open == true else { return Text(step.line) }
+        if step.isThought { return Text("Thought") }
+        if case let .tool(tool) = step, case .tool(.execute) = tool.lead,
+           let title = tool.title, !title.isEmpty, title.utf8.elementsEqual(tool.line.utf8) {
+            return Text("Command").accessibilityLabel(Text(title))
+        }
+        return Text(step.line)
     }
 
     private var showsTitleBelow: Bool {
@@ -139,7 +149,7 @@ private extension DisclosureGroupStyle where Self == WorkLineDisclosure {
 /// Limit previews, never a summary or the only copy of an expanded label.
 private struct WorkLine<Icon: View>: View {
     let open: Bool?
-    let title: String
+    let title: Text
     let preview: Bool
     var facts: Text? = nil
     @ViewBuilder let icon: Icon
@@ -160,7 +170,7 @@ private struct WorkLine<Icon: View>: View {
     }
 
     @ViewBuilder private var content: some View {
-        let label = Text(title).lineLimit(preview ? 2 : nil)
+        let label = title.lineLimit(preview ? 2 : nil)
         if let facts {
             let detail = facts.font(.caption).monospacedDigit()
             ViewThatFits(in: .horizontal) {
