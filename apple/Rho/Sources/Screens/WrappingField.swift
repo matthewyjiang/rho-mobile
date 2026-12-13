@@ -1,9 +1,6 @@
 import SwiftUI
 
-/// A text field that grows as its text does and whose hint wraps like
-/// that text. A vertical field's own hint stays on one line: at AX2,
-/// "Reason to deny (optional)" read "Reason to deny (opti…" and "Ask Rho
-/// to do something" read "Ask Rho to do so…".
+/// A growing field. Form hints wrap; a composer hint must fit the empty editor.
 struct WrappingField: View {
     let hint: String
     @Binding var text: String
@@ -11,21 +8,32 @@ struct WrappingField: View {
     let focus: FocusState<Bool>.Binding
     /// The field's, for the UI tests.
     let identifier: String
+    var wrapsHint = true
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            if text.isEmpty {
-                Text(hint)
-                    .foregroundStyle(.placeholder)
-                    .accessibilityHidden(true)
+        if wrapsHint {
+            ZStack(alignment: .topLeading) {
+                placeholder
+                field
             }
-            TextField(hint, text: $text, prompt: Text(""), axis: .vertical)
-                .lineLimit(lines)
-                .focused(focus)
-                .accessibilityIdentifier(identifier)
-                // The blank prompt leaves the system label empty; the
-                // wrapping hint above is what it says.
-                .accessibilityLabel(hint)
+        } else {
+            field.background(alignment: .leading) { placeholder.lineLimit(1) }
+        }
+    }
+
+    private var field: some View {
+        TextField(hint, text: $text, prompt: Text(""), axis: .vertical)
+            .lineLimit(lines)
+            .focused(focus)
+            .accessibilityIdentifier(identifier)
+            .accessibilityLabel(hint)
+    }
+
+    @ViewBuilder private var placeholder: some View {
+        if text.isEmpty {
+            Text(hint)
+                .foregroundStyle(.placeholder)
+                .accessibilityHidden(true)
         }
     }
 }
