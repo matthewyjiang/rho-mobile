@@ -1,0 +1,321 @@
+name: Composer focus and independent work
+on:
+  push:
+    branches: [evidence/focus-e633d1a]
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: >-
+      github.repository == 'matthewyjiang/rho-mobile' && github.actor == github.repository_owner &&
+      github.event.created && github.run_attempt == 1
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      CARGO_BUILD_JOBS: 8
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Verify the iOS 26.5 runtime and primary destination before building
+        run: |
+          xcodebuild -version
+          runtime=com.apple.CoreSimulator.SimRuntime.iOS-26-5
+          xcrun simctl list runtimes -j | python3 -c 'import json, sys
+          if not any(r["identifier"] == sys.argv[1] and r["isAvailable"] for r in json.load(sys.stdin)["runtimes"]):
+              sys.exit("iOS 26.5 runtime unavailable")' "$runtime"
+          primary=$(xcrun simctl create 'Evidence iPhone 17' com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
+          xcrun simctl list devices -j | python3 -c 'import json, sys
+          devices = json.load(sys.stdin)["devices"].get(sys.argv[1], [])
+          if not any(d["udid"] == sys.argv[2] and d["isAvailable"] for d in devices):
+              sys.exit("Created iPhone 17 unavailable on iOS 26.5")' "$runtime" "$primary"
+          echo "iPhone 17 on $runtime: $primary"
+          echo "PRIMARY=$primary" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          ref: e633d1aeea320be2144ff99fe907a60bb4cba332
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: rust
+          cache: false
+      - name: Verify combined source and stage the driver in a disposable copy
+        run: |
+          git show -s --format='%H %T'
+          [[ $(git rev-parse HEAD) == e633d1aeea320be2144ff99fe907a60bb4cba332 ]]
+          [[ $(git rev-parse 'HEAD^{tree}') == a48c34955724c63267de9075bcef44cb83b879cd ]]
+          scripts/build-xcframework.sh --test-support
+          cp -R apple "$RUNNER_TEMP/apple"
+          cat >> "$RUNNER_TEMP/apple/RhoUITests/Harness.swift" <<'SWIFT'
+
+
+          @MainActor
+          final class Capture: XCTestCase {
+              private let app = XCUIApplication()
+              private var fixture = ""
+
+              private func launch(_ name: String, _ size: UIContentSizeCategory) {
+                  continueAfterFailure = false
+                  fixture = name
+                  app.terminate()
+                  XCTAssertTrue(app.wait(for: .notRunning, timeout: wait))
+                  app.launchArguments = ["-mockup", name, "-UIPreferredContentSizeCategoryName", size.rawValue]
+                  app.launch()
+                  XCTAssertTrue(app.wait(for: .runningForeground, timeout: wait))
+                  XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: wait))
+              }
+
+              private func shot(_ state: String, _ geometry: String = "") {
+                  XCTAssertEqual(app.state, .runningForeground)
+                  let frame = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
+                  frame.name = "rho-\(fixture)-\(state).png"
+                  frame.lifetime = .keepAlways
+                  add(frame)
+                  let hierarchy = XCTAttachment(string: geometry + "\n" + app.debugDescription)
+                  hierarchy.name = "ax-\(fixture)-\(state).txt"
+                  hierarchy.lifetime = .keepAlways
+                  add(hierarchy)
+              }
+
+              private func button(_ prefix: String) -> XCUIElement {
+                  app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+              }
+
+              private func drag(_ distance: CGFloat, top: CGFloat, bottom: CGFloat) {
+                  let start = app.coordinate(withNormalizedOffset: .zero).withOffset(
+                      CGVector(dx: app.frame.midX, dy: distance > 0 ? top : bottom))
+                  let dy = min(abs(distance), bottom - top) * (distance > 0 ? 1 : -1)
+                  start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
+                              withVelocity: .slow, thenHoldForDuration: 0.3)
+              }
+
+              func testControl() { focus(18) }
+              func testReading() { focus(9) }
+
+              private func focus(_ number: Int) {
+                  launch("04-session-long", .large)
+                  let field = app.textFields["Composer"]
+                  let keyboard = app.keyboards.firstMatch
+                  let target = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Paragraph \(number). ")).firstMatch
+                  let last = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Paragraph 18. ")).firstMatch
+                  XCTAssertTrue(field.waitForExistence(timeout: wait))
+                  XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: wait))
+                  let composer = composerBar(app)
+                  var previousBottom = CGRect.zero
+                  eventually("last paragraph fully visible and stable") {
+                      let frame = last.frame
+                      defer { previousBottom = frame }
+                      return frame == previousBottom && frame.minY >= app.navigationBars.firstMatch.frame.maxY && frame.maxY <= composer.frame.minY
+                  }
+                  let top = app.navigationBars.firstMatch.frame.maxY
+                  let inset = field.frame.height
+                  let lower = field.frame.minY - inset
+                  if number == 9 {
+                      shot("p9-bottom")
+                      XCTAssertTrue(target.exists)
+                      while target.frame.minY < top {
+                          let y = target.frame.minY
+                          drag(top + inset - y, top: top + inset, bottom: lower)
+                          if target.frame.minY <= y { break }
+                      }
+                  }
+                  func geometry() -> String {
+                      let bounds = keyboard.exists ? keyboard.frame : CGRect.zero
+                      let paragraph = target.exists ? String(describing: target.frame) : "absent"
+                      let bar = composer.frame
+                      let nav = app.navigationBars.firstMatch.frame
+                      return "Geometry p\(number) focus=\(field.hasKeyboardFocus) keyboard=\(bounds) composer=\(field.frame) bar=\(bar) viewport=\(nav.maxY)...\(bar.minY) paragraph=\(paragraph)"
+                  }
+                  func stable(_ state: String) {
+                      var previous = geometry()
+                      eventually("stable \(state) geometry") {
+                          let current = geometry()
+                          defer { previous = current }
+                          return previous == current
+                      }
+                      shot("p\(number)-\(state)", previous)
+                      XCTAssertEqual(previous, geometry())
+                      XCTAssertTrue(target.exists)
+                  }
+                  stable("before")
+                  XCTAssertFalse(field.hasKeyboardFocus || keyboard.exists)
+                  XCTAssertGreaterThanOrEqual(target.frame.minY, top)
+                  XCTAssertLessThanOrEqual(target.frame.maxY, composer.frame.minY)
+                  if number == 9 { XCTAssertLessThan(target.frame.minY, (top + lower) / 2) }
+                  field.tap()
+                  let focused = field.wait(for: \.hasKeyboardFocus, toEqual: true, timeout: wait)
+                  let visible = keyboard.waitForExistence(timeout: wait)
+                  shot("p\(number)-after", geometry())
+                  stable("settled")
+                  XCTAssertTrue(focused && field.hasKeyboardFocus && visible && keyboard.frame.height > 0)
+                  XCTAssertTrue(keyboard.frame.intersects(app.frame))
+                  XCTAssertTrue(keyboard.keys.firstMatch.isHittable)
+                  XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY)
+              }
+
+              private func reveal(_ control: XCUIElement) {
+                  XCTAssertTrue(control.waitForExistence(timeout: wait))
+                  let title = app.staticTexts["Run `cargo test -p rho-ui-core reconnect`?"]
+                  XCTAssertTrue(title.exists)
+                  let margin = app.buttons["Allow once"].frame.height
+                  let top = app.navigationBars.firstMatch.frame.maxY + margin
+                  let bottom = title.frame.minY - margin
+                  XCTAssertGreaterThan(bottom, top)
+                  while control.frame.minY < top || control.frame.maxY > bottom {
+                      let y = control.frame.midY
+                      let offset = (top + bottom) / 2 - y
+                      drag(offset, top: top, bottom: bottom)
+                      if (control.frame.midY - y) * offset <= 0 { break }
+                  }
+                  XCTAssertGreaterThanOrEqual(control.frame.minY, top)
+                  XCTAssertLessThanOrEqual(control.frame.maxY, bottom)
+                  XCTAssertTrue(control.isHittable)
+              }
+
+              private func detail(_ name: String, below disclosure: XCUIElement) -> [XCUIElement] {
+                  let bottom = disclosure.frame.maxY
+                  return app.staticTexts.matching(NSPredicate(format: "label == %@", name))
+                      .allElementsBoundByIndex.filter { $0.frame.minY >= bottom }
+              }
+
+              private func tap(_ control: XCUIElement, capture state: String) {
+                  reveal(control)
+                  control.tap()
+                  shot(state)
+              }
+
+              func testIndependent() throws {
+                  launch("05-approval", .large)
+                  let approval = app.buttons["Allow once"]
+                  XCTAssertTrue(approval.waitForExistence(timeout: wait))
+                  let first = button("Ran 1 command, read 2 files")
+                  let last = button("Made 1 edit and ran 1 command")
+                  let name = "cargo test -p rho-ui-core reconnect"
+                  shot("large-initial")
+                  let history = "git log --oneline -3 -- crates/rho-ui-core/src/daemon"
+                  let log = button(history)
+                  XCTAssertFalse(last.exists || log.exists)
+                  let preview = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name))
+                  XCTAssertEqual(preview.count, 1)
+                  tap(preview.element, capture: "large-listed")
+                  XCTAssertTrue(last.exists && approval.exists)
+                  let commands = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name))
+                  XCTAssertEqual(commands.count, 1)
+                  let pending = commands.element
+                  XCTAssertGreaterThanOrEqual(pending.frame.minY, last.frame.maxY)
+                  tap(pending, capture: "large-pending")
+                  let details = detail(name, below: pending)
+                  XCTAssertEqual(details.count, 1)
+                  reveal(try XCTUnwrap(details.first))
+                  shot("large-detail")
+                  tap(first, capture: "large-first")
+                  tap(log, capture: "large-both")
+                  XCTAssertTrue(first.exists && last.exists && approval.exists)
+                  let output = detail(history, below: log)
+                  XCTAssertEqual(output.count, 1)
+                  reveal(try XCTUnwrap(output.first))
+                  shot("large-history")
+                  XCTAssertEqual(log.value as? String, "Open")
+                  XCTAssertEqual(detail(name, below: pending).count, 1)
+                  tap(log, capture: "large-refolded")
+                  XCTAssertEqual(log.value as? String, "Folded")
+                  XCTAssertEqual(detail(name, below: pending).count, 1)
+                  XCTAssertTrue(approval.exists)
+              }
+          }
+          SWIFT
+      - name: Build for the verified Simulator
+        run: |
+          xcodebuild build-for-testing -project "$RUNNER_TEMP/apple/Rho.xcodeproj" -scheme Rho -configuration Debug \
+            -jobs 8 -destination "platform=iOS Simulator,id=$PRIMARY" -derivedDataPath "$RUNNER_TEMP/build" \
+            -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO | xcbeautify
+      - name: Run the focused tests and collect their named screenshots
+        run: |
+          cat > "$RUNNER_TEMP/take" <<'BASH'
+          set -euo pipefail
+          model=$1
+          build=$RUNNER_TEMP/build
+          device=$PRIMARY
+          appearance=dark
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          tests=(-only-testing:RhoUITests/Capture/testControl -only-testing:RhoUITests/Capture/testReading -only-testing:RhoUITests/Capture/testIndependent)
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance "$appearance"
+          xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 --dataNetwork wifi
+          products=$build/Build/Products/Debug-iphonesimulator
+          runner=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$products/RhoUITests-Runner.app/Info.plist")
+          xcrun simctl spawn "$device" defaults write "$runner" XCUIApplicationStateTimeout -float 180
+          result=$RUNNER_TEMP/$model.xcresult
+          rc=0
+          xcodebuild test-without-building -project "$RUNNER_TEMP/apple/Rho.xcodeproj" -scheme Rho -configuration Debug \
+            -jobs 8 -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$build" \
+            -parallel-testing-enabled NO -test-timeouts-enabled YES -resultBundlePath "$result" \
+            "${tests[@]}" | xcbeautify || rc=$?
+          xcrun simctl shutdown "$device" || echo "::warning::Simulator did not shut down"
+          exported=$RUNNER_TEMP/$model-exported
+          xcrun xcresulttool export attachments --path "$result" --output-path "$exported" || rc=$?
+          python3 - "$exported" "$RUNNER_TEMP/shots/$model" <<'PYTHON'
+          import json, re, sys
+          from pathlib import Path
+          source, dest = map(Path, sys.argv[1:3])
+          dest.mkdir(parents=True)
+          expected = {'04-session-long-p'+state for state in ('9-bottom','9-before','9-after','18-before','18-after')}
+          expected |=  {'04-session-long-p9-settled','04-session-long-p18-settled'}
+          expected |= {'05-approval-large-initial','05-approval-large-listed','05-approval-large-pending','05-approval-large-both','05-approval-large-refolded','05-approval-large-first','05-approval-large-detail','05-approval-large-history'}
+
+          uuid = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+          failed = False
+          axes = set()
+          for test in json.loads((source/'manifest.json').read_text()):
+              for entry in test['attachments']:
+                  name = entry.get('suggestedHumanReadableName') or ''
+                  if not name.startswith(('rho-', 'ax-')):
+                      continue
+                  try:
+                      tag, state = name.split('-', 1)
+                      ext = 'png' if tag == 'rho' else 'txt'
+                      state = re.sub(rf'(_[0-9]+_{uuid})?\.{ext}$', '', state)
+                      file = entry['exportedFileName']
+                      if state not in expected or not re.fullmatch(uuid + r'\.' + ext, file) or (source/file).is_symlink():
+                          raise ValueError('unexpected attachment')
+                      if tag == 'ax':
+                          print('AX hierarchy:', state)
+                          for line in (source/file).read_text().splitlines():
+                              if any(k in line for k in ('Geometry ', 'TextField,', 'Keyboard,', 'NavigationBar', 'Button,', 'StaticText,', 'ProgressIndicator', 'ScrollView')):
+                                  print('AX |', line)
+                                  axes.add(state)
+                          continue
+                      data = (source/file).read_bytes()
+                      if not data.startswith(b'\x89PNG\r\n\x1a\n') or not data.endswith(b'IEND\xaeB`\x82'):
+                          raise ValueError('invalid PNG')
+                      with (dest/(state+'.png')).open('xb') as output:
+                          output.write(data)
+                  except (KeyError, OSError, ValueError, TypeError) as error:
+                      print(f'::error::{name}: {error}')
+                      failed = True
+          for state in expected:
+              if not (dest/(state+'.png')).exists() or state not in axes:
+                  print(f'::error::Missing PNG or hierarchy for {state}')
+                  failed = True
+          if failed:
+              raise SystemExit('Incomplete capture')
+          PYTHON
+          exit "$rc"
+          BASH
+      - name: Capture iPhone17
+        id: capture-iPhone17
+        continue-on-error: true
+        run: bash "$RUNNER_TEMP/take" iPhone17
+      - uses: actions/upload-artifact@v7
+        id: upload-iPhone17
+        continue-on-error: true
+        with:
+          name: focus-e633d1aeea320be2144ff99fe907a60bb4cba332-ios26.5-iPhone17
+          path: ${{ runner.temp }}/shots/iPhone17/*.png
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - name: Report incomplete captures
+        if: contains(steps.*.outcome, 'failure')
+        run: exit 1
