@@ -60,6 +60,10 @@ struct SessionView: View {
         let atBottom: Bool
     }
 
+    private func isAtBottom(_ geometry: ScrollGeometry) -> Bool {
+        geometry.visibleRect.maxY >= geometry.contentSize.height - layout[TranscriptLayout.bottomFollowTolerance]
+    }
+
     private var row: ListRow? { store.row(key) }
     /// Nil until the client attached it.
     private var timeline: SessionTimeline? { store.timelines[key] }
@@ -97,10 +101,7 @@ struct SessionView: View {
             if let transcriptY { position.scrollTo(y: transcriptY) } else { position.scrollTo(edge: .bottom) }
         }
         .onScrollGeometryChange(for: TranscriptViewport.self) { geometry in
-            TranscriptViewport(
-                bottomInset: geometry.contentInsets.bottom,
-                atBottom: geometry.visibleRect.maxY >= geometry.contentSize.height - layout[TranscriptLayout.bottomFollowTolerance]
-            )
+            TranscriptViewport(bottomInset: geometry.contentInsets.bottom, atBottom: isAtBottom(geometry))
         } action: { old, new in
             // Keep following through each step of keyboard or card growth,
             // even before the scroll catches up with the smaller viewport.
@@ -108,6 +109,12 @@ struct SessionView: View {
                 position.scrollTo(edge: .bottom)
             } else {
                 atBottom = new.atBottom
+            }
+        }
+        .onScrollPhaseChange { old, new, context in
+            // A drag can interrupt the scroll before it reaches the bottom.
+            if new == .idle, old == .interacting || old == .decelerating {
+                atBottom = isAtBottom(context.geometry)
             }
         }
         // Streamed rows, and the whole timeline after a reattach, follow
