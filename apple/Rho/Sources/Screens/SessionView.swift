@@ -15,6 +15,8 @@ struct SessionView: View {
     @FocusState private var composing: Bool
     @State private var folds: Folds
     @State private var position: ScrollPosition
+    @State private var scrolling = false
+    @State private var bottomVisible = false
     /// Whether the newest rows show, so rows that stream in keep them in
     /// view; scrolled up, the transcript stays put.
     @State private var atBottom: Bool
@@ -55,15 +57,6 @@ struct SessionView: View {
         transcriptY = seed.transcriptY
     }
 
-    private struct TranscriptViewport: Equatable {
-        let bottomInset: CGFloat
-        let atBottom: Bool
-    }
-
-    private func isAtBottom(_ geometry: ScrollGeometry) -> Bool {
-        geometry.visibleRect.maxY >= geometry.contentSize.height - layout[TranscriptLayout.bottomFollowTolerance]
-    }
-
     private var row: ListRow? { store.row(key) }
     /// Nil until the client attached it.
     private var timeline: SessionTimeline? { store.timelines[key] }
@@ -84,7 +77,7 @@ struct SessionView: View {
             // A lazy stack for long sessions is a follow-up, unmeasured yet.
             VStack(alignment: .leading, spacing: layout[Space.group]) {
                 if let timeline {
-                    TranscriptView(timeline: timeline, machine: key.machine, folds: $folds, clock: store.clock)
+                    TranscriptView(timeline: timeline, machine: key.machine, folds: transcriptFolds, clock: store.clock)
                         .environment(\.pictureSource, PictureSource(pictures: store.pictures, session: key))
                 }
             }
@@ -100,22 +93,23 @@ struct SessionView: View {
         .task {
             if let transcriptY { position.scrollTo(y: transcriptY) } else { position.scrollTo(edge: .bottom) }
         }
-        .onScrollGeometryChange(for: TranscriptViewport.self) { geometry in
-            TranscriptViewport(bottomInset: geometry.contentInsets.bottom, atBottom: isAtBottom(geometry))
-        } action: { old, new in
-            // Keep following through each step of keyboard or card growth,
-            // even before the scroll catches up with the smaller viewport.
-            if new.bottomInset > old.bottomInset, atBottom {
-                position.scrollTo(edge: .bottom)
-            } else {
-                atBottom = new.atBottom
+        // Don't chase streamed rows under a drag. Only the reader's final
+        // position decides whether to resume following, not a keyboard resize.
+        .onScrollPhaseChange { _, new, context in
+            if new == .interacting {
+                scrolling = true
+            } else if new == .idle, scrolling {
+                atBottom = showsBottom(context.geometry)
+                scrolling = false
             }
         }
-        .onScrollPhaseChange { old, new, context in
-            // A drag can interrupt the scroll before it reaches the bottom.
-            if new == .idle, old == .interacting || old == .decelerating {
-                atBottom = isAtBottom(context.geometry)
-            }
+        .onScrollGeometryChange(for: Bool.self) { showsBottom($0) } action: { _, visible in
+            bottomVisible = visible
+            // A finished turn folds automatically and can reveal the end again.
+            if visible, !scrolling { atBottom = true }
+        }
+        .onScrollGeometryChange(for: CGFloat.self, of: \.contentInsets.bottom) { old, new in
+            if new > old { followBottom() }
         }
         // Streamed rows, and the whole timeline after a reattach, follow
         // the bottom while it shows: rows added, or the last one growing.
@@ -355,8 +349,26 @@ struct SessionView: View {
         if asking != nil, draft.isEmpty { composing = false }
     }
 
+    private func showsBottom(_ geometry: ScrollGeometry) -> Bool {
+        let bottom = geometry.contentOffset.y + geometry.containerSize.height - geometry.contentInsets.bottom
+        return bottom >= geometry.contentSize.height - layout[TranscriptLayout.bottomFollowTolerance]
+    }
+
+    // Opening a fold can move the newest row out of view without a drag.
+    // Let it grow downward, then follow only if the bottom is still visible.
+    private var transcriptFolds: Binding<Folds> {
+        Binding { folds } set: { next, transaction in
+            var change = transaction
+            if !next.open.isSubset(of: folds.open) { atBottom = false }
+            change.addAnimationCompletion(criteria: .removed) {
+                if folds == next, !scrolling, bottomVisible { atBottom = true }
+            }
+            withTransaction(change) { folds = next }
+        }
+    }
+
     private func followBottom() {
-        if atBottom { position.scrollTo(edge: .bottom) }
+        if !scrolling, atBottom { position.scrollTo(edge: .bottom) }
     }
 
     /// Sends the draft, which stays until its turn began or the steer was
