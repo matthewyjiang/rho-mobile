@@ -33,6 +33,64 @@ final class SessionUITests: XCTestCase {
         }
     }
 
+    func testComposerFocusKeepsTheParagraphBeingRead() {
+        checkComposerFocus(afterScrollingBack: true)
+    }
+
+    func testComposerFocusKeepsTheLatestParagraphAboveTheKeyboard() {
+        checkComposerFocus(afterScrollingBack: false)
+    }
+
+    private func checkComposerFocus(afterScrollingBack: Bool) {
+        let app = launch(forgetting: false, textSize: .large, mockup: "04-session-long")
+        let bar = composerBar(app)
+        let field = app.textFields["Composer"]
+        let keyboard = app.keyboards.firstMatch
+        let nav = app.navigationBars.firstMatch
+        func paragraph(_ number: Int) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Paragraph \(number). ")).firstMatch
+        }
+        func waitUntilVisible(_ text: XCUIElement) {
+            var previous = [CGFloat]()
+            eventually("paragraph settled between the navigation bar and composer") {
+                let frame = text.frame
+                let top = nav.frame.maxY
+                let bottom = bar.frame.minY
+                let bounds = [top, frame.minY, frame.maxY, bottom]
+                defer { previous = bounds }
+                return bounds == previous && !frame.isEmpty && frame.minY >= top && frame.maxY <= bottom
+            }
+        }
+
+        let last = paragraph(18)
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        waitUntilVisible(last)
+        let target = afterScrollingBack ? paragraph(9) : last
+        if afterScrollingBack {
+            XCTAssertTrue(target.exists)
+            let top = nav.frame.maxY
+            let startY = top + field.frame.height
+            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: startY))
+            while target.frame.minY < top {
+                let y = target.frame.minY
+                let distance = min(startY - y, bar.frame.minY - startY)
+                start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)),
+                            withVelocity: .slow, thenHoldForDuration: 0.3)
+                if target.frame.minY <= y { break }
+            }
+            waitUntilVisible(target)
+            XCTAssertGreaterThan(last.frame.minY, bar.frame.minY)
+        }
+
+        XCTAssertFalse(field.hasKeyboardFocus || keyboard.exists)
+        field.tap()
+        XCTAssertTrue(field.wait(for: \.hasKeyboardFocus, toEqual: true, timeout: wait))
+        XCTAssertTrue(keyboard.waitForExistence(timeout: wait))
+        waitUntilVisible(target)
+        XCTAssertTrue(field.hasKeyboardFocus && keyboard.frame.intersects(app.frame))
+        XCTAssertLessThanOrEqual(bar.frame.maxY, keyboard.frame.minY)
+    }
+
     func testLongSenderMessageFoldsAboveItsAttachments() {
         let app = launch(forgetting: false, mockup: "04-session-long-message")
 
