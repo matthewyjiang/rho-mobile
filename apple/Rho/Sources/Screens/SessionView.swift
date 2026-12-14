@@ -21,6 +21,7 @@ struct SessionView: View {
     @State private var markerY: CGFloat = 0
     @State private var reading: Reading?
     @State private var restoring: Reading?
+    @State private var hasScrolled = false
 
     private struct Reading {
         let key: UInt64
@@ -93,8 +94,8 @@ struct SessionView: View {
                     TranscriptView(
                         timeline: timeline, machine: key.machine, folds: transcriptFolds, clock: store.clock,
                         marker: TranscriptMarker(
-                            target: restoring?.entry ?? marker(in: timeline), page: timeline.earlier,
-                            restoration: restoring?.key, measure: measure
+                            target: marker(in: timeline), page: timeline.earlier,
+                            retained: restoring?.entry, restoration: restoring?.key, measure: measure
                         )
                     )
                     .environment(\.pictureSource, PictureSource(pictures: store.pictures, session: key))
@@ -118,6 +119,8 @@ struct SessionView: View {
         .onScrollPhaseChange { _, new, context in
             if new == .interacting {
                 scrolling = true
+                hasScrolled = true
+                restoring = nil
                 pulledEarlier = false
             } else if new == .idle, scrolling {
                 let geometry = context.geometry
@@ -147,7 +150,9 @@ struct SessionView: View {
         .onScrollGeometryChange(for: Bool.self) { showsBottom($0) } action: { _, visible in
             bottomVisible = visible
             // A finished turn folds automatically and can reveal the end again.
-            if visible, !scrolling { atBottom = true }
+            if visible, !scrolling, reading == nil, restoring == nil, opensAtBottom || hasScrolled {
+                atBottom = true
+            }
         }
         .onScrollGeometryChange(for: CGFloat.self, of: \.contentInsets.bottom) { old, new in
             if new > old { followBottom() }
@@ -426,6 +431,7 @@ struct SessionView: View {
     private func requestHistory() {
         guard connected, store.detached[key] == nil, store.history[key] != .loading, store.history[key] != .moved,
               let timeline, let page = timeline.earlier else { return }
+        restoring = nil
         if let entry = marker(in: timeline), let first = timeline.rows.first {
             reading = Reading(key: page, entry: entry, y: markerY, first: first.entry)
         }
@@ -433,11 +439,11 @@ struct SessionView: View {
         store.loadEarlier(key)
     }
 
-    // Measure above the same prompt, not total content height: a simultaneous
-    // streamed reply or keyboard change contributes nothing to this distance.
+    // Markdown above the marker can take several layouts to reach its final
+    // height. Hold the same viewport coordinate until the reader moves on.
     private func measure(_ y: CGFloat, page: UInt64?, restoration: UInt64?) {
-        guard page == timeline?.earlier, restoration == restoring?.key else { return }
-        guard let restoring else {
+        guard page == timeline?.earlier else { return }
+        guard let restoration else {
             markerY = y
             if reading?.key == page, let timeline, let entry = marker(in: timeline) {
                 reading?.entry = entry
@@ -445,8 +451,8 @@ struct SessionView: View {
             }
             return
         }
-        self.restoring = nil
-        if !atBottom { position.scrollTo(y: max(0, scrollY + y - restoring.y)) }
+        guard let restoring, restoring.key == restoration, !atBottom, !scrolling else { return }
+        position.scrollTo(y: max(0, y - restoring.y))
     }
 
     private func finishPage(_ page: UInt64) {
@@ -463,6 +469,8 @@ struct SessionView: View {
             folds[timeline.fold(of: turn)] = true
         }
         if reading.entry == .row(reading.first) { reading.entry = .row(row.entry) }
+        guard !atBottom, !scrolling else { return }
+        reading.y -= scrollY
         restoring = reading
     }
 
@@ -476,6 +484,7 @@ struct SessionView: View {
     private var transcriptFolds: Binding<Folds> {
         Binding { folds } set: { next, transaction in
             var change = transaction
+            restoring = nil
             if !next.open.isSubset(of: folds.open) { atBottom = false }
             change.addAnimationCompletion(criteria: .removed) {
                 if folds == next, !scrolling, bottomVisible { atBottom = true }
@@ -485,7 +494,7 @@ struct SessionView: View {
     }
 
     private func followBottom() {
-        if !scrolling, atBottom { position.scrollTo(edge: .bottom) }
+        if !scrolling, atBottom, restoring == nil { position.scrollTo(edge: .bottom) }
     }
 
     /// Sends the draft, which stays until its turn began or the steer was

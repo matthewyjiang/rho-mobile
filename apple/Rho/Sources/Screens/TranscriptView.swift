@@ -7,15 +7,19 @@ struct TranscriptMarker {
     enum Target: Equatable { case row(UInt32), step(UInt32) }
     let target: Target?
     let page: UInt64?
+    let retained: Target?
     let restoration: UInt64?
     let measure: (CGFloat, UInt64?, UInt64?) -> Void
 
     @ViewBuilder func at(_ location: Target) -> some View {
-        if location == target {
+        if location == target || location == retained {
             Color.clear.onGeometryChange(for: CGFloat.self) {
                 $0.frame(in: .named("transcript")).minY
-            } action: { measure($0, page, restoration) }
-            .id(restoration)
+            } action: { y in
+                if location == target { measure(y, page, nil) }
+                if location == retained { measure(y, page, restoration) }
+            }
+            .id(location == retained ? restoration : nil)
         }
     }
 }
