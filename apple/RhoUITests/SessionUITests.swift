@@ -33,6 +33,61 @@ final class SessionUITests: XCTestCase {
         }
     }
 
+    func testHistoryJoinsARealPageAtTheReadingPosition() {
+        let fake = FakeMachine.startHistory()
+        fake.holdHistory()
+        defer { fake.releaseHistory() }
+        let app = launch(forgetting: true, textSize: .large)
+        pair(app, fake.pairing(name: "devbox"))
+        openSession(app, titled: "History")
+        func question(_ n: Int) -> XCUIElement { app.staticTexts["Question \(n): what does this do?"] }
+        XCTAssertTrue(question(59).waitForExistence(timeout: wait))
+        XCTAssertFalse(question(50).exists)
+        XCTAssertFalse(fake.historyWaiting())
+        let anchor = app.staticTexts["Answer 54"]
+        XCTAssertTrue(anchor.waitForExistence(timeout: wait))
+        while !fake.historyWaiting() {
+            let y = anchor.frame.minY
+            app.scrollViews.firstMatch.swipeDown(velocity: .fast)
+            if anchor.frame.minY <= y { break }
+        }
+        eventually("one history page requested") { fake.historyWaiting() }
+        XCTAssertTrue(anchor.isHittable)
+        let y = anchor.frame.minY
+        fake.releaseHistory()
+        XCTAssertTrue(question(50).waitForExistence(timeout: wait))
+        eventually("the retained answer stays in place") { anchor.isHittable && abs(anchor.frame.minY - y) <= 1 }
+        XCTAssertFalse(question(0).exists)
+    }
+
+    func testHistoryHoldsTheFirstStepWhenWorkGroupsJoin() {
+        for first in [4, 3] {
+            let app = launch(forgetting: false, textSize: .large, mockup: "04-session-history-work-\(first)")
+            let load = app.buttons["Earlier messages"]
+            XCTAssertTrue(load.wait(for: \.isHittable, toEqual: true, timeout: wait))
+            if first == 3 { app.buttons["Read 2 files"].tap() }
+            let step = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@", "part-\(first).rs")
+            ).firstMatch
+            XCTAssertTrue(step.wait(for: \.isHittable, toEqual: true, timeout: wait))
+            let y = step.frame.minY
+            load.tap()
+            XCTAssertTrue(app.buttons["Worked"].waitForExistence(timeout: wait))
+            eventually("the original work step stays in place") { step.isHittable && abs(step.frame.minY - y) <= 1 }
+        }
+    }
+
+    func testHistoryLeavesFoldedStepsClosedWhenWorkGroupsJoin() {
+        let app = launch(forgetting: false, mockup: "04-session-history-work-3")
+        let before = app.buttons["Read 2 files"]
+        XCTAssertTrue(before.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        let y = before.frame.minY
+        app.buttons["Earlier messages"].tap()
+        let after = app.buttons["Read 4 files"]
+        eventually("the folded group stays in place") { after.isHittable && abs(after.frame.minY - y) <= 1 }
+        XCTAssertEqual(after.value as? String, "Folded")
+    }
+
     func testHistoryKeepsTheOpenTurnWhenEarlierMessagesArrive() {
         let app = launch(forgetting: false, textSize: .large, mockup: "04-session-history")
         let field = app.textFields["Composer"]

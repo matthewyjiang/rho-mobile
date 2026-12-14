@@ -130,7 +130,15 @@ struct Mockup: Identifiable {
         attachments: [pendingScreenshot, pendingNotes]
     )
 
+    static func splitWork(_ first: Int) -> Mockup {
+        Mockup(id: "04-session-history-work-\(first)", path: [tally], seed: Seed(transcriptY: 0)) { store in
+            store.timelines[Fixtures.tally] = Fixtures.workHistory(from: first)
+            store.mockHistory = { _ in Fixtures.workHistory(from: 0) }
+        }
+    }
+
     static let session = [
+        splitWork(3), splitWork(4),
         Mockup(id: "04-session-streaming", path: [tally]),
         Mockup(id: "04-session-steer", path: [tally], seed: Seed(draft: "Also cover three-way ties", focusComposer: true)),
         Mockup(id: "04-session-done", path: [tally], change: done),

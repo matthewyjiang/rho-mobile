@@ -52,6 +52,15 @@ enum Fixtures {
         took: tallyTook
     )
 
+    // The initial window cuts through a work run, with no later prompt.
+    static func workHistory(from first: Int) -> SessionTimeline {
+        let steps = (max(1, first) ... 4).map { tool("read_file(part-\($0).rs)", .read) }
+        var rows = [work("Read \(steps.count) files", lead: .tool(.read), steps)]
+        if first == 0 { rows.insert(user("Check the parser."), at: 0) }
+        rows.append(tallyLong.rows.last!)
+        return timeline(rows, state: .idle, firstEntry: UInt32(first), earlier: first == 0 ? nil : 1)
+    }
+
     static func history(from start: Int) -> SessionTimeline {
         let rows = (start ... 15).flatMap { run in
             [
