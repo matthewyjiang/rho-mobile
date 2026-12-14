@@ -1,6 +1,25 @@
 import RhoMobileCore
 import SwiftUI
 
+/// Measure only the same row (or visible step of a joined run) on both
+/// sides of a page. Late layout callbacks carry their original request.
+struct TranscriptMarker {
+    enum Target: Equatable { case row(UInt32), step(UInt32) }
+    let target: Target?
+    let page: UInt64?
+    let restoration: UInt64?
+    let measure: (CGFloat, UInt64?, UInt64?) -> Void
+
+    @ViewBuilder func at(_ location: Target) -> some View {
+        if location == target {
+            Color.clear.onGeometryChange(for: CGFloat.self) {
+                $0.frame(in: .named("transcript")).minY
+            } action: { measure($0, page, restoration) }
+            .id(restoration)
+        }
+    }
+}
+
 /// A session's rows, turn by turn. Under each prompt a header says
 /// "Working for 38s" while the turn runs; once it finishes, "Worked for
 /// 39s", and the turn's working folds behind it, leaving the reply below.
@@ -12,9 +31,7 @@ struct TranscriptView: View {
     /// The time a running turn counts to, when the clock stands still, as
     /// in the mockups; nil follows the real one.
     let clock: Date?
-    let marker: UInt32?
-    let restoration: UInt64?
-    let measure: (CGFloat) -> Void
+    let marker: TranscriptMarker
     @ScaledLayout private var layout
 
     var body: some View {
@@ -76,14 +93,7 @@ struct TranscriptView: View {
     }
 
     private func row(_ ix: Int) -> some View {
-        content(ix).background {
-            if timeline.rows[ix].entry == marker {
-                Color.clear.onGeometryChange(for: CGFloat.self) {
-                    $0.frame(in: .named("transcript")).minY
-                } action: { measure($0) }
-                .id(restoration)
-            }
-        }
+        content(ix).background { marker.at(.row(timeline.rows[ix].entry)) }
     }
 
     @ViewBuilder private func content(_ ix: Int) -> some View {
@@ -143,7 +153,7 @@ struct TranscriptView: View {
         case let .work(work):
             // The newest row of a running turn is still being written.
             let live = timeline.state.runningTurn != nil && ix == timeline.rows.count - 1
-            WorkRowView(row: work, live: live, folds: $folds)
+            WorkRowView(row: work, live: live, folds: $folds, marker: marker)
         }
     }
 

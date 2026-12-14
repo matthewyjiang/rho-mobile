@@ -558,9 +558,32 @@ impl Client {
             return Ok(());
         }
         open.loading = Weak::new();
-        let page = result.map_err(|error| ClientError::Daemon {
-            message: error.to_string(),
-        })?;
+        let page = match result {
+            Ok(page) => page,
+            Err(rho_ui_core::HistoryError::Daemon(error)) => return Err(error.into()),
+            Err(rho_ui_core::HistoryError::Moved) => {
+                // A rewind invalidates this cursor. Like a lagged stream,
+                // resume from a fresh attach, unless one is already coming.
+                if !open.caught_up() {
+                    return Ok(());
+                }
+                let Some(how) = open.writer.follow() else {
+                    return Err(ClientError::NotAttached {
+                        session: session.to_owned(),
+                    });
+                };
+                let _ = open.session.reattach();
+                let generation = state.generation;
+                drop(state);
+                let shared = Arc::clone(&self.inner);
+                let id = session.to_owned();
+                self.inner.spawn(async move {
+                    link.reattach(&shared, &daemon, generation, &id, None, how)
+                        .await;
+                });
+                return Ok(());
+            }
+        };
         if let Some(added) = open.session.prepend_history(page) {
             open.transcript.prepend(&open.session, added);
             open.shown_state = Some(open.transcript.state(&open.session));

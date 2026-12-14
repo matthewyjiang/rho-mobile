@@ -48,7 +48,7 @@ final class Store {
     /// The timeline of each session a screen shows, once the client
     /// attached it.
     var timelines: [SessionKey: SessionTimeline]
-    enum History { case loading, failed }
+    enum History: Equatable { case loading, failed, joined(UInt64) }
     private(set) var history: [SessionKey: History] = [:]
     #if DEBUG
     var mockHistory: ((UInt64) throws -> SessionTimeline)?
@@ -165,9 +165,13 @@ final class Store {
                 // Entries may have gone or moved while the app was away.
                 pictures.forgetEntries(in: key, from: 0)
             }
-            timelines[key] = timeline
+            if resume == .earlier {
+                history[key] = timelines[key]?.earlier.map(History.joined)
+                timelines[key] = timeline
+                return
+            }
             history[key] = nil
-            if resume == .earlier { return }
+            timelines[key] = timeline
             detached[key] = nil
             // A reconnect attaches the session again; what a cut-off read
             // couldn't fetch may be read now.
@@ -294,7 +298,7 @@ final class Store {
                 #if DEBUG
                 if let mockHistory {
                     timelines[key] = try mockHistory(page)
-                    history[key] = nil
+                    history[key] = .joined(page)
                     return
                 }
                 #endif

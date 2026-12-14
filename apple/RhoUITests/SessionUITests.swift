@@ -39,14 +39,21 @@ final class SessionUITests: XCTestCase {
         func reply(_ run: Int) -> XCUIElement {
             app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Run \(run) passed.")).firstMatch
         }
-        func scrollToTop() {
-            app.scrollViews.firstMatch.swipeDown(velocity: .fast)
+        func scrollBack(from run: Int, until reached: () -> Bool) {
+            let keyboard = app.keyboards.firstMatch
+            let anchor = reply(run)
+            while !reached() {
+                let y = anchor.frame.minY
+                let typing = keyboard.exists
+                app.scrollViews.firstMatch.swipeDown(velocity: .fast)
+                if anchor.frame.minY <= y, typing == keyboard.exists { break }
+            }
         }
 
         XCTAssertTrue(reply(15).wait(for: \.isHittable, toEqual: true, timeout: wait))
         XCTAssertFalse(reply(10).exists)
-        scrollToTop()
         let retry = app.buttons["Retry loading earlier messages"]
+        scrollBack(from: 11) { retry.isHittable }
         XCTAssertTrue(retry.wait(for: \.isHittable, toEqual: true, timeout: wait))
         let worked = app.buttons.matching(NSPredicate(format: "label == 'Worked'")).firstMatch
         worked.tap()
@@ -62,10 +69,10 @@ final class SessionUITests: XCTestCase {
         field.tap()
         XCTAssertTrue(field.wait(for: \.hasKeyboardFocus, toEqual: true, timeout: wait))
         XCTAssertTrue(tool.isHittable)
-        scrollToTop()
+        scrollBack(from: 6) { reply(1).exists }
         XCTAssertTrue(reply(1).waitForExistence(timeout: wait))
         XCTAssertFalse(app.buttons["Earlier messages"].exists)
-        scrollToTop()
+        scrollBack(from: 1) { reply(1).isHittable }
         XCTAssertTrue(reply(1).wait(for: \.isHittable, toEqual: true, timeout: wait))
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Run 11 passed.'")).count, 1)
     }
