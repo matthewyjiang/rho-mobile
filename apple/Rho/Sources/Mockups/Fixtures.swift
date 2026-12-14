@@ -52,6 +52,17 @@ enum Fixtures {
         took: tallyTook
     )
 
+    static func history(from start: Int) -> SessionTimeline {
+        let rows = (start ... 15).flatMap { run in
+            [
+                user("Check run \(run)."),
+                work("Read 1 file", lead: .tool(.read), [tool("read_file(run-\(run).log)", .read)]),
+                agent("Run \(run) passed. The tie at the cut-off keeps the first word in alphabetical order."),
+            ]
+        }
+        return timeline(rows, state: .idle, firstEntry: UInt32(start * 3), earlier: start > 1 ? UInt64(start - 5) : nil)
+    }
+
     /// The same finished session, long enough to run under the navigation
     /// bar at the default text size.
     static let tallyLong = timeline(
@@ -449,9 +460,9 @@ extension Fixtures {
     /// ago the running turn began, and `delay` what holds it up.
     static func timeline(
         _ rows: [TimelineRow], inputs: [InputPrompt] = [], state turning: Turning, since: Int64? = nil,
-        delay: TurnDelay? = nil, took: [TimeInterval?] = []
+        delay: TurnDelay? = nil, took: [TimeInterval?] = [], firstEntry: UInt32 = 0, earlier: UInt64? = nil
     ) -> SessionTimeline {
-        let rows = numbered(rows)
+        let rows = numbered(rows, from: firstEntry)
         // A prompt opens a turn, and so does a wake.
         let prompts = rows.indices.filter {
             switch rows[$0] {
@@ -480,13 +491,13 @@ extension Fixtures {
         default: .idle
         }
         let composing = Composing(writer: .person, agent: nil, model: nil, reasoning: nil, context: nil)
-        return SessionTimeline(rows: rows, turns: turns, inputs: inputs, state: state, composing: composing)
+        return SessionTimeline(rows: rows, turns: turns, inputs: inputs, state: state, composing: composing, earlier: earlier)
     }
 
     /// `rows` with the entries they would start at: one per message, and
     /// one per step of a work row.
-    private static func numbered(_ rows: [TimelineRow]) -> [TimelineRow] {
-        var next: UInt32 = 0
+    private static func numbered(_ rows: [TimelineRow], from first: UInt32) -> [TimelineRow] {
+        var next = first
         func take() -> UInt32 {
             defer { next += 1 }
             return next

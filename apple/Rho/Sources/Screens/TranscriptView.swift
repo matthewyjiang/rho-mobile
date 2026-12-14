@@ -12,16 +12,30 @@ struct TranscriptView: View {
     /// The time a running turn counts to, when the clock stands still, as
     /// in the mockups; nil follows the real one.
     let clock: Date?
+    let marker: UInt32?
+    let restoration: UInt64?
+    let measure: (CGFloat) -> Void
     @ScaledLayout private var layout
 
     var body: some View {
-        ForEach(timeline.preamble, id: \.self) { row($0) }
-        ForEach(timeline.turns.indices, id: \.self) { turn($0) }
+        ForEach(timeline.rows[timeline.preamble].enumerated(), id: \.element.entry) { ix, _ in row(ix) }
+        ForEach(turns) { turn($0.index) }
         // A turn whose prompt hasn't come back from the daemon yet.
         if let running = timeline.state.runningTurn, running.index == nil {
             WorkingHeader(turn: running, clock: clock)
         }
         TurnLine(state: timeline.state)
+    }
+
+    private struct TurnPosition: Identifiable {
+        let id: UInt32
+        let index: Int
+    }
+
+    private var turns: [TurnPosition] {
+        timeline.turns.enumerated().map { index, turn in
+            TurnPosition(id: timeline.rows[Int(turn.rows.start)].entry, index: index)
+        }
     }
 
     @ViewBuilder private func turn(_ index: Int) -> some View {
@@ -38,7 +52,8 @@ struct TranscriptView: View {
                     TurnHeader(label: worked(turn), open: folds[fold])
                 }
             }
-            ForEach(rows.dropFirst(), id: \.self) { ix in
+            ForEach(timeline.rows[rows.dropFirst()].enumerated(), id: \.element.entry) { offset, _ in
+                let ix = prompt + 1 + offset
                 if running != nil || folds[fold] || !isFolded(ix, in: turn) {
                     row(ix)
                 }
@@ -60,7 +75,18 @@ struct TranscriptView: View {
         turn.took.map { "Worked for \(tookText(took: $0))" } ?? "Worked"
     }
 
-    @ViewBuilder private func row(_ ix: Int) -> some View {
+    private func row(_ ix: Int) -> some View {
+        content(ix).background {
+            if timeline.rows[ix].entry == marker {
+                Color.clear.onGeometryChange(for: CGFloat.self) {
+                    $0.frame(in: .named("transcript")).minY
+                } action: { measure($0) }
+                .id(restoration)
+            }
+        }
+    }
+
+    @ViewBuilder private func content(_ ix: Int) -> some View {
         switch timeline.rows[ix] {
         case let .user(entry, text, images, origin):
             if let origin {

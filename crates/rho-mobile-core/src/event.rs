@@ -312,9 +312,11 @@ uniffi::custom_type!(LocalNetwork, String, {
         .ok_or_else(|| uniffi::deps::anyhow::anyhow!("not a local network: {text}")),
 });
 
-/// What the daemon sent again when a session was attached again.
+/// Why the whole timeline was sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum Resume {
+    /// A page of earlier entries joined the rows already shown.
+    Earlier,
     /// Only what came after the session's cursor: the timeline stands,
     /// and grows.
     Tail,

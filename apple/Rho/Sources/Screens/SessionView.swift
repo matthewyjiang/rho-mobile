@@ -16,6 +16,17 @@ struct SessionView: View {
     @State private var folds: Folds
     @State private var position: ScrollPosition
     @State private var scrolling = false
+    @State private var scrollY: CGFloat = 0
+    @State private var markerY: CGFloat = 0
+    @State private var reading: Reading?
+    @State private var restoring: Reading?
+
+    private struct Reading {
+        let key: UInt64
+        var entry: UInt32
+        let y: CGFloat
+        let first: UInt32
+    }
     @State private var bottomVisible = false
     /// Whether the newest rows show, so rows that stream in keep them in
     /// view; scrolled up, the transcript stays put.
@@ -77,10 +88,15 @@ struct SessionView: View {
             // A lazy stack for long sessions is a follow-up, unmeasured yet.
             VStack(alignment: .leading, spacing: layout[Space.group]) {
                 if let timeline {
-                    TranscriptView(timeline: timeline, machine: key.machine, folds: transcriptFolds, clock: store.clock)
-                        .environment(\.pictureSource, PictureSource(pictures: store.pictures, session: key))
+                    if timeline.earlier != nil { historyButton }
+                    TranscriptView(
+                        timeline: timeline, machine: key.machine, folds: transcriptFolds, clock: store.clock,
+                        marker: restoring?.entry ?? marker(in: timeline), restoration: restoring?.key, measure: measure
+                    )
+                    .environment(\.pictureSource, PictureSource(pictures: store.pictures, session: key))
                 }
             }
+            .coordinateSpace(name: "transcript")
             .padding(.horizontal)
             .padding(.vertical, layout[Space.paneInset])
         }
@@ -99,10 +115,17 @@ struct SessionView: View {
             if new == .interacting {
                 scrolling = true
             } else if new == .idle, scrolling {
-                atBottom = showsBottom(context.geometry)
+                let geometry = context.geometry
+                atBottom = showsBottom(geometry)
                 scrolling = false
+                let y = geometry.contentOffset.y + geometry.contentInsets.top
+                if y <= Control.hitArea.points, store.history[key] == nil, !atBottom { requestHistory() }
             }
         }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
+            scrollY = max(0, y)
+        }
+        .onChange(of: timeline?.earlier) { finishPage() }
         .onScrollGeometryChange(for: Bool.self) { showsBottom($0) } action: { _, visible in
             bottomVisible = visible
             // A finished turn folds automatically and can reveal the end again.
@@ -347,6 +370,66 @@ struct SessionView: View {
     /// so the request's card shows.
     private func putKeyboardAway() {
         if asking != nil, draft.isEmpty { composing = false }
+    }
+
+    private var historyButton: some View {
+        Group {
+            switch store.history[key] {
+            case .loading:
+                ProgressView().accessibilityLabel("Loading earlier messages")
+            case .failed:
+                Button("Retry loading earlier messages", action: requestHistory)
+            case nil:
+                Button("Earlier messages", action: requestHistory)
+            }
+        }
+        .font(.subheadline)
+        .disabled(!connected || store.detached[key] != nil)
+        .frame(maxWidth: .infinity, minHeight: Control.hitArea.points)
+    }
+
+    // Prefer a prompt: unlike a partial work row it cannot join a preceding run.
+    private func marker(in timeline: SessionTimeline) -> UInt32? {
+        guard timeline.earlier != nil else { return nil }
+        for turn in timeline.turns {
+            if case let .user(entry, _, _, _) = timeline.rows[Int(turn.rows.start)] { return entry }
+        }
+        return timeline.rows.first?.entry
+    }
+
+    private func requestHistory() {
+        guard connected, store.detached[key] == nil, let timeline, let page = timeline.earlier else { return }
+        if let entry = marker(in: timeline), let first = timeline.rows.first {
+            reading = Reading(key: page, entry: entry, y: markerY, first: first.entry)
+        }
+        atBottom = false
+        store.loadEarlier(key)
+    }
+
+    // Measure above the same prompt, not total content height: a simultaneous
+    // streamed reply or keyboard change contributes nothing to this distance.
+    private func measure(_ y: CGFloat) {
+        markerY = y
+        guard let restoring else { return }
+        self.restoring = nil
+        if !atBottom { position.scrollTo(y: max(0, scrollY + y - restoring.y)) }
+    }
+
+    private func finishPage() {
+        guard var reading, let timeline else { return }
+        self.reading = nil
+        guard let first = timeline.rows.first, first.entry < reading.first else { return }
+        // Work visible as a preamble may now sit inside a finished turn.
+        guard let ix = timeline.rows.lastIndex(where: { $0.entry <= reading.first }) else { return }
+        let row = timeline.rows[ix]
+        if row.entry != reading.first, folds[.row(reading.first)] || folds[.step(reading.first)] {
+            folds[.row(row.entry)] = true
+        }
+        if let turn = timeline.turns.first(where: { $0.working?.indices.contains(ix) == true }) {
+            folds[timeline.fold(of: turn)] = true
+        }
+        if reading.entry == reading.first { reading.entry = row.entry }
+        restoring = reading
     }
 
     private func showsBottom(_ geometry: ScrollGeometry) -> Bool {

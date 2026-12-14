@@ -134,6 +134,17 @@ struct Mockup: Identifiable {
         Mockup(id: "04-session-streaming", path: [tally]),
         Mockup(id: "04-session-steer", path: [tally], seed: Seed(draft: "Also cover three-way ties", focusComposer: true)),
         Mockup(id: "04-session-done", path: [tally], change: done),
+        Mockup(id: "04-session-history", path: [tally]) { store in
+            store.timelines[Fixtures.tally] = Fixtures.history(from: 11)
+            var refuse = true
+            store.mockHistory = { page in
+                if refuse {
+                    refuse = false
+                    throw URLError(.networkConnectionLost)
+                }
+                return Fixtures.history(from: Int(page))
+            }
+        },
         Mockup(id: "04-session-command-notice", path: [tally]) { store in
             let command = """
             Completed · set -e;

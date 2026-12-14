@@ -48,6 +48,11 @@ final class Store {
     /// The timeline of each session a screen shows, once the client
     /// attached it.
     var timelines: [SessionKey: SessionTimeline]
+    enum History { case loading, failed }
+    private(set) var history: [SessionKey: History] = [:]
+    #if DEBUG
+    var mockHistory: ((UInt64) throws -> SessionTimeline)?
+    #endif
     /// Why a session a screen shows stopped being followed, until it is
     /// again.
     var detached: [SessionKey: DetachReason]
@@ -161,6 +166,8 @@ final class Store {
                 pictures.forgetEntries(in: key, from: 0)
             }
             timelines[key] = timeline
+            history[key] = nil
+            if resume == .earlier { return }
             detached[key] = nil
             // A reconnect attaches the session again; what a cut-off read
             // couldn't fetch may be read now.
@@ -279,11 +286,32 @@ final class Store {
         if agents[key] != read { agents[key] = read }
     }
 
+    func loadEarlier(_ key: SessionKey) {
+        guard let page = timelines[key]?.earlier, history[key] != .loading else { return }
+        history[key] = .loading
+        Task {
+            do {
+                #if DEBUG
+                if let mockHistory {
+                    timelines[key] = try mockHistory(page)
+                    history[key] = nil
+                    return
+                }
+                #endif
+                // Only the ordered event stream installs a successful response.
+                try await client?.loadEarlier(machine: key.machine, session: key.id, key: page)
+            } catch {
+                if timelines[key]?.earlier == page { history[key] = .failed }
+            }
+        }
+    }
+
     /// Stops following session `key`, which no screen shows any more.
     private func unwatch(_ key: SessionKey) {
         guard client != nil else { return }
         watched.remove(key)
         timelines[key] = nil
+        history[key] = nil
         agents[key] = nil
         detached[key] = nil
         pictures.forget(key)

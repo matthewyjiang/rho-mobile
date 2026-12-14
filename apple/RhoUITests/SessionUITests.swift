@@ -33,6 +33,43 @@ final class SessionUITests: XCTestCase {
         }
     }
 
+    func testHistoryKeepsTheOpenTurnWhenEarlierMessagesArrive() {
+        let app = launch(forgetting: false, textSize: .large, mockup: "04-session-history")
+        let field = app.textFields["Composer"]
+        func reply(_ run: Int) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Run \(run) passed.")).firstMatch
+        }
+        func scrollToTop() {
+            app.scrollViews.firstMatch.swipeDown(velocity: .fast)
+        }
+
+        XCTAssertTrue(reply(15).wait(for: \.isHittable, toEqual: true, timeout: wait))
+        XCTAssertFalse(reply(10).exists)
+        scrollToTop()
+        let retry = app.buttons["Retry loading earlier messages"]
+        XCTAssertTrue(retry.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        let worked = app.buttons.matching(NSPredicate(format: "label == 'Worked'")).firstMatch
+        worked.tap()
+        let tool = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'run-11.log'")).firstMatch
+        XCTAssertTrue(tool.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        let y = tool.frame.minY
+        retry.tap()
+        XCTAssertTrue(reply(6).waitForExistence(timeout: wait))
+        eventually("the same open tool stays in place") {
+            tool.isHittable && abs(tool.frame.minY - y) <= 1
+        }
+        XCTAssertFalse(reply(1).exists)
+        field.tap()
+        XCTAssertTrue(field.wait(for: \.hasKeyboardFocus, toEqual: true, timeout: wait))
+        XCTAssertTrue(tool.isHittable)
+        scrollToTop()
+        XCTAssertTrue(reply(1).waitForExistence(timeout: wait))
+        XCTAssertFalse(app.buttons["Earlier messages"].exists)
+        scrollToTop()
+        XCTAssertTrue(reply(1).wait(for: \.isHittable, toEqual: true, timeout: wait))
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Run 11 passed.'")).count, 1)
+    }
+
     func testComposerFocusKeepsTheParagraphBeingRead() {
         checkComposerFocus(afterScrollingBack: true)
     }

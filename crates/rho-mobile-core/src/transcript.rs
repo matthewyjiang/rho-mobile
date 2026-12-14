@@ -5,7 +5,10 @@
 //! defines: the whole [`SessionTimeline`] after an attach, then a
 //! [`TimelineChange`] for the rows and turns that changed.
 
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
 use rho_ui_core::{
     Continuity, Delay, Entry, RunState, Session, Timeline, TurnChange, TurnClock, TurnInstant,
@@ -27,6 +30,10 @@ use crate::{
 #[derive(Debug, Default)]
 pub(crate) struct Transcript {
     timeline: Timeline,
+    /// Windowed sessions start halfway through the entry ID space, so
+    /// adding at either end leaves fold and picture keys alone.
+    base: usize,
+    earlier: Option<u64>,
     clock: TurnClock,
     /// The first entry changed in place since [`Self::sync`] last ran.
     touched: Option<usize>,
@@ -53,6 +60,42 @@ struct RowsChange {
 }
 
 impl Transcript {
+    pub(crate) fn earlier(&self) -> Option<u64> {
+        self.earlier
+    }
+
+    pub(crate) fn entry_index(&self, id: u32) -> Option<u32> {
+        id.checked_sub(index(self.base))
+    }
+
+    pub(crate) fn replayed(&mut self, session: &Session, resume: crate::Resume) {
+        self.page_key(session);
+        if resume == crate::Resume::Reset {
+            self.base = if self.earlier.is_some() {
+                1 << (u32::BITS - 1)
+            } else {
+                0
+            };
+        }
+    }
+
+    fn page_key(&mut self, session: &Session) {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        self.earlier = session
+            .earlier()
+            .map(|_| NEXT.fetch_add(1, Ordering::Relaxed));
+    }
+
+    /// Rebuild across the seam: two partial work runs may now be one row.
+    pub(crate) fn prepend(&mut self, session: &Session, added: usize) {
+        self.base -= added;
+        let before = self.timeline.turns().len();
+        self.timeline = Timeline::default();
+        let _ = self.timeline.sync(session.entries());
+        self.clock.prepend(self.timeline.turns().len() - before);
+        self.page_key(session);
+    }
+
     /// Entry `index` was added or changed.
     pub(crate) fn touch(&mut self, index: usize) {
         self.touched = Some(self.touched.map_or(index, |touched| touched.min(index)));
@@ -191,6 +234,7 @@ impl Transcript {
             inputs,
             state,
             composing,
+            earlier: self.earlier,
         }
     }
 
@@ -211,9 +255,9 @@ impl Transcript {
                 .iter()
                 .enumerate()
                 .skip(changed.rows)
-                .map(|(at, row)| TimelineRow::of(row, &rows[..at], entries))
+                .map(|(at, row)| TimelineRow::of(row, &rows[..at], entries, self.base))
                 .collect(),
-            truncated_entry: changed.truncated.map(index),
+            truncated_entry: changed.truncated.map(|ix| index(self.base + ix)),
             turns_from: index(changed.turns),
             turns: turns.map(|turn| self.turn(turn, entries)).collect(),
         }

@@ -5,7 +5,7 @@
 //! the turn ends behind "Worked for 39s". `transcript.rs` keeps the
 //! timeline and makes these.
 //!
-//! Rows and steps carry the index of the entry they start at, which stays
+//! Rows and steps carry the stable number of the entry they start at, which stays
 //! as entries arrive and older ones change: a fold the app keeps is keyed
 //! by it.
 
@@ -40,6 +40,8 @@ pub struct SessionTimeline {
     pub state: TurnState,
     /// What the person can send it, and who runs it.
     pub composing: Composing,
+    /// Opaque request key for the preceding page, absent at the beginning.
+    pub earlier: Option<u64>,
 }
 
 /// Who writes a session, and who runs it, as rho-ui's desktop shows a
@@ -671,11 +673,11 @@ pub enum RetryReason {
 
 impl TimelineRow {
     /// `row`, under the rows `above` it, from `entries`.
-    pub(crate) fn of(row: &Row, above: &[Row], entries: &[Entry]) -> Self {
+    pub(crate) fn of(row: &Row, above: &[Row], entries: &[Entry], base: usize) -> Self {
         match row {
-            Row::Message(ix) => Self::message(*ix, above, entries),
+            Row::Message(ix) => Self::message(*ix, above, entries, base),
             Row::Work(run) => Self::Work(WorkRow::of(
-                run.start,
+                base + run.start,
                 entries.get(run.clone()).unwrap_or_default(),
             )),
         }
@@ -685,13 +687,13 @@ impl TimelineRow {
     /// session's entries were rewound, as for a replay, may outlive its
     /// entry until the replay catches up: it shows as an empty notice, as
     /// a handoff does until it finishes.
-    fn message(ix: usize, above: &[Row], entries: &[Entry]) -> Self {
-        let at = index(ix);
+    fn message(ix: usize, above: &[Row], entries: &[Entry], base: usize) -> Self {
+        let at = index(base + ix);
         match entries.get(ix) {
             Some(Entry::User(message)) => Self::User {
                 entry: at,
                 text: message.text().to_owned(),
-                images: image::attached(ix, message),
+                images: image::attached(base + ix, message),
                 origin: message.origin().cloned(),
             },
             Some(Entry::Agent(message)) => Self::Agent {
@@ -728,7 +730,7 @@ impl TimelineRow {
             Some(Entry::Surface(_)) => Self::Surface { entry: at },
             // `Timeline` puts every step in a work row.
             Some(step @ (Entry::Thought(_) | Entry::Tool(_))) => {
-                Self::Work(WorkRow::of(ix, std::slice::from_ref(step)))
+                Self::Work(WorkRow::of(base + ix, std::slice::from_ref(step)))
             }
             Some(Entry::Handoff(_)) | None => Self::Notice {
                 entry: at,
