@@ -127,7 +127,11 @@ struct SessionView: View {
                 atBottom = showsBottom(geometry)
                 scrolling = false
                 let y = geometry.contentOffset.y + geometry.contentInsets.top
-                if y <= Control.hitArea.points, pulledEarlier, store.history[key] != .failed { requestHistory() }
+                if case let .joined(page) = store.history[key], reading?.key == page {
+                    finishPage(page, offset: max(0, y))
+                } else if y <= Control.hitArea.points, pulledEarlier, store.history[key] != .failed {
+                    requestHistory()
+                }
             }
         }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
@@ -136,7 +140,8 @@ struct SessionView: View {
         }
         .onChange(of: store.history[key]) { _, phase in
             switch phase {
-            case let .joined(page): finishPage(page)
+            case let .joined(page):
+                if !scrolling { finishPage(page, offset: scrollY) }
             case .rewind:
                 folds = Folds()
                 reading = nil
@@ -422,6 +427,13 @@ struct SessionView: View {
             case .surface, .wake(_, _, true): continue
             case let .work(run) where run.steps.count == 1 || folds[.row(run.entry)]:
                 return .step(run.entry)
+            case .work:
+                // A merged summary may wrap differently. Prefer the reply
+                // immediately below it when the steps aren't visible.
+                if let reply = timeline.rows.dropFirst().first, case .agent = reply {
+                    return .row(reply.entry)
+                }
+                return .row(row.entry)
             default: return .row(row.entry)
             }
         }
@@ -455,7 +467,7 @@ struct SessionView: View {
         position.scrollTo(y: max(0, y - restoring.y))
     }
 
-    private func finishPage(_ page: UInt64) {
+    private func finishPage(_ page: UInt64, offset: CGFloat) {
         guard var reading, reading.key == page, let timeline else { return }
         self.reading = nil
         guard let first = timeline.rows.first, first.entry < reading.first else { return }
@@ -469,8 +481,8 @@ struct SessionView: View {
             folds[timeline.fold(of: turn)] = true
         }
         if reading.entry == .row(reading.first) { reading.entry = .row(row.entry) }
-        guard !atBottom, !scrolling else { return }
-        reading.y -= scrollY
+        guard !atBottom else { return }
+        reading.y -= offset
         restoring = reading
     }
 
