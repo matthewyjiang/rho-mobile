@@ -134,7 +134,11 @@ struct SessionView: View {
         .onChange(of: store.history[key]) { _, phase in
             switch phase {
             case let .joined(page): finishPage(page)
-            case .failed, nil:
+            case .rewind:
+                folds = Folds()
+                reading = nil
+                restoring = nil
+            case .failed, .moved, nil:
                 reading = nil
                 restoring = nil
             case .loading: break
@@ -389,9 +393,12 @@ struct SessionView: View {
     private var historyButton: some View {
         let loading = store.history[key] == .loading
         let failed = store.history[key] == .failed
+        let moved = store.history[key] == .moved
+        let title = moved ? "History changed" : "Earlier messages"
+        let label = failed ? "Retry loading earlier messages" : title
         return Button(action: requestHistory) {
             ZStack {
-                Text("Earlier messages").opacity(loading || failed ? 0 : 1)
+                Text(title).opacity(loading || failed ? 0 : 1)
                 if loading { ProgressView() }
                 if failed { Text("Retry") }
             }
@@ -399,8 +406,8 @@ struct SessionView: View {
             .frame(maxWidth: .infinity, minHeight: Control.hitArea.points)
             .contentShape(.rect)
         }
-        .accessibilityLabel(loading ? "Loading earlier messages" : failed ? "Retry loading earlier messages" : "Earlier messages")
-        .disabled(loading || !connected || store.detached[key] != nil)
+        .accessibilityLabel(loading ? "Loading earlier messages" : label)
+        .disabled(loading || moved || !connected || store.detached[key] != nil)
     }
 
     private func marker(in timeline: SessionTimeline) -> TranscriptMarker.Target? {
@@ -417,7 +424,7 @@ struct SessionView: View {
     }
 
     private func requestHistory() {
-        guard connected, store.detached[key] == nil, store.history[key] != .loading,
+        guard connected, store.detached[key] == nil, store.history[key] != .loading, store.history[key] != .moved,
               let timeline, let page = timeline.earlier else { return }
         if let entry = marker(in: timeline), let first = timeline.rows.first {
             reading = Reading(key: page, entry: entry, y: markerY, first: first.entry)

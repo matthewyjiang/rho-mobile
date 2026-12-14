@@ -561,28 +561,9 @@ impl Client {
         let page = match result {
             Ok(page) => page,
             Err(rho_ui_core::HistoryError::Daemon(error)) => return Err(error.into()),
-            Err(rho_ui_core::HistoryError::Moved) => {
-                // A rewind invalidates this cursor. Like a lagged stream,
-                // resume from a fresh attach, unless one is already coming.
-                if !open.caught_up() {
-                    return Ok(());
-                }
-                let Some(how) = open.writer.follow() else {
-                    return Err(ClientError::NotAttached {
-                        session: session.to_owned(),
-                    });
-                };
-                let _ = open.session.reattach();
-                let generation = state.generation;
-                drop(state);
-                let shared = Arc::clone(&self.inner);
-                let id = session.to_owned();
-                self.inner.spawn(async move {
-                    link.reattach(&shared, &daemon, generation, &id, None, how)
-                        .await;
-                });
-                return Ok(());
-            }
+            // Like desktop, wait for the rewind's replay rather than racing
+            // a second attach against the one the session already owns.
+            Err(rho_ui_core::HistoryError::Moved) => return Err(ClientError::HistoryMoved),
         };
         if let Some(added) = open.session.prepend_history(page) {
             open.transcript.prepend(&open.session, added);
@@ -2156,8 +2137,10 @@ impl MachineLink {
             open.workspace = Some(attached.workspace().to_path_buf());
             let continuity = open.session.attached(attached);
             open.resume = Some(match continuity {
+                _ if open.resume == Some(Resume::Rewind) => Resume::Rewind,
+                Continuity::Replaced { kept: 0, .. } => Resume::Rewind,
                 Continuity::Kept if cursor.is_some() => Resume::Tail,
-                // A first attach, or one the daemon replayed whole.
+                // First attach or replay from the last saved entry.
                 Continuity::Kept | Continuity::Replaced { .. } => Resume::Reset,
             });
             open.transcript

@@ -48,7 +48,7 @@ final class Store {
     /// The timeline of each session a screen shows, once the client
     /// attached it.
     var timelines: [SessionKey: SessionTimeline]
-    enum History: Equatable { case loading, failed, joined(UInt64) }
+    enum History: Equatable { case loading, failed, moved, joined(UInt64), rewind(UUID) }
     private(set) var history: [SessionKey: History] = [:]
     #if DEBUG
     var mockHistory: ((UInt64) throws -> SessionTimeline)?
@@ -161,7 +161,7 @@ final class Store {
             // A `.tail` or a `.reset`, the whole timeline comes again.
             let key = SessionKey(machine: machine, id: session)
             guard watched.contains(key) else { return }
-            if resume == .reset {
+            if resume == .reset || resume == .rewind {
                 // Entries may have gone or moved while the app was away.
                 pictures.forgetEntries(in: key, from: 0)
             }
@@ -170,7 +170,7 @@ final class Store {
                 timelines[key] = timeline
                 return
             }
-            history[key] = nil
+            history[key] = resume == .rewind ? .rewind(UUID()) : nil
             timelines[key] = timeline
             detached[key] = nil
             // A reconnect attaches the session again; what a cut-off read
@@ -200,6 +200,7 @@ final class Store {
         case let .sessionDetached(machine, session, reason):
             let key = SessionKey(machine: machine, id: session)
             guard watched.contains(key) else { return }
+            history[key] = nil
             detached[key] = reason
         }
     }
@@ -304,8 +305,10 @@ final class Store {
                 #endif
                 // Only the ordered event stream installs a successful response.
                 try await client?.loadEarlier(machine: key.machine, session: key.id, key: page)
+            } catch ClientError.HistoryMoved {
+                if timelines[key]?.earlier == page, history[key] == .loading { history[key] = .moved }
             } catch {
-                if timelines[key]?.earlier == page { history[key] = .failed }
+                if timelines[key]?.earlier == page, history[key] == .loading { history[key] = .failed }
             }
         }
     }
