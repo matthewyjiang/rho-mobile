@@ -48,6 +48,11 @@ final class Store {
     /// The timeline of each session a screen shows, once the client
     /// attached it.
     var timelines: [SessionKey: SessionTimeline]
+    enum History: Equatable { case loading, failed, moved, joined(UInt64), rewind(UUID) }
+    private(set) var history: [SessionKey: History] = [:]
+    #if DEBUG
+    var mockHistory: ((UInt64) throws -> SessionTimeline)?
+    #endif
     /// Why a session a screen shows stopped being followed, until it is
     /// again.
     var detached: [SessionKey: DetachReason]
@@ -156,10 +161,16 @@ final class Store {
             // A `.tail` or a `.reset`, the whole timeline comes again.
             let key = SessionKey(machine: machine, id: session)
             guard watched.contains(key) else { return }
-            if resume == .reset {
+            if resume == .reset || resume == .rewind {
                 // Entries may have gone or moved while the app was away.
                 pictures.forgetEntries(in: key, from: 0)
             }
+            if resume == .earlier {
+                history[key] = timelines[key]?.earlier.map(History.joined)
+                timelines[key] = timeline
+                return
+            }
+            history[key] = resume == .rewind ? .rewind(UUID()) : nil
             timelines[key] = timeline
             detached[key] = nil
             // A reconnect attaches the session again; what a cut-off read
@@ -189,6 +200,7 @@ final class Store {
         case let .sessionDetached(machine, session, reason):
             let key = SessionKey(machine: machine, id: session)
             guard watched.contains(key) else { return }
+            history[key] = nil
             detached[key] = reason
         }
     }
@@ -279,11 +291,34 @@ final class Store {
         if agents[key] != read { agents[key] = read }
     }
 
+    func loadEarlier(_ key: SessionKey) {
+        guard let page = timelines[key]?.earlier, history[key] != .loading else { return }
+        history[key] = .loading
+        Task {
+            do {
+                #if DEBUG
+                if let mockHistory {
+                    timelines[key] = try mockHistory(page)
+                    history[key] = .joined(page)
+                    return
+                }
+                #endif
+                // Only the ordered event stream installs a successful response.
+                try await client?.loadEarlier(machine: key.machine, session: key.id, key: page)
+            } catch ClientError.HistoryMoved {
+                if timelines[key]?.earlier == page, history[key] == .loading { history[key] = .moved }
+            } catch {
+                if timelines[key]?.earlier == page, history[key] == .loading { history[key] = .failed }
+            }
+        }
+    }
+
     /// Stops following session `key`, which no screen shows any more.
     private func unwatch(_ key: SessionKey) {
         guard client != nil else { return }
         watched.remove(key)
         timelines[key] = nil
+        history[key] = nil
         agents[key] = nil
         detached[key] = nil
         pictures.forget(key)

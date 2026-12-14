@@ -517,6 +517,67 @@ impl Client {
         Ok(())
     }
 
+    /// Fetch one page for the window the reader saw. The updated timeline
+    /// arrives in order with live changes, never via the request's return.
+    /// A stale or already pending request does nothing.
+    ///
+    /// # Errors
+    ///
+    /// The machine or session is unavailable, or the daemon refused the page.
+    pub async fn load_earlier(
+        &self,
+        machine: &str,
+        session: &str,
+        key: u64,
+    ) -> Result<(), ClientError> {
+        let link = self.inner.machine(machine)?;
+        // Cancelling the future also releases its claim on this page.
+        let claim = Arc::new(());
+        let (daemon, through) = {
+            let mut state = link.state();
+            let daemon = state.daemon.clone().ok_or(ClientError::Closed)?;
+            let open = state.open(session)?;
+            if open.attached_on.is_none() || !open.caught_up() {
+                return Err(ClientError::Closed);
+            }
+            let Some(through) = open.session.earlier().cloned() else {
+                return Ok(());
+            };
+            if open.transcript.earlier() != Some(key) || open.loading.upgrade().is_some() {
+                return Ok(());
+            }
+            open.loading = Arc::downgrade(&claim);
+            (daemon, through)
+        };
+        let result = daemon.history(&SessionId::from(session), &through).await;
+        let mut state = link.state();
+        let Some((events, open)) = state.session(session) else {
+            return Ok(());
+        };
+        if open.attached_on.is_none() || !open.loading.ptr_eq(&Arc::downgrade(&claim)) {
+            return Ok(());
+        }
+        open.loading = Weak::new();
+        let page = match result {
+            Ok(page) => page,
+            Err(rho_ui_core::HistoryError::Daemon(error)) => return Err(error.into()),
+            // Like desktop, wait for the rewind's replay rather than racing
+            // a second attach against the one the session already owns.
+            Err(rho_ui_core::HistoryError::Moved) => return Err(ClientError::HistoryMoved),
+        };
+        if let Some(added) = open.session.prepend_history(page) {
+            open.transcript.prepend(&open.session, added);
+            open.shown_state = Some(open.transcript.state(&open.session));
+            events.send(ClientEvent::TimelineReplaced {
+                machine: machine.to_owned(),
+                session: session.to_owned(),
+                resume: Resume::Earlier,
+                timeline: open.timeline(),
+            });
+        }
+        Ok(())
+    }
+
     /// An attached session's timeline: its rows and turns as the events
     /// last told them, each row as its entries stand now, with its turn's
     /// state as last told and the requests open now. Until the first
@@ -755,7 +816,7 @@ impl Client {
                 let open = state.open(session)?;
                 return image::held(
                     open.transcript.entries(&open.session),
-                    entry,
+                    open.transcript.entry_index(entry).unwrap_or(u32::MAX),
                     index,
                     bytes,
                     hash,
@@ -2076,8 +2137,10 @@ impl MachineLink {
             open.workspace = Some(attached.workspace().to_path_buf());
             let continuity = open.session.attached(attached);
             open.resume = Some(match continuity {
+                _ if open.resume == Some(Resume::Rewind) => Resume::Rewind,
+                Continuity::Replaced { kept: 0, .. } => Resume::Rewind,
                 Continuity::Kept if cursor.is_some() => Resume::Tail,
-                // A first attach, or one the daemon replayed whole.
+                // First attach or replay from the last saved entry.
                 Continuity::Kept | Continuity::Replaced { .. } => Resume::Reset,
             });
             open.transcript
@@ -2296,6 +2359,8 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
     };
     let state = open.transcript.state(&open.session);
     if let Some(resume) = open.resume.take() {
+        open.loading = Weak::new();
+        open.transcript.replayed(&open.session);
         let composing = open.composing();
         let timeline = (open.transcript).whole(
             &open.session,
@@ -2387,6 +2452,7 @@ struct Open {
     session: Session,
     /// Its rows and turns.
     transcript: Transcript,
+    loading: Weak<()>,
     /// Where its events left off when the connection ended.
     cursor: Option<Cursor>,
     /// Set by an attach's answer until the replay caught up, which shows
@@ -2441,6 +2507,7 @@ impl Open {
             shown_composing: None,
             session: Session::new(SessionId::from(session)),
             transcript: Transcript::default(),
+            loading: Weak::new(),
             cursor: None,
             resume: None,
             shown_state: None,

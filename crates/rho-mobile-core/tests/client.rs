@@ -933,6 +933,185 @@ async fn run_a_turn(client: &Client, machine: &Machine1, session: &str) -> Sessi
     client.timeline("devbox", session).expect("attached")
 }
 
+fn assert_previous_rows(before: &SessionTimeline, after: &SessionTimeline) {
+    let offset = after.rows.len() - before.rows.len();
+    for (ix, (old, new)) in before.rows.iter().zip(&after.rows[offset..]).enumerate() {
+        // A page can start partway through a work run. Only its first
+        // row can gain steps, and every old step must still match exactly.
+        match (ix, old, new) {
+            (0, TimelineRow::Work(run), TimelineRow::Work(joined)) if joined.entry < run.entry => {
+                let added = byte(run.entry - joined.entry);
+                assert_eq!(
+                    &joined.steps[added..],
+                    run.steps,
+                    "the split run's original steps and IDs"
+                );
+            }
+            _ => assert_eq!(old, new, "row {ix}, added {offset} rows"),
+        }
+    }
+}
+
+fn questions(timeline: &SessionTimeline) -> Vec<&str> {
+    timeline
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TimelineRow::User { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn history_opens_at_the_newest_window() {
+    let machine = Machine1::start(Script {
+        replay_turns: 60,
+        ..Script::default()
+    });
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        let (_, opened) = replaced(&client, "old").await;
+        let shown = questions(&opened);
+        assert!((1..60).contains(&shown.len()));
+        assert_eq!(shown.last(), Some(&"Question 59: what does this do?"));
+        assert_eq!(
+            questions(&client.timeline("devbox", "old").expect("attached")),
+            shown
+        );
+        let mut timeline = opened;
+        let mut pages = 0;
+        while let Some(key) = timeline.earlier {
+            let before = questions(&timeline).len();
+            client
+                .load_earlier("devbox", "old", key)
+                .await
+                .expect("page");
+            let (resume, next) = replaced(&client, "old").await;
+            assert_eq!(resume, Resume::Earlier);
+            assert_previous_rows(&timeline, &next);
+            assert!(questions(&next).len() > before || next.earlier.is_none());
+            client
+                .load_earlier("devbox", "old", key)
+                .await
+                .expect("stale demand");
+            assert_eq!(client.timeline("devbox", "old").expect("attached"), next);
+            timeline = next;
+            pages += 1;
+        }
+        assert!(pages > 1);
+        let all: Vec<_> = (0..60)
+            .map(|n| format!("Question {n}: what does this do?"))
+            .collect();
+        assert_eq!(questions(&timeline), all);
+    });
+}
+
+#[test]
+fn history_retries_once_asked_and_keeps_live_updates() {
+    use rho_ui_core::fake_daemon::HistoryPages;
+    let machine = Machine1::start(Script {
+        replay_turns: 60,
+        ..Script::default()
+    });
+    let client = Arc::new(Client::new());
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        let (_, opened) = replaced(&client, "old").await;
+        let key = opened.earlier.expect("windowed");
+        machine.fake.history_pages(HistoryPages::Refused);
+        assert!(client.load_earlier("devbox", "old", key).await.is_err());
+        assert_eq!(opened, client.timeline("devbox", "old").expect("unchanged"));
+        machine.fake.history_pages(HistoryPages::Served);
+        machine.fake.hold(Answers::HistoryPages);
+        let loading = smol::spawn({
+            let client = Arc::clone(&client);
+            async move { client.load_earlier("devbox", "old", key).await }
+        });
+        until_fact("the page is held", || {
+            machine.fake.waiting(Answers::HistoryPages) == 1
+        })
+        .await;
+        client
+            .load_earlier("devbox", "old", key)
+            .await
+            .expect("duplicate demand");
+        machine.fake.deliver(&SessionId::from("old"), "Delivered.");
+        assert_eq!(idle_reply(&client, "old").await, "Delivered.");
+        let live = client.timeline("devbox", "old").expect("attached");
+        machine.fake.release(Answers::HistoryPages);
+        loading.await.expect("retry");
+        let (_, joined) = replaced(&client, "old").await;
+        assert_previous_rows(&live, &joined);
+        assert!(joined.rows.len() > live.rows.len());
+        assert_eq!(joined, client.timeline("devbox", "old").expect("attached"));
+    });
+}
+
+#[test]
+fn history_drops_an_in_flight_page_across_reconnect() {
+    let machine = Machine1::start(Script {
+        replay_turns: 60,
+        ..Script::default()
+    });
+    let client = Arc::new(Client::new());
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        let (_, opened) = replaced(&client, "old").await;
+        let key = opened.earlier.expect("windowed");
+        machine.fake.hold(Answers::HistoryPages);
+        let loading = smol::spawn({
+            let client = Arc::clone(&client);
+            async move { client.load_earlier("devbox", "old", key).await }
+        });
+        until_fact("the page is held", || {
+            machine.fake.waiting(Answers::HistoryPages) == 1
+        })
+        .await;
+        client.begin_suspend();
+        client.suspend().await;
+        machine.fake.release(Answers::HistoryPages);
+        client.resume_now();
+        connected(&client).await;
+        let (_, resumed) = replaced(&client, "old").await;
+        let _ = loading.await;
+        assert_eq!(resumed.rows, opened.rows);
+        let next = resumed.earlier.expect("still windowed");
+        assert_ne!(key, next);
+        client
+            .load_earlier("devbox", "old", key)
+            .await
+            .expect("stale demand");
+        assert_eq!(resumed, client.timeline("devbox", "old").expect("attached"));
+        client
+            .load_earlier("devbox", "old", next)
+            .await
+            .expect("fresh demand");
+        let (_, joined) = replaced(&client, "old").await;
+        assert!(joined.rows.len() > resumed.rows.len());
+        machine.fake.restart();
+        let (resume, restarted) = replaced(&client, "old").await;
+        assert_eq!(resume, Resume::Reset);
+        assert_eq!(
+            restarted.rows, joined.rows,
+            "replay after the last saved entry retains paged IDs"
+        );
+    });
+}
+
 /// A turn's time is the daemon's, so a client that didn't watch the turn,
 /// as one started after the app was quit, shows it as the session
 /// replays: the same, to the second the daemon's replay keeps.

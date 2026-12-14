@@ -312,9 +312,13 @@ uniffi::custom_type!(LocalNetwork, String, {
         .ok_or_else(|| uniffi::deps::anyhow::anyhow!("not a local network: {text}")),
 });
 
-/// What the daemon sent again when a session was attached again.
+/// Why the whole timeline was sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum Resume {
+    /// A fresh window replaced all previously shown entries.
+    Rewind,
+    /// A page of earlier entries joined the rows already shown.
+    Earlier,
     /// Only what came after the session's cursor: the timeline stands,
     /// and grows.
     Tail,
@@ -328,6 +332,9 @@ pub enum Resume {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 #[uniffi::export(Display)]
 pub enum ClientError {
+    /// A rewind removed the requested boundary. Wait for a fresh replay.
+    #[error("history changed")]
+    HistoryMoved,
     /// The machine's address isn't a bridge's.
     #[error("{message}")]
     InvalidAddress {

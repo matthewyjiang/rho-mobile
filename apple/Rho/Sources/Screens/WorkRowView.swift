@@ -11,6 +11,7 @@ struct WorkRowView: View {
     /// Whether it is the newest row of a running turn.
     let live: Bool
     @Binding var folds: Folds
+    let marker: TranscriptMarker
     @Environment(\.dynamicTypeSize) private var size
     @ScaledLayout private var layout
 
@@ -35,6 +36,7 @@ struct WorkRowView: View {
 
     private func step(_ step: WorkStep) -> some View {
         StepView(step: step, open: $folds[.step(step.entry)])
+            .background { marker.at(.step(step.entry)) }
     }
 
     /// How the worst call ended, if badly, else what the row mostly did.
