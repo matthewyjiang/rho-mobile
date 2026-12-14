@@ -1102,6 +1102,13 @@ fn history_drops_an_in_flight_page_across_reconnect() {
             .expect("fresh demand");
         let (_, joined) = replaced(&client, "old").await;
         assert!(joined.rows.len() > resumed.rows.len());
+        machine.fake.restart();
+        let (resume, restarted) = replaced(&client, "old").await;
+        assert_eq!(resume, Resume::Reset);
+        assert_eq!(
+            restarted.rows, joined.rows,
+            "replay after the last saved entry retains paged IDs"
+        );
     });
 }
 

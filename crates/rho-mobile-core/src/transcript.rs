@@ -68,14 +68,12 @@ impl Transcript {
         id.checked_sub(index(self.base))
     }
 
-    pub(crate) fn replayed(&mut self, session: &Session, resume: crate::Resume) {
+    pub(crate) fn replayed(&mut self, session: &Session) {
         self.page_key(session);
-        if resume == crate::Resume::Reset {
-            self.base = if self.earlier.is_some() {
-                1 << (u32::BITS - 1)
-            } else {
-                0
-            };
+        // A restarted daemon can replay from the last saved entry, keeping
+        // pages already loaded. Their numbers must not move on that reset.
+        if self.base == 0 && self.earlier.is_some() {
+            self.base = 1 << (u32::BITS - 1);
         }
     }
 

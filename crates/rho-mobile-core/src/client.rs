@@ -557,6 +557,7 @@ impl Client {
         if open.attached_on.is_none() || !open.loading.ptr_eq(&Arc::downgrade(&claim)) {
             return Ok(());
         }
+        open.loading = Weak::new();
         let page = result.map_err(|error| ClientError::Daemon {
             message: error.to_string(),
         })?;
@@ -2353,7 +2354,7 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
     let state = open.transcript.state(&open.session);
     if let Some(resume) = open.resume.take() {
         open.loading = Weak::new();
-        open.transcript.replayed(&open.session, resume);
+        open.transcript.replayed(&open.session);
         let composing = open.composing();
         let timeline = (open.transcript).whole(
             &open.session,
