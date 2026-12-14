@@ -28,6 +28,7 @@ struct SessionView: View {
         var entry: TranscriptMarker.Target
         var y: CGFloat
         let first: UInt32
+        var turnEnded = false
     }
     @State private var bottomVisible = false
     /// Whether the newest rows show, so rows that stream in keep them in
@@ -155,14 +156,21 @@ struct SessionView: View {
         .onScrollGeometryChange(for: Bool.self) { showsBottom($0) } action: { _, visible in
             bottomVisible = visible
             // A finished turn folds automatically and can reveal the end again.
-            if visible, !scrolling, reading == nil, restoring == nil, opensAtBottom || hasScrolled {
-                atBottom = true
+            if visible, !scrolling, reading == nil, opensAtBottom || hasScrolled {
+                if restoring == nil || restoring?.turnEnded == true {
+                    restoring = nil
+                    atBottom = true
+                }
             }
         }
         .onChange(of: running) { wasRunning, isRunning in
             guard wasRunning, !isRunning, restoring != nil, !scrolling else { return }
-            restoring = nil
-            if bottomVisible { atBottom = true }
+            if bottomVisible {
+                restoring = nil
+                atBottom = true
+            } else {
+                restoring?.turnEnded = true
+            }
         }
         .onScrollGeometryChange(for: CGFloat.self, of: \.contentInsets.bottom) { old, new in
             if new > old { followBottom() }
