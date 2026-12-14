@@ -941,7 +941,11 @@ fn assert_previous_rows(before: &SessionTimeline, after: &SessionTimeline) {
         match (ix, old, new) {
             (0, TimelineRow::Work(run), TimelineRow::Work(joined)) if joined.entry < run.entry => {
                 let added = byte(run.entry - joined.entry);
-                assert_eq!(&joined.steps[added..], run.steps);
+                assert_eq!(
+                    &joined.steps[added..],
+                    run.steps,
+                    "the split run's original steps and IDs"
+                );
             }
             _ => assert_eq!(old, new, "row {ix}, added {offset} rows"),
         }
