@@ -97,10 +97,22 @@ final class SessionUITests: XCTestCase {
         func scrollBack(from run: Int, until reached: () -> Bool) {
             let keyboard = app.keyboards.firstMatch
             let anchor = reply(run)
+            let nav = app.navigationBars.firstMatch
+            let bar = composerBar(app)
+            let draft = field.value as? String ?? ""
             while !reached() {
                 let y = anchor.frame.minY
                 let typing = keyboard.exists
-                app.scrollViews.firstMatch.swipeDown(velocity: .fast)
+                // The scroll view extends behind the keyboard. Recompute the
+                // visible strip on each drag as the keyboard slides away.
+                let inset = field.frame.height
+                let top = nav.frame.maxY + inset
+                let bottom = bar.frame.minY - inset
+                XCTAssertGreaterThan(bottom, top)
+                let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: top))
+                start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: bottom - top)),
+                            withVelocity: .fast, thenHoldForDuration: 0)
+                XCTAssertEqual(field.value as? String ?? "", draft, "scrolling must not type into the draft")
                 if anchor.frame.minY <= y, typing == keyboard.exists { break }
             }
         }
