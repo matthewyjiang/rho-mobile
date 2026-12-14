@@ -159,6 +159,11 @@ struct SessionView: View {
                 atBottom = true
             }
         }
+        .onChange(of: running) { wasRunning, isRunning in
+            guard wasRunning, !isRunning, restoring != nil, !scrolling else { return }
+            restoring = nil
+            if bottomVisible { atBottom = true }
+        }
         .onScrollGeometryChange(for: CGFloat.self, of: \.contentInsets.bottom) { old, new in
             if new > old { followBottom() }
         }
@@ -422,7 +427,7 @@ struct SessionView: View {
 
     private func marker(in timeline: SessionTimeline) -> TranscriptMarker.Target? {
         guard timeline.earlier != nil else { return nil }
-        for row in timeline.rows {
+        for (index, row) in timeline.rows.enumerated() {
             switch row {
             case .surface, .wake(_, _, true): continue
             case let .work(run) where run.steps.count == 1 || folds[.row(run.entry)]:
@@ -430,7 +435,7 @@ struct SessionView: View {
             case .work:
                 // A merged summary may wrap differently. Prefer the reply
                 // immediately below it when the steps aren't visible.
-                if let reply = timeline.rows.dropFirst().first, case .agent = reply {
+                if let reply = timeline.rows.dropFirst(index + 1).first, case .agent = reply {
                     return .row(reply.entry)
                 }
                 return .row(row.entry)
