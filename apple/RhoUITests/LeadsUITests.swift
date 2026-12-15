@@ -8,6 +8,32 @@ final class LeadsUITests: XCTestCase {
         executionTimeAllowance = 180
     }
 
+    func testPairedRelaunchWaitsForTheFirstList() {
+        withFakeMachine { fake in
+            fake.saveLead(id: "first", title: "First launch")
+            let app = launch(forgetting: true)
+            pair(app, fake.pairing(name: "devbox"))
+            pairingClosed(app)
+            let row = { (text: String) in
+                app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+            }
+            XCTAssertTrue(row("First launch").waitForExistence(timeout: wait))
+            app.terminate()
+            fake.saveLead(id: "next", title: "Saved while away")
+            fake.holdSessionLists()
+            defer { fake.releaseSessionLists() }
+            relaunch(app)
+            eventually("the first snapshot is held") { fake.sessionListsWaiting() }
+            let loading = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Loading sessions'")).firstMatch
+            XCTAssertTrue(loading.waitForExistence(timeout: wait))
+            XCTAssertFalse(app.staticTexts["No sessions"].exists)
+            XCTAssertFalse(row("Saved while away").exists)
+            fake.releaseSessionLists()
+            XCTAssertTrue(row("Saved while away").waitForExistence(timeout: wait))
+            XCTAssertTrue(loading.waitForNonExistence(timeout: wait))
+        }
+    }
+
     func testLeadActivityOpensTheOnlyRequester() {
         withFakeMachine { fake in
             fake.saveSession(id: "mine", title: "Tidy my notes")

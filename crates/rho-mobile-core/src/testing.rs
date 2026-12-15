@@ -67,6 +67,21 @@ impl FakeMachine {
         machine
     }
 
+    /// Holds the saved-session snapshot without holding the handshake.
+    pub fn hold_session_lists(&self) {
+        self.daemon.hold(Answers::SessionLists);
+    }
+
+    /// Whether the daemon has a snapshot waiting to be delivered.
+    pub fn session_lists_waiting(&self) -> bool {
+        self.daemon.waiting(Answers::SessionLists) > 0
+    }
+
+    /// Delivers held snapshots and resumes ordinary listing.
+    pub fn release_session_lists(&self) {
+        self.daemon.release(Answers::SessionLists);
+    }
+
     /// Holds page answers, but not live events.
     pub fn hold_history(&self) {
         self.daemon.hold(Answers::HistoryPages);

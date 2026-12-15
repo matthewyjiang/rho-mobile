@@ -52,8 +52,12 @@ struct SessionListView: View {
     private var problems: [(machine: String, line: MachineStateLine)] {
         listed.compactMap { machine in
             if !machine.state.isConnected { return (machine.id, MachineStateLine(machine: machine)) }
-            return store.staleLists[machine.id].map {
-                (machine.id, MachineStateLine(label: machine.label, line: "Can't refresh: \($0)", failed: true))
+            switch store.listStates[machine.id] {
+            case .current: return nil
+            case let .stale(message):
+                return (machine.id, MachineStateLine(label: machine.label, line: "Can't refresh: \(message)", failed: true))
+            case nil:
+                return (machine.id, MachineStateLine(label: machine.label, line: "Loading sessions", failed: false))
             }
         }
     }
@@ -115,6 +119,7 @@ struct SessionListView: View {
             let row = listing.row(ix)
             rowLink(row) { LineRowView(row: row, clock: store.clock, muted: false) }
                 .sessionMoves(row)
+                .disabled(!store.hasCurrentList(row.machine))
         case let .more(count, toggle):
             Button("Show \(count) more") { store.toggle(toggle) }
                 .frame(minHeight: Control.hitArea.points)
@@ -144,9 +149,11 @@ struct SessionListView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(!store.hasCurrentList(requester?.machine ?? row.machine))
             }
         }
         .sessionMoves(row)
+        .disabled(!store.hasCurrentList(row.machine))
     }
 
     /// `row`'s content, opening its session unless only a machine the app
@@ -205,10 +212,14 @@ struct SessionListView: View {
     }
 
     @ViewBuilder private var empty: some View {
-        if store.list.sections.isEmpty && !query.isEmpty {
-            ContentUnavailableView.search(text: query)
-        } else if store.list.sections.isEmpty && problems.isEmpty {
-            ContentUnavailableView("No sessions", systemImage: "bubble.left.and.bubble.right")
+        if store.list.sections.isEmpty && !listed.isEmpty && problems.isEmpty {
+            if !query.isEmpty {
+                ContentUnavailableView.search(text: query)
+            } else if let filter, let machine = store.machine(filter) {
+                ContentUnavailableView("No sessions on \(machine.label)", systemImage: "desktopcomputer")
+            } else {
+                ContentUnavailableView("No sessions", systemImage: "bubble.left.and.bubble.right")
+            }
         }
     }
 }

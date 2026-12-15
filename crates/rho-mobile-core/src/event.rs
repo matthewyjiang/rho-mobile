@@ -22,6 +22,11 @@ pub enum ClientEvent {
         /// Where its connection is now.
         state: ConnectionState,
     },
+    /// End of the events queued before an explicit [`crate::Client::remove`].
+    MachineRemoved {
+        /// The machine, whose ID may be paired again.
+        machine: String,
+    },
     /// The session list changed: every machine's, laid out as rho-ui's
     /// sidebar lays it out.
     SessionsChanged {
@@ -29,9 +34,9 @@ pub enum ClientEvent {
         list: SessionListing,
     },
     /// Whether a machine's sessions in the session list are as its daemon
-    /// has them: told when that changes. A read that failed keeps them as
-    /// last read. A machine added starts current, and one removed
-    /// while stale is told current.
+    /// has them. Sent after the first read on each connection (even if
+    /// empty or unchanged), then on changes. A failed read keeps the last
+    /// list. Changed rows precede the state that describes them.
     SessionListState {
         /// The machine.
         machine: String,

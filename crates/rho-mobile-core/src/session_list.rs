@@ -36,7 +36,7 @@ mod workspaces;
 
 use agents::agents;
 pub use agents::{AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart};
-pub(crate) use follow::{follow, Freshness, PullRequestList, Read};
+pub(crate) use follow::{follow, PullRequestList, Read};
 use listing::listing;
 pub use listing::{
     Heard, InboxActivity, ListFold, ListItem, ListLine, ListRow, ListSection, ListToggle, Mark,
@@ -84,12 +84,8 @@ impl Sessions {
         let Read {
             jobs,
             saved,
-            pull_requests,
             failed: _,
         } = read;
-        if let Some(pull_requests) = pull_requests {
-            self.read_pull_requests(&machine, pull_requests);
-        }
         let children = jobs
             .children
             .iter()
@@ -189,7 +185,7 @@ impl Sessions {
 
     /// Takes the pull requests `read` of `machine`'s sessions answered,
     /// each replacing what the machine said of that session, never merged.
-    fn read_pull_requests(&mut self, machine: &MachineId, read: PullRequestList) {
+    pub(crate) fn read_pull_requests(&mut self, machine: &MachineId, read: PullRequestList) {
         for (session, set) in read.sets {
             let key = SessionKey::new(machine.clone(), session);
             if self.pull_requests.get(&key) != Some(&set) {
