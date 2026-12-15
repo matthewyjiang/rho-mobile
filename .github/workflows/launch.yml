@@ -1,0 +1,286 @@
+name: Session list on launch and resume
+on:
+  push:
+    branches: [evidence/launch-8f26cbf]
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: >-
+      github.repository == 'matthewyjiang/rho-mobile' && github.actor == github.repository_owner &&
+      github.event.created && github.run_attempt == 1
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      CARGO_BUILD_JOBS: 8
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Verify the iOS 26.5 runtime and primary destination before building
+        run: |
+          xcodebuild -version
+          runtime=com.apple.CoreSimulator.SimRuntime.iOS-26-5
+          xcrun simctl list runtimes -j | python3 -c 'import json, sys
+          if not any(r["identifier"] == sys.argv[1] and r["isAvailable"] for r in json.load(sys.stdin)["runtimes"]):
+              sys.exit("iOS 26.5 runtime unavailable")' "$runtime"
+          primary=$(xcrun simctl create 'Evidence iPhone 17' com.apple.CoreSimulator.SimDeviceType.iPhone-17 "$runtime")
+          xcrun simctl list devices -j | python3 -c 'import json, sys
+          devices = json.load(sys.stdin)["devices"].get(sys.argv[1], [])
+          if not any(d["udid"] == sys.argv[2] and d["isAvailable"] for d in devices):
+              sys.exit("Created iPhone 17 unavailable on iOS 26.5")' "$runtime" "$primary"
+          echo "iPhone 17 on $runtime: $primary"
+          echo "PRIMARY=$primary" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          ref: 8f26cbfed171319875d83daae09ad2d468b4e5ba
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: rust
+          cache: false
+      - name: Verify combined source and stage the driver in a disposable copy
+        run: |
+          git show -s --format='%H %T'
+          [[ $(git rev-parse HEAD) == 8f26cbfed171319875d83daae09ad2d468b4e5ba ]]
+          [[ $(git rev-parse 'HEAD^{tree}') == 2a0e9063b3f75f8557e92e7f899aeb66f0f29dff ]]
+          mkdir "$RUNNER_TEMP/fixture"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/fixture"
+          cd "$RUNNER_TEMP/fixture"
+          python3 - <<'HOOKS'
+          from pathlib import Path
+          p = Path('crates/rho-mobile-core/src/testing.rs')
+          s = p.read_text()
+          block = '''    pub fn hold_session_lists(&self) {
+                  self.daemon.hold(Answers::SessionLists);
+              }
+
+              pub fn session_lists_waiting(&self) -> bool {
+                  self.daemon.waiting(Answers::SessionLists) > 0
+              }
+
+              pub fn release_session_lists(&self) {
+                  self.daemon.release(Answers::SessionLists);
+              }
+
+          '''
+          marker = '    /// Holds page answers'
+          if s.count(marker) != 1:
+              raise SystemExit('unexpected FakeMachine source')
+          p.write_text(s.replace(marker, block + marker))
+          HOOKS
+          scripts/build-xcframework.sh --test-support
+          cp -R apple "$RUNNER_TEMP/apple"
+          cat >> "$RUNNER_TEMP/apple/RhoUITests/Harness.swift" <<'SWIFT'
+
+          @MainActor
+          final class Capture: XCTestCase {
+              override func setUp() {
+                  continueAfterFailure = false
+                  executionTimeAllowance = 300
+              }
+
+              func testControl() { observe("control") }
+              func testHeld() { observe("held") }
+              func testResume() { observe("resume") }
+              func testMixed() { observe("mixed") }
+
+              private func observe(_ scenario: String) {
+                  let slow = FakeMachine.start()
+                  let fast = scenario == "mixed" ? FakeMachine.start() : nil
+                  defer {
+                      slow.releaseSessionLists()
+                      withExtendedLifetime(fast) {}
+                  }
+                  let app = launch(forgetting: true, textSize: .large)
+                  slow.saveLead(id: "known", title: "Amber notebook")
+                  pair(app, slow.pairing(name: "devbox"))
+                  pairingClosed(app)
+                  func row(_ title: String) -> XCUIElement {
+                      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+                  }
+                  let known = row("Amber notebook")
+                  let live = row("Violet garden")
+                  let other = row("Copper lantern")
+                  XCTAssertTrue(known.wait(for: \.isHittable, toEqual: true, timeout: wait))
+                  if let fast {
+                      app.buttons["Machines"].tap()
+                      app.navigationBars["Machines"].buttons["Pair"].tap()
+                      let field = app.textFields["Pairing code"]
+                      XCTAssertTrue(field.waitForExistence(timeout: wait))
+                      UIPasteboard.general.string = fast.pairing(name: "studio")
+                      let paste = app.buttons["Paste"]
+                      XCTAssertTrue(paste.wait(for: \.isHittable, toEqual: true, timeout: wait))
+                      paste.tap()
+                      let pairButton = app.navigationBars["Pair a machine"].buttons["Pair"]
+                      XCTAssertTrue(pairButton.wait(for: \.isEnabled, toEqual: true, timeout: wait))
+                      pairButton.tap()
+                      pairingClosed(app)
+                      XCTAssertTrue(app.staticTexts["studio"].waitForExistence(timeout: wait))
+                      app.navigationBars["Machines"].buttons.firstMatch.tap()
+                      XCTAssertTrue(known.wait(for: \.isHittable, toEqual: true, timeout: wait))
+                  }
+                  UIPasteboard.general.items = []
+                  let resume = scenario == "resume"
+                  let delayed = scenario != "control"
+                  if resume {
+                      XCUIDevice.shared.press(.home)
+                      eventually("in background") { app.state == .runningBackground || app.state == .runningBackgroundSuspended }
+                  } else {
+                      app.terminate()
+                      XCTAssertTrue(app.wait(for: .notRunning, timeout: wait))
+                      app.launchArguments = ["-UIPreferredContentSizeCategoryName", UIContentSizeCategory.large.rawValue]
+                  }
+                  if delayed { slow.holdSessionLists() }
+                  slow.saveLead(id: "live", title: "Violet garden")
+                  fast?.saveLead(id: "fast", title: "Copper lantern")
+                  XCTAssertFalse(slow.sessionListsWaiting())
+                  func event(_ name: String) {
+                      XCTContext.runActivity(named: "List-\(scenario)-\(name)") { _ in }
+                  }
+                  event("open")
+                  if resume { app.activate() } else { app.launch() }
+                  event("foreground")
+                  let heldAtReturn = slow.sessionListsWaiting()
+                  if heldAtReturn { event("held") }
+                  func shot(_ phase: String) {
+                      event("\(phase)-start")
+                      let screen = app.screenshot()
+                      event("\(phase)-captured")
+                      XCTAssertTrue(app.state == .runningForeground && app.navigationBars["Sessions"].exists)
+                      XCTAssertFalse(app.textFields["Pairing code"].exists)
+                      let name = "\(scenario)-\(phase)"
+                      let frame = XCTAttachment(data: screen.pngRepresentation, uniformTypeIdentifier: "public.png")
+                      frame.name = "rho-\(name).png"
+                      frame.lifetime = .keepAlways
+                      add(frame)
+                      let saved = known.isHittable
+                      if saved { event("known") }
+                      let fresh = live.isHittable
+                      if fresh { event("live") }
+                      let independent = fast != nil && other.isHittable
+                      if independent { event("fast") }
+                      let empty = app.staticTexts["No sessions"].exists
+                      if empty { event("empty") }
+                      let receipt = XCTAttachment(string: "known=\(saved) live=\(fresh) fast=\(independent) empty=\(empty)")
+                      receipt.name = "ax-\(name).txt"
+                      receipt.lifetime = .keepAlways
+                      add(receipt)
+                  }
+                  shot("first")
+                  if delayed {
+                      eventually("list request held") { slow.sessionListsWaiting() }
+                      if !heldAtReturn { event("held") }
+                      if fast != nil && other.wait(for: \.isHittable, toEqual: true, timeout: wait) { event("fast") }
+                      shot("waiting")
+                      XCTAssertTrue(slow.sessionListsWaiting())
+                      XCTAssertFalse(live.exists)
+                      event("release")
+                      slow.releaseSessionLists()
+                  }
+                  let shown = live.wait(for: \.isHittable, toEqual: true, timeout: wait)
+                  if shown { event("live") }
+                  if fast != nil && other.wait(for: \.isHittable, toEqual: true, timeout: wait) { event("fast") }
+                  shot("fresh")
+                  XCTAssertTrue(shown && known.isHittable && live.isHittable)
+                  if fast != nil { XCTAssertTrue(other.isHittable) }
+              }
+          }
+          SWIFT
+      - name: Build for the verified Simulator
+        run: |
+          xcodebuild build-for-testing -project "$RUNNER_TEMP/apple/Rho.xcodeproj" -scheme Rho -configuration Debug \
+            -jobs 8 -destination "platform=iOS Simulator,id=$PRIMARY" -derivedDataPath "$RUNNER_TEMP/build" \
+            -onlyUsePackageVersionsFromResolvedFile | xcbeautify
+      - name: Run the focused tests and collect their named screenshots
+        run: |
+          cat > "$RUNNER_TEMP/take" <<'BASH'
+          set -euo pipefail
+          model=$1
+          build=$RUNNER_TEMP/build
+          device=$PRIMARY
+          appearance=dark
+          tests=(-only-testing:RhoUITests/Capture)
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance "$appearance"
+          xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 --dataNetwork wifi
+          products=$build/Build/Products/Debug-iphonesimulator
+          runner=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$products/RhoUITests-Runner.app/Info.plist")
+          xcrun simctl spawn "$device" defaults write "$runner" XCUIApplicationStateTimeout -float 180
+          result=$RUNNER_TEMP/$model.xcresult
+          rc=0
+          xcodebuild test-without-building -project "$RUNNER_TEMP/apple/Rho.xcodeproj" -scheme Rho -configuration Debug \
+            -jobs 8 -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$build" \
+            -parallel-testing-enabled NO -test-timeouts-enabled YES -resultBundlePath "$result" \
+            "${tests[@]}" > "$RUNNER_TEMP/launch-test.log" 2>&1 || rc=$?
+          xcrun simctl shutdown "$device" || echo "::warning::Simulator did not shut down"
+          xcrun xcresulttool get log --type console --path "$result" > "$RUNNER_TEMP/console.log" 2>/dev/null || true
+          grep -hEo 't = +[0-9]+[.][0-9]+s +List-(held|mixed|resume|control)-(open|foreground|held|release|known|live|fast|empty|(first|waiting|fresh)-(start|captured))' "$RUNNER_TEMP/launch-test.log" "$RUNNER_TEMP/console.log" || echo '::warning::No native XCTest activity timeline'
+          exported=$RUNNER_TEMP/$model-exported
+          xcrun xcresulttool export attachments --path "$result" --output-path "$exported" > "$RUNNER_TEMP/launch-export.log" 2>&1 || rc=$?
+          python3 - "$exported" "$RUNNER_TEMP/shots/$model" <<'PYTHON'
+          import json, re, sys
+          from pathlib import Path
+          source, dest = map(Path, sys.argv[1:3])
+          dest.mkdir(parents=True)
+          expected = {case+'-'+phase for case in ('control','held','resume','mixed')
+                      for phase in ('first','waiting','fresh') if (case,phase) != ('control','waiting')}
+          uuid = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+          failed = False
+          axes = set()
+          for test in json.loads((source/'manifest.json').read_text()):
+              for entry in test['attachments']:
+                  name = entry.get('suggestedHumanReadableName') or ''
+                  if not name.startswith(('rho-', 'ax-')):
+                      continue
+                  try:
+                      tag, state = name.split('-', 1)
+                      ext = 'png' if tag == 'rho' else 'txt'
+                      state = re.sub(rf'(_[0-9]+_{uuid})?\.{ext}$', '', state)
+                      file = entry['exportedFileName']
+                      if state not in expected or not re.fullmatch(uuid + r'\.' + ext, file) or (source/file).is_symlink():
+                          raise ValueError('unexpected attachment')
+                      if tag == 'ax':
+                          receipt = (source/file).read_text().strip()
+                          keys = 'known live fast empty'.split()
+                          if not re.fullmatch(' '.join(k+'=(true|false)' for k in keys), receipt):
+                              raise ValueError('malformed receipt')
+                          print('AX state:', state, receipt)
+                          if state == 'mixed-waiting' and ' fast=false ' in receipt:
+                              print('Fast row not observed while held')
+                          axes.add(state)
+                          continue
+                      data = (source/file).read_bytes()
+                      if not data.startswith(b'\x89PNG\r\n\x1a\n') or not data.endswith(b'IEND\xaeB`\x82'):
+                          raise ValueError('invalid PNG')
+                      with (dest/(state+'.png')).open('xb') as output:
+                          output.write(data)
+                  except (KeyError, OSError, ValueError, TypeError):
+                      print('::error::Invalid launch evidence')
+                      failed = True
+          for state in expected:
+              if not (dest/(state+'.png')).exists() or state not in axes:
+                  print(f'::error::Missing PNG or receipt for {state}')
+                  failed = True
+          if failed:
+              raise SystemExit('Incomplete capture')
+          PYTHON
+          exit "$rc"
+          BASH
+      - name: Capture iPhone17
+        id: capture-iPhone17
+        continue-on-error: true
+        run: bash "$RUNNER_TEMP/take" iPhone17
+      - uses: actions/upload-artifact@v7
+        id: upload-iPhone17
+        continue-on-error: true
+        with:
+          name: launch-8f26cbfed171319875d83daae09ad2d468b4e5ba-ios26.5-iPhone17
+          path: ${{ runner.temp }}/shots/iPhone17/*.png
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - name: Report incomplete captures
+        if: contains(steps.*.outcome, 'failure')
+        run: exit 1
