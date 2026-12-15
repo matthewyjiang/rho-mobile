@@ -2522,6 +2522,22 @@ fn a_session_started_from_another_machine_folds_under_its_starter() {
         })
         .await;
         let step = family_move(&list).expect("a move of the family");
+        client.begin_suspend();
+        client.suspend().await;
+        mac.fake.hold(Answers::SessionLists);
+        client.resume_now();
+        current_list(&client, "devbox").await;
+        until_fact("worker list held", || {
+            mac.fake.waiting(Answers::SessionLists) > 0
+        })
+        .await;
+        let before = workstation.fake.mark("s1");
+        assert!(matches!(client.move_session("devbox", "s1", step).await,
+            Err(ClientError::NotConnected { machine }) if machine == "mac"));
+        assert_eq!(workstation.fake.mark("s1"), before);
+        assert_eq!(family_move(&client.sessions()), Some(step));
+        mac.fake.release(Answers::SessionLists);
+        current_list(&client, "mac").await;
         client
             .move_session("devbox", "s1", step)
             .await

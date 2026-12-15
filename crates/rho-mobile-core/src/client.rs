@@ -323,36 +323,35 @@ impl Client {
         // suspend can't fall between one family's marks.
         let writes = {
             let mut machines = lock(&self.inner.machines);
-            let mut available = HashMap::new();
-            for (id, entry) in &machines.entries {
-                if entry.list_state == Some(ListState::Current) {
-                    if let Ok((daemon, write)) = entry.link.daemon_for_write(id) {
-                        available.insert(id.clone(), (Arc::clone(&entry.link), daemon, write));
-                    }
-                }
-            }
-            if !machines.entries.contains_key(machine) {
-                return Err(ClientError::UnknownMachine {
-                    machine: machine.to_owned(),
-                });
-            }
-            if !available.contains_key(machine) {
+            let starter =
+                machines
+                    .entries
+                    .get(machine)
+                    .ok_or_else(|| ClientError::UnknownMachine {
+                        machine: machine.to_owned(),
+                    })?;
+            if starter.list_state != Some(ListState::Current) {
                 return Err(ClientError::NotConnected {
                     machine: machine.to_owned(),
                 });
             }
-            let marks = machines.sessions.mark(machine, session, to, |machine| {
-                available.contains_key(machine)
-            });
+            let mut writes = Vec::new();
+            for (id, marks) in machines.sessions.marks(machine, session, to) {
+                let entry = machines
+                    .entries
+                    .get(&id)
+                    .filter(|entry| entry.list_state == Some(ListState::Current))
+                    .ok_or_else(|| ClientError::NotConnected {
+                        machine: id.clone(),
+                    })?;
+                let (daemon, write) = entry.link.daemon_for_write(&id)?;
+                writes.push((Arc::clone(&entry.link), daemon, write, marks));
+            }
+            for (link, _, _, marks) in &writes {
+                machines.sessions.show_marks(&link.id, marks);
+            }
             machines.emit_list();
-            marks
-                .into_iter()
-                .filter_map(|(machine, marks)| {
-                    available
-                        .remove(&machine)
-                        .map(|(link, daemon, write)| (link, daemon, write, marks))
-                })
-                .collect::<Vec<_>>()
+            writes
         };
         let mut marked = Ok(());
         for (link, daemon, write, marks) in writes {

@@ -59,7 +59,7 @@ pub(crate) async fn follow(
             }
             let ids = latest.borrow_and_update().clone();
             if let Some(list) = reads.read(daemon, &ids, pull_request_events).await {
-                if !latest.has_changed().unwrap_or(true) {
+                if *latest.borrow() == ids {
                     enrich(list);
                 }
             }
