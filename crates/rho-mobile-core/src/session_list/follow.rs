@@ -167,16 +167,7 @@ async fn read(
     sessions: &watch::Sender<Vec<SessionId>>,
 ) -> Result<(Read, Option<DaemonError>), DaemonError> {
     let mut failed = None;
-    // A pushed feed already has the job snapshot. Only background work
-    // remains, independent of the saved list. A polled feed must read
-    // jobs first so a turn ending meanwhile cannot fall between lists.
-    let (refresh, prefetched) = if working.is_none() && feed.is_pushed() {
-        let (refresh, saved) = tokio::join!(feed.refresh(), daemon.list_sessions());
-        (refresh, Some(saved))
-    } else {
-        (feed.refresh().await, None)
-    };
-    if let Err(error) = refresh {
+    if let Err(error) = feed.refresh().await {
         if matches!(error, DaemonError::Closed) {
             return Err(error);
         }
@@ -188,11 +179,7 @@ async fn read(
         .collect();
     let mut saved = None;
     if working.as_ref() != Some(&now) {
-        let answer = match prefetched {
-            Some(answer) => answer,
-            None => daemon.list_sessions().await,
-        };
-        match answer {
+        match daemon.list_sessions().await {
             Ok(listed) => {
                 *working = Some(now.clone());
                 *saved_sessions = listed

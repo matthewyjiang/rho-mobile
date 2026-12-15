@@ -4493,7 +4493,7 @@ fn a_held_snapshot_does_not_hold_other_machines_or_certify_old_rows() {
         })
         .await;
         let list = client.sessions();
-        assert!(!list.rows.is_empty());
+        assert!(list.rows.iter().any(|row| row.id == "s1"));
         assert!(list.rows.iter().all(|row| row.machine == "fast"));
         slow.fake.release(Answers::SessionLists);
         current_list(&client, "devbox").await;
@@ -4544,11 +4544,11 @@ fn a_replacement_does_not_inherit_a_queued_snapshot_or_its_readiness() {
             new.fake.waiting(Answers::SessionLists) > 0
         })
         .await;
-        assert!(client.sessions().rows.is_empty());
+        assert_eq!(client.sessions().rows, []);
         client.search("nothing matches this query");
         new.fake.release(Answers::SessionLists);
         current_list(&client, "devbox").await;
-        assert!(client.sessions().sections.is_empty());
+        assert_eq!(client.sessions().sections, []);
         client.search("");
         let list = client.sessions();
         assert!(list.rows.iter().any(|row| row.id == "s1"));
