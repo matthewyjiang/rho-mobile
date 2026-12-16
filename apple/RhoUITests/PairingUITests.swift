@@ -57,7 +57,9 @@ final class PairingUITests: XCTestCase {
             app.navigationBars["Machines"].buttons.element(boundBy: 0).tap()
             XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: wait))
             app.navigationBars["Settings"].buttons.element(boundBy: 0).tap()
-            XCTAssertTrue(app.navigationBars["Sessions"].waitForExistence(timeout: wait))
+            let bar = app.navigationBars.firstMatch
+            XCTAssertTrue(bar.buttons["Settings"].wait(for: \.isHittable, toEqual: true, timeout: wait))
+            XCTAssertTrue(bar.buttons["Machines"].isHittable)
             pair(app, fake.pairingCode(name: "devbox"))
             pairingClosed(app)
             openSettings(app)

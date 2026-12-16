@@ -99,11 +99,13 @@ final class LeadsUITests: XCTestCase {
         XCTAssertTrue(header.waitForExistence(timeout: wait), "the Leads header: \(app.debugDescription)")
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.exists, "the search field")
-        let title = app.navigationBars["Sessions"]
+        let bar = app.navigationBars.firstMatch
+        XCTAssertTrue(bar.buttons["Settings"].isHittable, "the home toolbar")
+        XCTAssertTrue(bar.buttons["Machines"].isHittable, "direct access to Machines")
         XCTAssertTrue(header.isHittable, "the header takes a tap")
         XCTAssertLessThan(search.frame.maxY, header.frame.midY, "the search field sits over the list: \(search.frame)")
         XCTAssertGreaterThanOrEqual(
-            header.frame.minY, max(search.frame.maxY, title.frame.maxY),
+            header.frame.minY, max(search.frame.maxY, bar.frame.maxY),
             "the header lies below the search field: \(header.frame) under \(search.frame)"
         )
         let lead = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Coordinating the next rho-ui and rho releases")).firstMatch
