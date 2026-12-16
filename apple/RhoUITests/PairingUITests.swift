@@ -11,6 +11,70 @@ final class PairingUITests: XCTestCase {
         executionTimeAllowance = 180
     }
 
+    func testSettingsAppearancePersistsButMockupsFollowSystem() {
+        let app = launch(forgetting: true)
+        openSettings(app)
+        expectSelection(app, "System")
+        app.buttons["Light"].tap()
+        expectSelection(app, "Light")
+        app.buttons["Dark"].tap()
+        expectSelection(app, "Dark")
+
+        let fixture = launch(forgetting: false, mockup: "13-settings-offline")
+        expectSelection(fixture, "System")
+        XCTAssertEqual(fixture.buttons["Machines"].value as? String, "0 of 2 connected")
+
+        relaunch(app)
+        openSettings(app)
+        expectSelection(app, "Dark")
+        app.buttons["System"].tap()
+        expectSelection(app, "System")
+        relaunch(app)
+        openSettings(app)
+        expectSelection(app, "System")
+    }
+
+    func testSettingsMachinesAndPairReturnThroughOneStack() {
+        withFakeMachine { fake in
+            let app = launch(forgetting: true)
+            openSettings(app)
+            let machines = app.buttons["Machines"]
+            XCTAssertEqual(machines.value as? String, "None paired")
+            machines.tap()
+            let pairFirst = app.buttons["Pair a machine"]
+            XCTAssertTrue(pairFirst.wait(for: \.isHittable, toEqual: true, timeout: wait))
+            pairFirst.tap()
+            let cancel = app.navigationBars["Pair a machine"].buttons["Cancel"]
+            XCTAssertTrue(cancel.waitForExistence(timeout: wait))
+            cancel.tap()
+            pairingClosed(app)
+            app.navigationBars["Machines"].buttons.element(boundBy: 0).tap()
+            XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: wait))
+            app.navigationBars["Settings"].buttons.element(boundBy: 0).tap()
+            XCTAssertTrue(app.navigationBars["Sessions"].waitForExistence(timeout: wait))
+            pair(app, fake.pairingCode(name: "devbox"))
+            pairingClosed(app)
+            openSettings(app)
+            eventually("Settings reflects the connected machine") { machines.value as? String == "1 of 1 connected" }
+            machines.tap()
+            XCTAssertTrue(app.staticTexts["devbox"].waitForExistence(timeout: wait))
+        }
+    }
+
+    private func openSettings(_ app: XCUIApplication) {
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        settings.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: wait))
+    }
+
+    private func expectSelection(_ app: XCUIApplication, _ choice: String) {
+        XCTAssertTrue(app.buttons[choice].wait(for: \.isSelected, toEqual: true, timeout: wait))
+        for other in ["System", "Light", "Dark"] where other != choice {
+            XCTAssertFalse(app.buttons[other].isSelected)
+        }
+    }
+
     /// A one-time code pairs this device, and the machine connects; after a
     /// relaunch it connects again with the token from the Keychain; Remove
     /// forgets it, for good.

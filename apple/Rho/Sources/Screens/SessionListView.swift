@@ -197,8 +197,14 @@ struct SessionListView: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) { InboxMark() }
-            .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .topBarLeading) {
+            Button { open(.settings) } label: {
+                InboxMark()
+                    .contentShape(.rect)
+            }
+            .accessibilityLabel("Settings")
+        }
+        .sharedBackgroundVisibility(.hidden)
         if store.machines.count > 1 {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {

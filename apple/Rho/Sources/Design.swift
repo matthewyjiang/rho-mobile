@@ -445,6 +445,7 @@ enum SystemMockupLayout {
 struct InboxMark: View {
     @Environment(\.colorSchemeContrast) private var contrast
     private static let side = LayoutLength(34, scalesWithText: false)
+    private static let gear = LayoutLength(16, scalesWithText: false)
 
     var body: some View {
         Canvas { context, size in
@@ -466,6 +467,15 @@ struct InboxMark: View {
             colors: [Color(light: 0xFFEEDD, dark: 0x3A2C34), Color(light: 0xFFD9C2, dark: 0x1F1820)],
             startPoint: .top, endPoint: .bottom
         ), in: Circle())
+        .frame(width: Control.hitArea.points, height: Control.hitArea.points)
+        .overlay(alignment: .bottomTrailing) {
+            Image(systemName: "gearshape.fill")
+                .resizable()
+                .scaledToFit()
+                .frame(width: Self.gear.points, height: Self.gear.points)
+                .foregroundStyle(.primary)
+                .background(.background, in: Circle())
+        }
         .accessibilityHidden(true)
     }
 }

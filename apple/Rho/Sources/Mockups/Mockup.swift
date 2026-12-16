@@ -22,7 +22,7 @@ struct Mockup: Identifiable {
     }
 
     static let all: [Mockup] = pair + machines + list + session + approval + questions + devices + notification + connection
-        + agents + start + pictures + markdown + tables
+        + agents + start + pictures + markdown + tables + settings
 
     static func named(_ name: String) -> Mockup? { all.first { $0.id == name } }
 
@@ -75,6 +75,11 @@ struct Mockup: Identifiable {
 
     // MARK: 3. Session list
 
+    static let offline: @MainActor (Store) -> Void = { store in
+        store.machines[0].state = .reconnecting
+        store.machines[1].state = .failed(failure: .failed("Network is unreachable (os error 51)"))
+    }
+
     static let list = [
         Mockup(id: "03-list"),
         // The leads' cards folded under their header, which says what waits.
@@ -95,14 +100,17 @@ struct Mockup: Identifiable {
         },
         Mockup(id: "03-list-empty") { $0.list = .empty },
         Mockup(id: "03-list-no-machines", change: nothingPaired),
-        Mockup(id: "03-list-offline") { store in
-            store.machines[0].state = .reconnecting
-            store.machines[1].state = .failed(failure: .failed("Network is unreachable (os error 51)"))
-        },
+        Mockup(id: "03-list-offline", change: offline),
         // A move the daemon refused, over the list the row went back to.
         Mockup(id: "03-list-move-refused") { $0.moveProblem = "this machine's rho is from before session marks" },
         // The devbox's list didn't read: its rows stand as last read.
         Mockup(id: "03-list-stale") { $0.listStates[Fixtures.devbox] = .stale(message: "the daemon didn't answer in time") },
+    ]
+
+    static let settings = [
+        Mockup(id: "13-settings", path: [.settings]),
+        Mockup(id: "13-settings-offline", path: [.settings], change: offline),
+        Mockup(id: "13-settings-unpaired", path: [.settings], change: nothingPaired),
     ]
 
     // MARK: 4. Session
@@ -504,6 +512,7 @@ enum SystemScreen {
 struct MockupHost: View {
     let mockup: Mockup
     @State private var store: Store
+    @State private var appearance = AppAppearance.system
 
     init(mockup: Mockup) {
         self.mockup = mockup
@@ -517,12 +526,13 @@ struct MockupHost: View {
         case .lockScreenSealed: LockScreenMockup(content: NotificationContent(opened: false))
         case .banner: BannerMockup()
         case nil:
-            AppRoot(path: mockup.path, seed: mockup.seed)
+            AppRoot(appearance: $appearance, path: mockup.path, seed: mockup.seed)
                 .environment(store)
         }
     }
 }
 
+#Preview("Settings") { MockupHost(mockup: .named("13-settings")!) }
 #Preview("Session list") { MockupHost(mockup: .named("03-list")!) }
 #Preview("Offline") { MockupHost(mockup: .named("03-list-offline")!) }
 #Preview("Session streaming") { MockupHost(mockup: .named("04-session-streaming")!) }

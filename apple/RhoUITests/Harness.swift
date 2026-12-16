@@ -35,6 +35,7 @@ extension XCTestCase {
     func launch(forgetting: Bool, textSize: UIContentSizeCategory? = nil, mockup: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         terminateBeforeLaunching(app)
+        app.launchEnvironment["RHO_UI_TEST"] = "1"
         app.launchArguments = forgetting ? ["-forget-machines", "YES"] : []
         if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize.rawValue] }
         if let mockup { app.launchArguments += ["-mockup", mockup] }
