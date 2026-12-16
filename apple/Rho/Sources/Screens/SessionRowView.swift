@@ -69,18 +69,10 @@ struct SessionRowView: View {
         }
     }
 
-    @ViewBuilder private var status: some View {
-        if let mark = row.status, mark.kind == .needsYou {
-            HStack(spacing: layout[Space.part]) {
-                if row.pinned { Image(systemName: "pin").accessibilityLabel("Pinned") }
-                if let progress = mark.progress { Text(progress) }
-                Label(mark.word, systemImage: mark.kind.symbol)
-            }
-            .fontWeight(.semibold)
-            .foregroundStyle(Color.inboxAttention)
-        } else {
-            RowStatus(row: row, clock: clock)
-        }
+    private var status: some View {
+        let urgent = row.status?.kind == .needsYou
+        return RowStatus(row: row, clock: clock, markColor: urgent ? .inboxAttention : nil)
+            .fontWeight(urgent ? .semibold : nil)
     }
 }
 
@@ -129,6 +121,7 @@ struct LineRowView: View {
 struct RowStatus: View {
     let row: ListRow
     let clock: Date?
+    var markColor: Color? = nil
     @ScaledLayout private var layout
 
     var body: some View {
@@ -139,7 +132,7 @@ struct RowStatus: View {
                     .accessibilityLabel("Pinned")
             }
             if let status = row.status {
-                MarkLabel(mark: status)
+                MarkLabel(mark: status, color: markColor)
             } else {
                 TimelineView(.everyMinute) { context in
                     let now = Int64((clock ?? context.date).timeIntervalSince1970)
@@ -163,6 +156,7 @@ struct RowStatus: View {
 /// before it, muted, as rho-ui draws a rollup.
 struct MarkLabel: View {
     let mark: Mark
+    var color: Color? = nil
     @ScaledLayout private var layout
 
     var body: some View {
@@ -175,7 +169,7 @@ struct MarkLabel: View {
             }
             Label(mark.word, systemImage: mark.kind.symbol)
                 .labelStyle(.titleAndIcon)
-                .foregroundStyle(mark.kind.color)
+                .foregroundStyle(color ?? mark.kind.color)
         }
     }
 }

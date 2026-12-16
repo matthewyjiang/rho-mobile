@@ -79,6 +79,9 @@ struct Mockup: Identifiable {
         Mockup(id: "03-list"),
         // The leads' cards folded under their header, which says what waits.
         Mockup(id: "03-list-leads-folded") { $0.list = Fixtures.list(.init(leadsFolded: true)) },
+        Mockup(id: "03-list-leads-tallies") {
+            $0.list = Fixtures.list(.init(leadsFolded: true, releaseDone: true))
+        },
         // The Snoozed and Settled shelves opened, the settled one paged, on
         // a quiet day.
         Mockup(id: "03-list-shelves") { $0.list = Fixtures.list(.init(shelvesOpen: true, quiet: true)) },
