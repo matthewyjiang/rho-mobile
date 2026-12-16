@@ -56,6 +56,17 @@ final class LeadsUITests: XCTestCase {
             XCTAssertTrue(row("Tidy my notes").exists)
             XCTAssertFalse(row("Wire the list").exists)
             XCTAssertFalse(row("Worker one").exists)
+            let header = app.buttons["leads-header"]
+            header.tap()
+            eventually("the folded header keeps the request count") {
+                header.value as? String == "Folded" && header.label.contains("1 needs you")
+            }
+            XCTAssertFalse(row("Ship the phone").exists)
+            header.tap()
+            eventually("the request is actionable again") {
+                header.value as? String == "Open" && activity.exists && activity.isHittable
+            }
+            XCTAssertGreaterThanOrEqual(activity.frame.height, 44)
             activity.tap()
             XCTAssertTrue(app.navigationBars["Worker one"].waitForExistence(timeout: wait))
             eventually("the requester is followed") { fake.followers(session: "w1") == 1 }
