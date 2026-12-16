@@ -19,8 +19,6 @@ struct SessionListView: View {
         Group {
             if store.machines.isEmpty {
                 PairFirst(pairing: $pairing)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(Color.rhoBlue)
             } else {
                 list
                     .overlay { empty }
@@ -31,7 +29,7 @@ struct SessionListView: View {
         // first machine paired, it went to the foot of the screen instead.
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
         .navigationTitle("Sessions")
-        .toolbarTitleDisplayMode(.inlineLarge)
+        .navigationBarTitleDisplayMode(.large)
         .onChange(of: query, initial: true) { store.search(query) }
         .onChange(of: filter, initial: true) { store.filter(machine: filter) }
         // The filter is the list's to keep: a machine removed lets it go.
