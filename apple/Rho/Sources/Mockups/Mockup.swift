@@ -86,6 +86,10 @@ struct Mockup: Identifiable {
         Mockup(id: "03-list-filtered", seed: Seed(machineFilter: Fixtures.workstation)) {
             $0.list = Fixtures.list(.init(only: Fixtures.workstation))
         },
+        Mockup(id: "03-list-loading") { store in
+            store.list = .empty
+            store.listStates = [:]
+        },
         Mockup(id: "03-list-empty") { $0.list = .empty },
         Mockup(id: "03-list-no-machines", change: nothingPaired),
         Mockup(id: "03-list-offline") { store in
@@ -95,7 +99,7 @@ struct Mockup: Identifiable {
         // A move the daemon refused, over the list the row went back to.
         Mockup(id: "03-list-move-refused") { $0.moveProblem = "this machine's rho is from before session marks" },
         // The devbox's list didn't read: its rows stand as last read.
-        Mockup(id: "03-list-stale") { $0.staleLists[Fixtures.devbox] = "the daemon didn't answer in time" },
+        Mockup(id: "03-list-stale") { $0.listStates[Fixtures.devbox] = .stale(message: "the daemon didn't answer in time") },
     ]
 
     // MARK: 4. Session

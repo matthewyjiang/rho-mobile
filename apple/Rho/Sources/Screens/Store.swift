@@ -41,10 +41,12 @@ final class Store {
     /// Why the last move of a session failed, in rho's words, while the
     /// app says so: the row that moved may be gone by then.
     var moveProblem: String?
-    /// Why each machine's rows may be out of date, in rho's words, while
-    /// reading its list fails: its rows stand as last read
-    /// (`ClientEvent.sessionListState`).
-    var staleLists: [String: String]
+    /// No entry until the first read of this connection, even when an
+    /// earlier connection left rows on screen.
+    var listStates: [String: ListState]
+    /// An address paired again keeps its ID. Ignore the old pairing's
+    /// queued events through the client's ordered removal acknowledgement.
+    @ObservationIgnored private var retiring: [String: Int] = [:]
     /// The timeline of each session a screen shows, once the client
     /// attached it.
     var timelines: [SessionKey: SessionTimeline]
@@ -86,7 +88,6 @@ final class Store {
     init(
         machines: [MachineSummary] = [],
         list: SessionListing = .empty,
-        staleLists: [String: String] = [:],
         timelines: [SessionKey: SessionTimeline] = [:],
         detached: [SessionKey: DetachReason] = [:],
         devices: [String: DeviceList] = [:],
@@ -98,7 +99,7 @@ final class Store {
     ) {
         self.machines = machines
         self.list = list
-        self.staleLists = staleLists
+        listStates = Dictionary(uniqueKeysWithValues: machines.map { ($0.id, .current) })
         self.timelines = timelines
         self.detached = detached
         self.devices = devices
@@ -146,17 +147,23 @@ final class Store {
 
     func apply(_ event: ClientEvent) {
         switch event {
+        case let .machineRemoved(machine):
+            if let count = retiring[machine] {
+                retiring[machine] = count == 1 ? nil : count - 1
+            }
         case let .connection(machine, state):
+            guard retiring[machine] == nil else { return }
+            listStates[machine] = nil
             set(state, of: machine)
         case let .sessionsChanged(list):
             // It comes again unchanged when only a followed session's
             // agents did.
-            if self.list != list { self.list = list }
+            let current = retiring.isEmpty ? list : client?.sessions() ?? list
+            if self.list != current { self.list = current }
             for key in watched { readAgents(key) }
-        case let .sessionListState(machine, .stale(message)):
-            staleLists[machine] = message
-        case let .sessionListState(machine, .current):
-            staleLists[machine] = nil
+        case let .sessionListState(machine, state):
+            guard retiring[machine] == nil, self.machine(machine) != nil else { return }
+            listStates[machine] = state
         case let .timelineReplaced(machine, session, resume, timeline):
             // A `.tail` or a `.reset`, the whole timeline comes again.
             let key = SessionKey(machine: machine, id: session)
@@ -401,6 +408,7 @@ final class Store {
         // Its devices are read afresh: this device may be another now.
         devices[saved.id] = nil
         if let index = machines.firstIndex(where: { $0.id == saved.id }) {
+            retire(saved.id)
             machines[index] = summary
         } else {
             machines.append(summary)
@@ -411,17 +419,32 @@ final class Store {
     /// Forgets `machine`, its token and its sessions, and disconnects it.
     func remove(machine: String) {
         machines.removeAll { $0.id == machine }
-        staleLists[machine] = nil
+        retire(machine)
+        if client != nil { MachineBook.forget(machine) }
+    }
+
+    private func retire(_ machine: String) {
+        listStates[machine] = nil
+        for key in watched where key.machine == machine {
+            watched.remove(key)
+            pictures.forget(key)
+        }
+        history = history.filter { $0.key.machine != machine }
         devices[machine] = nil
         timelines = timelines.filter { $0.key.machine != machine }
         detached = detached.filter { $0.key.machine != machine }
         agents = agents.filter { $0.key.machine != machine }
         guard let client else { return }
+        retiring[machine, default: 0] += 1
         client.remove(id: machine)
-        MachineBook.forget(machine)
+        list = client.sessions()
     }
 
     // MARK: The session list
+
+    func hasCurrentList(_ machine: String) -> Bool {
+        self.machine(machine)?.state.isConnected == true && listStates[machine] == .current
+    }
 
     /// Opens, folds or pages what `toggle` names; the list comes again.
     func toggle(_ toggle: ListToggle) {

@@ -2522,6 +2522,22 @@ fn a_session_started_from_another_machine_folds_under_its_starter() {
         })
         .await;
         let step = family_move(&list).expect("a move of the family");
+        client.begin_suspend();
+        client.suspend().await;
+        mac.fake.hold(Answers::SessionLists);
+        client.resume_now();
+        current_list(&client, "devbox").await;
+        until_fact("worker list held", || {
+            mac.fake.waiting(Answers::SessionLists) > 0
+        })
+        .await;
+        let before = workstation.fake.mark("s1");
+        assert!(matches!(client.move_session("devbox", "s1", step).await,
+            Err(ClientError::NotConnected { machine }) if machine == "mac"));
+        assert_eq!(workstation.fake.mark("s1"), before);
+        assert_eq!(family_move(&client.sessions()), Some(step));
+        mac.fake.release(Answers::SessionLists);
+        current_list(&client, "mac").await;
         client
             .move_session("devbox", "s1", step)
             .await
@@ -4420,4 +4436,138 @@ async fn files_fetch_whole(client: &Client, reply_entry: u32, folder: &Path) {
         ),
         "a session that isn't attached"
     );
+}
+
+#[test]
+fn a_paired_relaunch_lists_sessions_before_pull_requests_answer() {
+    let machine = Machine1::start(Script::default());
+    let paired = machine.machine(TOKEN);
+    block_on(async {
+        let first = Client::new();
+        first.connect(&paired).expect("connect");
+        listed(&first, "first launch", |list| !list.rows.is_empty()).await;
+        drop(first);
+
+        machine
+            .fake
+            .save_lead("new", Path::new("/leads/new"), "New lead", &[]);
+        let method = "rho/session/pull_request/list";
+        machine.bridge.swallow(method);
+        let before = machine.bridge.asked(method);
+        let client = Client::new();
+        client.connect(&paired).expect("reconnect");
+        listed(&client, "live lead without enrichment", |list| {
+            list.rows.iter().any(|row| row.id == "new")
+        })
+        .await;
+        until_fact("enrichment requested", || {
+            machine.bridge.asked(method) > before
+        })
+        .await;
+        current_list(&client, "devbox").await;
+    });
+}
+
+async fn current_list(client: &Client, id: &str) {
+    until(client, "the snapshot is current", |event| match event {
+        ClientEvent::SessionListState {
+            machine,
+            state: ListState::Current,
+        } if machine == id => Some(()),
+        _ => None,
+    })
+    .await;
+}
+
+#[test]
+fn a_held_snapshot_does_not_hold_other_machines_or_certify_old_rows() {
+    let slow = Machine1::start(Script::default());
+    let fast = Machine1::start(Script::default());
+    let client = Client::new();
+    slow.fake.hold(Answers::SessionLists);
+    client.connect(&slow.machine(TOKEN)).expect("slow");
+    block_on(async {
+        until_fact("saved sessions requested", || {
+            slow.fake.waiting(Answers::SessionLists) > 0
+        })
+        .await;
+        client
+            .connect(&Machine {
+                id: "fast".into(),
+                ..fast.machine(TOKEN)
+            })
+            .expect("fast");
+        until(&client, "only fast can be current", |event| match event {
+            ClientEvent::SessionListState {
+                machine,
+                state: ListState::Current,
+            } => {
+                assert_eq!(machine, "fast");
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
+        let list = client.sessions();
+        assert!(list.rows.iter().any(|row| row.id == "s1"));
+        assert!(list.rows.iter().all(|row| row.machine == "fast"));
+        slow.fake.release(Answers::SessionLists);
+        current_list(&client, "devbox").await;
+        client.remove("fast");
+        let initial = client.sessions();
+        assert!(initial.rows.iter().any(|row| row.id == "s1"));
+        client.begin_suspend();
+        client.suspend().await;
+        slow.fake.hold(Answers::SessionLists);
+        client.resume_now();
+        until_fact("foreground read", || {
+            slow.fake.waiting(Answers::SessionLists) > 0
+        })
+        .await;
+        assert_eq!(client.sessions().rows, initial.rows);
+        assert!(matches!(
+            client
+                .move_session("devbox", "s1", SessionMove::Restore)
+                .await,
+            Err(ClientError::NotConnected { .. })
+        ));
+        slow.fake.release(Answers::SessionLists);
+        current_list(&client, "devbox").await;
+    });
+}
+
+#[test]
+fn a_replacement_does_not_inherit_a_queued_snapshot_or_its_readiness() {
+    let old = Machine1::start(Script::default());
+    old.fake
+        .save_lead("private", Path::new("/leads/private"), "Old pairing", &[]);
+    let new = Machine1::start(Script::default());
+    let client = Client::new();
+    client.connect(&old.machine(TOKEN)).expect("old");
+    block_on(async {
+        until_fact("old rows queued", || {
+            client.sessions().rows.iter().any(|row| row.id == "private")
+        })
+        .await;
+        client.remove("devbox");
+        new.fake.hold(Answers::SessionLists);
+        client.connect(&new.machine(TOKEN)).expect("new");
+        until(&client, "removal", |event| {
+            matches!(event, ClientEvent::MachineRemoved { .. }).then_some(())
+        })
+        .await;
+        until_fact("new snapshot held", || {
+            new.fake.waiting(Answers::SessionLists) > 0
+        })
+        .await;
+        assert_eq!(client.sessions().rows, []);
+        client.search("nothing matches this query");
+        new.fake.release(Answers::SessionLists);
+        current_list(&client, "devbox").await;
+        assert_eq!(client.sessions().sections, []);
+        client.search("");
+        let list = client.sessions();
+        assert!(list.rows.iter().any(|row| row.id == "s1"));
+        assert!(!list.rows.iter().any(|row| row.id == "private"));
+    });
 }
