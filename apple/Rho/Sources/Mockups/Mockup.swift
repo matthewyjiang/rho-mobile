@@ -248,7 +248,7 @@ struct Mockup: Identifiable {
 
     /// Shows subagent fixture `timeline`: its row only in the list's row
     /// table, as the session list hides the subagents themselves.
-    static func subagenting(_ timeline: SessionTimeline) -> @MainActor (Store) -> Void {
+    static func subagenting(_ timeline: LoadedTimeline) -> @MainActor (Store) -> Void {
         { store in
             store.list.rows.append(Fixtures.subagentRow)
             store.timelines[Fixtures.subagent] = timeline

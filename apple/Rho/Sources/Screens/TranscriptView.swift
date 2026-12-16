@@ -28,7 +28,7 @@ struct TranscriptMarker {
 /// "Working for 38s" while the turn runs; once it finishes, "Worked for
 /// 39s", and the turn's working folds behind it, leaving the reply below.
 struct TranscriptView: View {
-    let timeline: SessionTimeline
+    let timeline: LoadedTimeline
     /// The machine the session runs on, which a sender session shares.
     let machine: String
     @Binding var folds: Folds

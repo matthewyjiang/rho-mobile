@@ -18,8 +18,8 @@ use rho_ui_core::{
 use crate::{
     snapshot::InputPrompt,
     timeline::{
-        index, span, Composing, RunningTurn, SessionTimeline, TimelineChange, TimelineRow, Turn,
-        TurnDelay, TurnState,
+        index, joined_rows, span, Composing, RunningTurn, SessionTimeline, TimelineChange,
+        TimelinePage, TimelineRow, Turn, TurnDelay, TurnState,
     },
 };
 
@@ -85,13 +85,32 @@ impl Transcript {
     }
 
     /// Rebuild across the seam: two partial work runs may now be one row.
-    pub(crate) fn prepend(&mut self, session: &Session, added: usize) {
+    pub(crate) fn prepend(&mut self, session: &Session, added: usize, key: u64) -> TimelinePage {
         self.base -= added;
-        let before = self.timeline.turns().len();
+        let old_rows = self.timeline.rows().len();
+        let old_turns = self.timeline.turns().len();
+        let entries = session.entries();
         self.timeline = Timeline::default();
-        let _ = self.timeline.sync(session.entries());
-        self.clock.prepend(self.timeline.turns().len() - before);
+        let _ = self.timeline.sync(entries);
+        let turns = self.timeline.turns().len() - old_turns;
+        self.clock.prepend(turns);
         self.page_key(session);
+
+        let rows = self.timeline.rows();
+        let new_rows = rows.len() - old_rows;
+        let replaces = joined_rows(&rows[new_rows..], entries);
+        TimelinePage {
+            key,
+            earlier: self.earlier,
+            replaces: index(replaces),
+            rows: rows[..new_rows + replaces]
+                .iter()
+                .enumerate()
+                .map(|(at, row)| TimelineRow::of(row, &rows[..at], entries, self.base))
+                .collect(),
+            turns: (0..turns).map(|turn| self.turn(turn, entries)).collect(),
+            state: self.state(session),
+        }
     }
 
     /// Entry `index` was added or changed.

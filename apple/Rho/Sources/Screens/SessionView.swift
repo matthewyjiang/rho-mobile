@@ -73,7 +73,7 @@ struct SessionView: View {
 
     private var row: ListRow? { store.row(key) }
     /// Nil until the client attached it.
-    private var timeline: SessionTimeline? { store.timelines[key] }
+    private var timeline: LoadedTimeline? { store.timelines[key] }
     private var machine: MachineSummary? { store.machine(key.machine) }
     /// The request the card shows: the first waiting on a person.
     private var asking: InputPrompt? { timeline?.inputs.first(where: \.forPerson) }
@@ -433,7 +433,7 @@ struct SessionView: View {
         .disabled(loading || moved || !connected || store.detached[key] != nil)
     }
 
-    private func marker(in timeline: SessionTimeline) -> TranscriptMarker.Target? {
+    private func marker(in timeline: LoadedTimeline) -> TranscriptMarker.Target? {
         guard timeline.earlier != nil else { return nil }
         for (index, row) in timeline.rows.enumerated() {
             switch row {
