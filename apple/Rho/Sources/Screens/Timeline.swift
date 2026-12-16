@@ -5,10 +5,76 @@ import RhoMobileCore
 // and its rows, from rho-mobile-core's `timeline.rs`), and how the store
 // applies the core's changes to them.
 
-extension SessionTimeline {
+/// Keep earlier pages separate from the live tail. While SwiftUI holds the
+/// previous value, a streaming change then copies only the tail's array.
+struct TimelineRows: RandomAccessCollection {
+    private var history: [TimelineRow] = []
+    private var tail: [TimelineRow]
+
+    init(_ rows: [TimelineRow]) {
+        tail = rows
+    }
+
+    var startIndex: Int { 0 }
+    var endIndex: Int { history.count + tail.count }
+
+    subscript(index: Int) -> TimelineRow {
+        index < history.count ? history[index] : tail[index - history.count]
+    }
+
+    mutating func prepend(_ page: TimelinePage) {
+        let replaced = Int(page.replaces)
+        if replaced > history.count { tail.removeFirst(replaced - history.count) }
+        history.replaceSubrange(0 ..< Swift.min(replaced, history.count), with: page.rows)
+    }
+
+    mutating func replaceTail(from index: Int, with rows: [TimelineRow]) {
+        if index < history.count {
+            history.removeSubrange(index...)
+            tail = rows
+        } else {
+            tail.replaceSubrange((index - history.count)..., with: rows)
+        }
+    }
+}
+
+struct LoadedTimeline {
+    var rows: TimelineRows
+    var turns: [Turn]
+    var inputs: [InputPrompt]
+    var state: TurnState
+    var composing: Composing
+    var earlier: UInt64?
+
+    init(_ timeline: SessionTimeline) {
+        rows = TimelineRows(timeline.rows)
+        turns = timeline.turns
+        inputs = timeline.inputs
+        state = timeline.state
+        composing = timeline.composing
+        earlier = timeline.earlier
+    }
+
     /// The rows before the first turn's prompt, which no turn holds.
     var preamble: Range<Int> {
         0 ..< (turns.first.map { Int($0.rows.start) } ?? rows.count)
+    }
+
+    /// A joined run replaces the old first row instead of shifting it.
+    /// Only positions move. Entry IDs and the folds keyed by them stay put.
+    mutating func prepend(_ page: TimelinePage) {
+        let shift = UInt32(page.rows.count) - page.replaces
+        rows.prepend(page)
+        for i in turns.indices {
+            turns[i].rows.start += shift
+            turns[i].rows.end += shift
+            turns[i].working?.start += shift
+            turns[i].working?.end += shift
+            for j in turns[i].pinned.indices { turns[i].pinned[j] += shift }
+        }
+        turns.insert(contentsOf: page.turns, at: 0)
+        state = page.state
+        earlier = page.earlier
     }
 
     /// Applies a `ClientEvent.timelineChanged`: the rows and turns from
@@ -21,7 +87,7 @@ extension SessionTimeline {
             assertionFailure("a timeline change was missed")
             return false
         }
-        rows.replaceSubrange(rowsFrom..., with: change.rows)
+        rows.replaceTail(from: rowsFrom, with: change.rows)
         turns.replaceSubrange(turnsFrom..., with: change.turns)
         return true
     }

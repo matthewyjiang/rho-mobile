@@ -162,6 +162,24 @@ pub enum TurnState {
     },
 }
 
+/// A prefix joined to a loaded timeline. Entry IDs stay fixed, row
+/// positions in the retained turns advance by `rows.len() - replaces`.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TimelinePage {
+    /// The loaded window's request key.
+    pub key: u64,
+    /// The next request key, absent at the beginning.
+    pub earlier: Option<u64>,
+    /// How many rows at the start to replace, including a joined work run.
+    pub replaces: u32,
+    /// New rows and any changed rows at the join.
+    pub rows: Vec<TimelineRow>,
+    /// Only the new turns, already in their final positions.
+    pub turns: Vec<Turn>,
+    /// The running turn's index can move too.
+    pub state: TurnState,
+}
+
 /// What changed in an attached session's [`SessionTimeline`]: its rows
 /// from `rows_from` on, and its turns from `turns_from` on, are these
 /// now. The ones before stay as they were, and those after are gone.
@@ -797,6 +815,34 @@ fn without_routing<'a>(detail: &'a str, id: &str) -> Option<&'a str> {
         .then(|| rest.trim_start_matches('\n'))
 }
 
+/// A work run can grow across the join. A wake can gain an explanation
+/// through an initial run of cards and messages from other sessions.
+pub(crate) fn joined_rows(rows: &[Row], entries: &[Entry]) -> usize {
+    if matches!(rows.first(), Some(Row::Work(_))) {
+        return 1;
+    }
+    let rail = rows
+        .iter()
+        .take_while(|row| railed(row, entries).is_some())
+        .count();
+    if matches!(rows.get(rail), Some(Row::Message(ix)) if matches!(entries.get(*ix), Some(Entry::Wake(_))))
+    {
+        return rail + 1;
+    }
+    0
+}
+
+fn railed(row: &Row, entries: &[Entry]) -> Option<bool> {
+    match row {
+        Row::Message(ix) => match entries.get(*ix) {
+            Some(Entry::Notice(notice)) => Some(notice.is_card()),
+            Some(Entry::User(message)) if message.origin().is_some() => Some(false),
+            _ => None,
+        },
+        Row::Work(_) => None,
+    }
+}
+
 // rho-ui-core: whether a wake is explained is rho-ui's
 // (`transcript.rs`, `is_explained_wake`, over `rail.rs`'s `Railed`),
 // restated here: asked for on rho-ui-core's `Timeline`.
@@ -805,18 +851,10 @@ fn without_routing<'a>(detail: &'a str, id: &str) -> Option<&'a str> {
 /// holds notices and the messages someone other than the person sent; a
 /// plain notice says nothing of why rho went on.
 fn explained(above: &[Row], entries: &[Entry]) -> bool {
-    let railed = |row: &Row| match row {
-        Row::Message(ix) => match entries.get(*ix) {
-            Some(Entry::Notice(notice)) => Some(notice.is_card()),
-            Some(Entry::User(message)) if message.origin().is_some() => Some(false),
-            _ => None,
-        },
-        Row::Work(_) => None,
-    };
     above
         .iter()
         .rev()
-        .map_while(railed)
+        .map_while(|row| railed(row, entries))
         .any(|explains| explains)
 }
 

@@ -196,7 +196,7 @@ extension Fixtures {
     ]
 
     /// A finished notes session holding one table fixture.
-    static func tableDone(_ table: String) -> SessionTimeline {
+    static func tableDone(_ table: String) -> LoadedTimeline {
         timeline(
             [
                 user("Show the results as a table."),

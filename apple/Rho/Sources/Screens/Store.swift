@@ -49,11 +49,11 @@ final class Store {
     @ObservationIgnored private var retiring: [String: Int] = [:]
     /// The timeline of each session a screen shows, once the client
     /// attached it.
-    var timelines: [SessionKey: SessionTimeline]
+    var timelines: [SessionKey: LoadedTimeline]
     enum History: Equatable { case loading, failed, moved, joined(UInt64), rewind(UUID) }
     private(set) var history: [SessionKey: History] = [:]
     #if DEBUG
-    var mockHistory: ((UInt64) throws -> SessionTimeline)?
+    var mockHistory: ((UInt64) throws -> LoadedTimeline)?
     #endif
     /// Why a session a screen shows stopped being followed, until it is
     /// again.
@@ -88,7 +88,7 @@ final class Store {
     init(
         machines: [MachineSummary] = [],
         list: SessionListing = .empty,
-        timelines: [SessionKey: SessionTimeline] = [:],
+        timelines: [SessionKey: LoadedTimeline] = [:],
         detached: [SessionKey: DetachReason] = [:],
         devices: [String: DeviceList] = [:],
         agents: [SessionKey: AgentsListing] = [:],
@@ -172,17 +172,17 @@ final class Store {
                 // Entries may have gone or moved while the app was away.
                 pictures.forgetEntries(in: key, from: 0)
             }
-            if resume == .earlier {
-                history[key] = timelines[key]?.earlier.map(History.joined)
-                timelines[key] = timeline
-                return
-            }
             history[key] = resume == .rewind ? .rewind(UUID()) : nil
-            timelines[key] = timeline
+            timelines[key] = LoadedTimeline(timeline)
             detached[key] = nil
             // A reconnect attaches the session again; what a cut-off read
             // couldn't fetch may be read now.
             pictures.retryUnread(in: key)
+        case let .timelinePrepended(machine, session, page):
+            let key = SessionKey(machine: machine, id: session)
+            guard watched.contains(key), timelines[key]?.earlier == page.key else { return }
+            timelines[key]?.prepend(page)
+            history[key] = .joined(page.key)
         case let .timelineChanged(machine, session, change):
             let key = SessionKey(machine: machine, id: session)
             if let entry = change.truncatedEntry {
@@ -190,7 +190,7 @@ final class Store {
             }
             if timelines[key]?.apply(change) == false {
                 // A change was missed: take the client's timeline whole.
-                if let whole = try? client?.timeline(machine: machine, session: session) { timelines[key] = whole }
+                if let whole = try? client?.timeline(machine: machine, session: session) { timelines[key] = LoadedTimeline(whole) }
             }
         case let .turnChanged(machine, session, state):
             let key = SessionKey(machine: machine, id: session)

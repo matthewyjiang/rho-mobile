@@ -933,6 +933,36 @@ async fn run_a_turn(client: &Client, machine: &Machine1, session: &str) -> Sessi
     client.timeline("devbox", session).expect("attached")
 }
 
+async fn joined(client: &Client, before: &SessionTimeline) -> SessionTimeline {
+    let page = until(client, "the earlier page", |event| match event {
+        ClientEvent::TimelinePrepended { page, .. } => Some(page),
+        _ => None,
+    })
+    .await;
+    assert_eq!(before.earlier, Some(page.key), "the page joins this window");
+    let mut timeline = before.clone();
+    let shift = u32::try_from(page.rows.len()).expect("page fits") - page.replaces;
+    timeline.rows.splice(..byte(page.replaces), page.rows);
+    for turn in &mut timeline.turns {
+        for span in std::iter::once(&mut turn.rows).chain(&mut turn.working) {
+            span.start += shift;
+            span.end += shift;
+        }
+        for row in &mut turn.pinned {
+            *row += shift;
+        }
+    }
+    timeline.turns.splice(..0, page.turns);
+    timeline.earlier = page.earlier;
+    timeline.state = page.state;
+    assert_eq!(
+        timeline,
+        client.timeline("devbox", "old").expect("attached"),
+        "the page and retained suffix reconstruct the full timeline"
+    );
+    timeline
+}
+
 fn assert_previous_rows(before: &SessionTimeline, after: &SessionTimeline) {
     let offset = after.rows.len() - before.rows.len();
     for (ix, (old, new)) in before.rows.iter().zip(&after.rows[offset..]).enumerate() {
@@ -992,8 +1022,7 @@ fn history_opens_at_the_newest_window() {
                 .load_earlier("devbox", "old", key)
                 .await
                 .expect("page");
-            let (resume, next) = replaced(&client, "old").await;
-            assert_eq!(resume, Resume::Earlier);
+            let next = joined(&client, &timeline).await;
             assert_previous_rows(&timeline, &next);
             assert!(questions(&next).len() > before || next.earlier.is_none());
             client
@@ -1050,7 +1079,7 @@ fn history_retries_once_asked_and_keeps_live_updates() {
         let live = client.timeline("devbox", "old").expect("attached");
         machine.fake.release(Answers::HistoryPages);
         loading.await.expect("retry");
-        let (_, joined) = replaced(&client, "old").await;
+        let joined = joined(&client, &live).await;
         assert_previous_rows(&live, &joined);
         assert!(joined.rows.len() > live.rows.len());
         assert_eq!(joined, client.timeline("devbox", "old").expect("attached"));
@@ -1100,7 +1129,7 @@ fn history_drops_an_in_flight_page_across_reconnect() {
             .load_earlier("devbox", "old", next)
             .await
             .expect("fresh demand");
-        let (_, joined) = replaced(&client, "old").await;
+        let joined = joined(&client, &resumed).await;
         assert!(joined.rows.len() > resumed.rows.len());
         machine.fake.restart();
         let (resume, restarted) = replaced(&client, "old").await;

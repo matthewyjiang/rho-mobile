@@ -574,13 +574,12 @@ impl Client {
             Err(rho_ui_core::HistoryError::Moved) => return Err(ClientError::HistoryMoved),
         };
         if let Some(added) = open.session.prepend_history(page) {
-            open.transcript.prepend(&open.session, added);
-            open.shown_state = Some(open.transcript.state(&open.session));
-            events.send(ClientEvent::TimelineReplaced {
+            let page = open.transcript.prepend(&open.session, added, key);
+            open.shown_state = Some(page.state.clone());
+            events.send(ClientEvent::TimelinePrepended {
                 machine: machine.to_owned(),
                 session: session.to_owned(),
-                resume: Resume::Earlier,
-                timeline: open.timeline(),
+                page,
             });
         }
         Ok(())

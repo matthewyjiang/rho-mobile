@@ -9,7 +9,7 @@ use rho_ui_core::{
 use crate::{
     session_list::SessionListing,
     snapshot::InputPrompt,
-    timeline::{Composing, SessionTimeline, TimelineChange, TurnState},
+    timeline::{Composing, SessionTimeline, TimelineChange, TimelinePage, TurnState},
 };
 
 /// Something that changed, for the app to show.
@@ -54,6 +54,15 @@ pub enum ClientEvent {
         resume: Resume,
         /// The timeline as it stands.
         timeline: SessionTimeline,
+    },
+    /// Earlier rows joined the attached session, in order with live updates.
+    TimelinePrepended {
+        /// The machine.
+        machine: String,
+        /// The session.
+        session: String,
+        /// The prefix to apply to the loaded window.
+        page: TimelinePage,
     },
     /// Rows or turns of an attached session's timeline were added,
     /// changed, or went, as when a reply streams, a tool call ends, or a
@@ -322,8 +331,6 @@ uniffi::custom_type!(LocalNetwork, String, {
 pub enum Resume {
     /// A fresh window replaced all previously shown entries.
     Rewind,
-    /// A page of earlier entries joined the rows already shown.
-    Earlier,
     /// Only what came after the session's cursor: the timeline stands,
     /// and grows.
     Tail,

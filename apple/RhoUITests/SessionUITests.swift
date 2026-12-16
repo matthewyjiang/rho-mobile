@@ -58,6 +58,10 @@ final class SessionUITests: XCTestCase {
         XCTAssertTrue(question(50).waitForExistence(timeout: wait))
         eventually("the retained answer stays in place") { anchor.isHittable && abs(anchor.frame.minY - y) <= 1 }
         XCTAssertFalse(question(0).exists)
+        fake.deliver(session: "old", reply: "Delivered after paging.")
+        XCTAssertTrue(app.staticTexts["Delivered after paging."].waitForExistence(timeout: wait))
+        XCTAssertTrue(question(50).exists)
+        XCTAssertTrue(question(59).exists)
     }
 
     func testHistoryHoldsTheFirstStepWhenWorkGroupsJoin() {
