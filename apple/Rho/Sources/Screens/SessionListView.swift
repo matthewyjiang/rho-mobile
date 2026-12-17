@@ -24,12 +24,11 @@ struct SessionListView: View {
                     .overlay { empty }
             }
         }
-        // Under the title, not floating over the list's last rows. On the
+        // Under the toolbar, not floating over the list's last rows. On the
         // screen from the start, even with nothing to search: added once the
         // first machine paired, it went to the foot of the screen instead.
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
-        .navigationTitle("Sessions")
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .onChange(of: query, initial: true) { store.search(query) }
         .onChange(of: filter, initial: true) { store.filter(machine: filter) }
         // The filter is the list's to keep: a machine removed lets it go.
@@ -197,8 +196,14 @@ struct SessionListView: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) { InboxMark() }
-            .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .topBarLeading) {
+            Button { open(.settings) } label: {
+                InboxMark()
+                    .contentShape(.rect)
+            }
+            .accessibilityLabel("Settings")
+        }
+        .sharedBackgroundVisibility(.hidden)
         if store.machines.count > 1 {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
