@@ -10,6 +10,7 @@ extension Fixtures {
     /// How the list stands in a state.
     struct ListShape {
         var leadsFolded = false
+        var releaseDone = false
         var shelvesOpen = false
         /// A quiet day: no leads, and one session active, so the shelves
         /// come up first.
@@ -25,7 +26,8 @@ extension Fixtures {
         let leads = shape.quiet ? [] : [ship, release].filter { shape.only == nil || $0.machine == shape.only }
         if !leads.isEmpty {
             list.section("leads", .leads(
-                count: UInt32(leads.count), waiting: leads.contains(ship) ? 1 : 0, done: 0, fold: shape.leadsFolded ? .closed : .open,
+                count: UInt32(leads.count), waiting: leads.contains(ship) ? 1 : 0, done: shape.releaseDone && leads.contains(release) ? 1 : 0,
+                fold: shape.leadsFolded ? .closed : .open,
                 toggle: .leads
             ))
         }

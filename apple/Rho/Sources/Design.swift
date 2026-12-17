@@ -440,3 +440,32 @@ enum SystemMockupLayout {
     /// The count of icons that fills the mock home screen behind a banner.
     static let homeIconCount = 20
 }
+
+/// AppIcon.icon's rho.svg in its own coordinates, scaled to the navigation bar.
+struct InboxMark: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+    private static let side = LayoutLength(34, scalesWithText: false)
+
+    var body: some View {
+        Canvas { context, size in
+            let scale = size.width / 1024
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: 62.05, y: 68.48)
+            context.scaleBy(x: 1.8249, y: 1.8249)
+            var stem = Path()
+            stem.move(to: CGPoint(x: 175.34, y: 196.86))
+            stem.addLine(to: CGPoint(x: 137.5, y: 374.88))
+            context.stroke(stem, with: .foreground, style: StrokeStyle(lineWidth: 64, lineCap: .round))
+            context.translateBy(x: 256, y: 214)
+            context.rotate(by: .degrees(12))
+            context.fill(Path(ellipseIn: CGRect(x: -114.46, y: -121.65, width: 228.92, height: 243.3)), with: .foreground)
+        }
+        .foregroundStyle(contrast == .increased ? Color.primary : .rhoAccent)
+        .frame(width: Self.side.points, height: Self.side.points)
+        .background(LinearGradient(
+            colors: [Color(light: 0xFFEEDD, dark: 0x3A2C34), Color(light: 0xFFD9C2, dark: 0x1F1820)],
+            startPoint: .top, endPoint: .bottom
+        ), in: Circle())
+        .accessibilityHidden(true)
+    }
+}

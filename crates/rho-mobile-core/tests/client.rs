@@ -2300,9 +2300,9 @@ fn resume_now_redials_and_reattaches() {
         .expect("a valid machine");
     block_on(async {
         connected(&client).await;
+        current_list(&client, "devbox").await;
         client.attach("devbox", "old").await.expect("old attaches");
         replaced(&client, "old").await;
-        let lists = machine.fake.job_lists();
 
         client.begin_suspend();
         client.suspend().await;
@@ -2314,12 +2314,35 @@ fn resume_now_redials_and_reattaches() {
             _ => None,
         })
         .await;
+        let lists = machine.fake.job_lists();
+        machine
+            .fake
+            .save_session("fresh", Path::new("/w/tally"), "Saved while suspended");
         client.resume_now();
         connected(&client).await;
-        let (resume, _) = replaced(&client, "old").await;
-        assert_eq!(resume, Resume::Tail);
-        until(&client, "a fresh list", |event| {
-            matches!(event, ClientEvent::SessionsChanged { .. }).then_some(())
+
+        let mut replayed = false;
+        let mut listed = false;
+        until(&client, "the replay and a fresh list", |event| {
+            match event {
+                ClientEvent::TimelineReplaced {
+                    machine,
+                    session,
+                    resume,
+                    ..
+                } if machine == "devbox" && session == "old" => {
+                    assert_eq!(resume, Resume::Tail);
+                    replayed = true;
+                }
+                ClientEvent::SessionsChanged { list } => {
+                    listed |= list
+                        .rows
+                        .iter()
+                        .any(|row| row.machine == "devbox" && row.id == "fresh");
+                }
+                _ => {}
+            }
+            (replayed && listed).then_some(())
         })
         .await;
         assert!(
