@@ -1,0 +1,160 @@
+name: Settings and Sessions entry
+on:
+  push:
+    branches: [evidence/settings-3ffd4b6]
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: >-
+      github.repository == 'matthewyjiang/rho-mobile' && github.actor == github.repository_owner &&
+      github.event.created && github.run_attempt == 1
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      CARGO_BUILD_JOBS: 8
+      AFTER: 3ffd4b64556ede622660fdba530d0fb91f36c0fd
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.AFTER }}
+          persist-credentials: false
+      - name: Verify source and fixtures
+        run: |
+          git show -s --format='%H %T'
+          [[ $(git rev-parse HEAD) == "$AFTER" ]]
+          [[ $(git rev-parse 'HEAD^{tree}') == e9995296a861d1a0d6d9fefecaffdd5e6923a065 ]]
+          git diff --quiet HEAD
+          for id in 13-settings 13-settings-offline 13-settings-unpaired 03-list 03-list-no-machines; do
+            [[ $(grep -Fc "Mockup(id: \"$id\"" apple/Rho/Sources/Mockups/Mockup.swift) == 1 ]]
+          done
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
+        with:
+          install_args: rust
+          cache: false
+      - name: Build test-support core with its generated bindings
+        run: |
+          scripts/build-xcframework.sh --test-support
+      - name: Prepare serial Simulator captures
+        id: ready
+        run: |
+          cat > "$RUNNER_TEMP/home" <<'SCRIPT'
+          set -euo pipefail
+          sha=$1
+          out=$RUNNER_TEMP/$sha
+          mkdir "$out"
+          derived=$RUNNER_TEMP/DD-$sha
+          xcodebuild build-for-testing -jobs 8 ARCHS=arm64 -project apple/Rho.xcodeproj -scheme Rho -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived" \
+            -onlyUsePackageVersionsFromResolvedFile | xcbeautify
+          app=$derived/Build/Products/Debug-iphonesimulator/rho.app
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+          runtime=com.apple.CoreSimulator.SimRuntime.iOS-26-5
+          shot() {
+            local fixture=$1
+            local name=$model-$appearance-$size-$fixture.png
+            xcrun simctl terminate "$device" "$bundle" 2>/dev/null || true
+            xcrun simctl launch "$device" "$bundle" -mockup "$fixture" || return 1
+            sleep 3
+            [[ $(xcrun simctl spawn "$device" launchctl list) == *"UIKitApplication:$bundle"* ]] || return 1
+            xcrun simctl io "$device" screenshot --type=png "$RUNNER_TEMP/$sha-$name" || return 1
+            mv "$RUNNER_TEMP/$sha-$name" "$out/$name"
+          }
+          capture() {
+            device=$(xcrun simctl create "$model-$sha" "$type" "$runtime") || return 1
+            xcrun simctl bootstatus "$device" -b || return 1
+            xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100 \
+              --cellularBars 4 --wifiBars 3 --dataNetwork wifi || return 1
+            xcrun simctl install "$device" "$app" || return 1
+            xcrun simctl launch "$device" "$bundle" -mockup 13-settings || return 1
+            sleep 93
+            if [[ $model == 17 ]]; then size=large; else size=accessibility-large; fi
+            xcrun simctl ui "$device" content_size "$size" || return 1
+            for appearance in dark light; do
+              xcrun simctl ui "$device" appearance "$appearance" || return 1
+              for id in 13-settings 13-settings-offline 13-settings-unpaired 03-list 03-list-no-machines; do
+                shot "$id" || { echo "::error::Missing $model $appearance $size $id"; failed=1; }
+              done
+            done
+          }
+          failed=0
+          for model in 17 SE3; do
+            if [[ $model == 17 ]]; then type='iPhone 17'; else type='iPhone SE (3rd generation)'; fi
+            device=''
+            capture || failed=1
+            if [[ -n $device ]]; then xcrun simctl shutdown "$device" || failed=1; fi
+          done
+          exit "$failed"
+          SCRIPT
+      - name: Capture Settings and Sessions entry
+        if: "!cancelled() && steps.ready.outcome == 'success'"
+        run: bash "$RUNNER_TEMP/home" "$AFTER"
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.ready.outcome == 'success'
+        with:
+          name: settings-${{ env.AFTER }}
+          path: ${{ runner.temp }}/${{ env.AFTER }}/*.png
+          if-no-files-found: error
+          retention-days: 1
+      - name: Capture Settings appearance persistence on light iOS
+        if: "!cancelled() && steps.ready.outcome == 'success'"
+        run: |
+          device=$(xcrun simctl create SettingsTests 'iPhone 17' com.apple.CoreSimulator.SimRuntime.iOS-26-5)
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance light
+          app="$RUNNER_TEMP/DD-$AFTER/Build/Products/Debug-iphonesimulator/rho.app"
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+          xcrun simctl install "$device" "$app"
+          xcrun simctl launch "$device" "$bundle" -mockup 13-settings
+          xcrun simctl spawn "$device" defaults write "$bundle.uitests.xctrunner" XCUIApplicationStateTimeout -float 180
+          result=$RUNNER_TEMP/Settings.xcresult
+          rc=0
+          xcodebuild test-without-building -jobs 8 -project apple/Rho.xcodeproj -scheme Rho -configuration Debug \
+            -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/DD-$AFTER" \
+            -resultBundlePath "$result" -parallel-testing-enabled NO -test-timeouts-enabled YES \
+            -only-testing:RhoUITests/PairingUITests/testSettingsAppearancePersistsButMockupsFollowSystem \
+            > "$RUNNER_TEMP/settings-tests.log" 2>&1 || rc=$?
+          exported=$RUNNER_TEMP/exported
+          xcrun xcresulttool export attachments --path "$result" --output-path "$exported" > "$RUNNER_TEMP/export.log" 2>&1
+          python3 - "$exported" "$RUNNER_TEMP/preferences" <<'PYTHON'
+          import json, re, subprocess, sys
+          from pathlib import Path
+          src, dst = map(Path, sys.argv[1:])
+          dst.mkdir()
+          wanted = {'settings-light', 'settings-dark', 'sessions-dark-relaunched',
+                    'settings-dark-relaunched', 'settings-system-reset'}
+          uuid = r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+          ext = r'\.(?:png|jpe?g|heic)'
+          matches = {name: [] for name in wanted}
+          for test in json.loads((src/'manifest.json').read_text()):
+              if not re.fullmatch(r'(?:RhoUITests/)?PairingUITests/testSettingsAppearancePersistsButMockupsFollowSystem(?:\(\))?', test.get('testIdentifier', '')):
+                  continue
+              for record in test['attachments']:
+                  name = record.get('suggestedHumanReadableName') or ''
+                  name = re.sub(rf'(?:_[0-9]+_{uuid})?{ext}$', '', name)
+                  if name in wanted:
+                      matches[name].append(record.get('exportedFileName') or '')
+          for name, files in matches.items():
+              if len(files) != 1 or not re.fullmatch(uuid + ext, files[0]):
+                  continue
+              path = src/files[0]
+              if path.is_symlink() or not path.is_file():
+                  continue
+              tmp = dst/(name+'.tmp')
+              if subprocess.run(['sips', '-s', 'format', 'png', path, '--out', tmp], capture_output=True).returncode == 0:
+                  tmp.rename(dst/(name+'.png'))
+          if {p.stem for p in dst.glob('*.png')} != wanted:
+              sys.exit('Incomplete appearance evidence')
+          PYTHON
+          exit "$rc"
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.ready.outcome == 'success'
+        with:
+          name: preferences-${{ env.AFTER }}
+          path: ${{ runner.temp }}/preferences/*.png
+          if-no-files-found: error
+          retention-days: 1
