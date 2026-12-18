@@ -32,10 +32,10 @@ use rho_ui_core::{
         Answers, Delivered, FakeDaemon, JobLists, NextHandoff, Pose, Script, SessionLists, Started,
         TuiJob, COMPACTED, LEAD_CARDS, TUI_SESSION,
     },
-    Attachment, BranchLookup, BridgeTarget, Daemon, DaemonEvent, DaemonId, DaemonIdentity,
-    DaemonTarget, Image, ImageFormat, LinkedPullRequest, MachineStarter, ModelRef, NewSessionMark,
-    OptionChange, Prompt, PullRequestLinkOrigin, PullRequestRollup, PullRequestState, SessionId,
-    SessionMark, MAX_PROMPT_ATTACHMENT_BYTES,
+    Attachment, BridgeTarget, Daemon, DaemonEvent, DaemonId, DaemonIdentity, DaemonTarget, Image,
+    ImageFormat, LinkedPullRequest, MachineStarter, ModelRef, NewSessionMark, OptionChange, Prompt,
+    PullRequestLinkOrigin, PullRequestRollup, PullRequestState, SessionId, SessionMark,
+    MAX_PROMPT_ATTACHMENT_BYTES,
 };
 use smol::block_on;
 
@@ -2808,7 +2808,7 @@ fn a_lead_summarizes_its_workers_and_targets_only_a_sole_requester() {
             id(&list, activity.only_request.expect("one requester")),
             "w1"
         );
-        assert_eq!(activity.total, 2);
+        assert_eq!(activity.total, 0, "neither worker has linked a PR");
         fake.pose("w2", Pose::Question("Ready to ship?"));
         let both = listed(&client, "both workers waiting", |list| {
             lead_activity(list).is_some_and(|a| a.waiting == 2)
@@ -2833,36 +2833,51 @@ fn pull_requests_mark_workstreams_and_watchers() {
     fake.save_lead("lead", Path::new("/leads/ship"), "Ship the phone", &[]);
     fake.start_session("lead", "orch", "Wire the list", Started::Idle);
     fake.set_agent("orch", "orchestrator");
-    for worker in ["w1", "w2"] {
+    // Both workers link the same failing PR and each has a separate merged PR.
+    for (worker, number) in [("w1", 13), ("w2", 14)] {
         fake.start_session("orch", worker, &format!("Worker {worker}"), Started::Idle);
         fake.set_agent(worker, "pr-worker");
-        fake.open_pull_request(&SessionId::from(worker), "https://example.invalid");
+        let id = SessionId::from(worker);
+        fake.open_pull_request(&id, "https://example.invalid");
+        fake.edit_pull_requests(&id, |set| {
+            let shared = set.branch_pull_request().expect("the shared PR").clone();
+            let mut merged = shared.clone();
+            merged.id.number = number;
+            let pr = &merged.id;
+            merged.url = format!("https://{}/{}/{}/pull/{number}", pr.host, pr.owner, pr.name);
+            merged.state = PullRequestState::Merged;
+            merged.rollup = PullRequestRollup::Passing;
+            for summary in [shared, merged] {
+                let mut link = LinkedPullRequest::new(
+                    summary.id.clone(),
+                    summary.url.clone(),
+                    PullRequestLinkOrigin::Agent,
+                    1,
+                );
+                link.summary = Some(summary);
+                set.linked.push(link);
+            }
+        });
     }
-    fake.edit_pull_requests(&SessionId::from("w1"), |set| {
-        let mut pr = set
-            .branch_pull_request()
-            .expect("w1's pull request")
-            .clone();
-        pr.state = PullRequestState::Merged;
-        pr.rollup = PullRequestRollup::Passing;
-        set.branch.as_mut().expect("w1's branch").lookup = BranchLookup::Found {
-            pull_request: Box::new(pr),
-        };
-    });
     let client = Client::new();
     client
         .connect(&machine.machine(TOKEN))
         .expect("a valid machine");
     block_on(async {
         let list = listed(&client, "the workers' pull requests", |list| {
-            lead_activity(list).is_some_and(|a| a.merged == 1)
+            lead_activity(list).is_some_and(|a| a.failing > 0)
         })
         .await;
         let activity = lead_activity(&list).expect("the lead's progress");
         assert_eq!(
             (activity.merged, activity.total, activity.failing),
-            (1, 2, 1)
+            (2, 3, 1)
         );
+        let lead = client.agents("devbox", "lead").expect("the lead's agents");
+        let AgentItem::Stream { mark, .. } = &lead.parts[0].lines[0].item else {
+            panic!("expected the orchestrator's stream: {lead:#?}");
+        };
+        assert_eq!(mark.progress.as_deref(), Some("2 of 3 merged"));
         assert_ne!(status(&list, "w2"), Some(MarkKind::Watching));
 
         client
@@ -2870,22 +2885,75 @@ fn pull_requests_mark_workstreams_and_watchers() {
             .await
             .expect("the worker attaches");
         fake.edit_pull_requests(&SessionId::from("w2"), |set| {
-            let pr = set
-                .branch_pull_request()
-                .expect("w2's pull request")
-                .clone();
+            set.linked[0].watched = true;
+        });
+        listed(&client, "the worker watching", |list| {
+            status(list, "w2") == Some(MarkKind::Watching)
+        })
+        .await;
+    });
+}
+
+/// Start an idle worker after the saved snapshot so only the job feed
+/// names it, as after removing its worktree.
+#[test]
+fn a_job_only_worker_contributes_its_link_without_a_row() {
+    let machine = Machine1::start(Script {
+        jobs: JobLists::Polled,
+        ..Script::default()
+    });
+    let fake = &machine.fake;
+    fake.save_lead("lead", Path::new("/leads/ship"), "Ship the phone", &[]);
+    fake.start_session("lead", "orch", "Wire the list", Started::Idle);
+    fake.set_agent("orch", "orchestrator");
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        listed(&client, "the saved snapshot", |list| {
+            lead_activity(list).is_some()
+        })
+        .await;
+        fake.start_session("orch", "worker", "Worker", Started::Idle);
+        let worker = SessionId::from("worker");
+        fake.open_pull_request(&worker, "https://example.invalid");
+        fake.edit_pull_requests(&worker, |set| {
+            let pr = set.branch_pull_request().expect("the worker's PR").clone();
             let mut link = LinkedPullRequest::new(
                 pr.id.clone(),
                 pr.url.clone(),
                 PullRequestLinkOrigin::Agent,
                 1,
             );
-            link.watched = true;
             link.summary = Some(pr);
             set.linked.push(link);
         });
-        listed(&client, "the worker watching", |list| {
-            status(list, "w2") == Some(MarkKind::Watching)
+        let list = listed(&client, "the job-only worker's failing PR", |list| {
+            lead_activity(list).is_some_and(|a| a.total == 1 && a.failing == 1)
+        })
+        .await;
+        assert!(!list.rows.iter().any(|row| row.id == "worker"));
+
+        fake.edit_pull_requests(&worker, |set| {
+            set.linked[0].summary.as_mut().expect("the PR").rollup = PullRequestRollup::Passing;
+        });
+        // A new job changes the PR read set without changing the saved list.
+        fake.start_session("orch", "next", "Next worker", Started::Idle);
+        let list = listed(&client, "the job-only worker's passing checks", |list| {
+            lead_activity(list).is_some_and(|a| a.total == 1 && a.failing == 0)
+        })
+        .await;
+        assert!(!list.rows.iter().any(|row| row.id == "worker"));
+
+        client.suspend_now();
+        suspended(&client).await;
+        fake.edit_pull_requests(&worker, |set| {
+            set.linked[0].summary.as_mut().expect("the PR").state = PullRequestState::Merged;
+        });
+        client.resume_now();
+        listed(&client, "the merge after reconnect", |list| {
+            lead_activity(list).is_some_and(|a| a.total == 1 && a.merged == 1)
         })
         .await;
     });
@@ -2949,6 +3017,7 @@ fn agents_list_a_leads_tree_and_an_orchestrators_workers() {
             panic!("an orchestrator's workstream: {stream:?}");
         };
         assert_eq!(mark.kind, MarkKind::NeedsYou, "a worker of it asks");
+        assert_eq!(mark.progress, None, "no linked PRs");
         assert_eq!(lead.parts[1].count, 1, "one workstream, workers aside");
 
         let orch = client.agents("devbox", "orch").expect("its workers");

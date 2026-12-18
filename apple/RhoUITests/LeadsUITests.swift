@@ -25,7 +25,7 @@ final class LeadsUITests: XCTestCase {
             }
             let activity = row("1 needs you")
             XCTAssertTrue(activity.waitForExistence(timeout: wait))
-            XCTAssertTrue(activity.label.contains("0 of 2 merged"))
+            XCTAssertFalse(activity.label.contains("merged"))
             XCTAssertTrue(row("Ship the phone").exists)
             XCTAssertTrue(row("Tidy my notes").exists)
             XCTAssertFalse(row("Wire the list").exists)

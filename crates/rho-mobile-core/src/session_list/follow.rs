@@ -178,14 +178,23 @@ async fn read(
         failed = Some(error);
     }
     let jobs = feed.jobs();
-    let now: BTreeSet<SessionId> = (jobs.active.iter())
+    let active: BTreeSet<SessionId> = (jobs.active.iter())
         .map(|job| job.session().clone())
         .collect();
+    // A started worker's job can still contribute linked PRs after its
+    // worktree disappears. Only active jobs drive saved-session relisting.
+    let mut now = active.clone();
+    now.extend(
+        jobs.children
+            .iter()
+            .filter(|(_, child)| !child.is_delegated())
+            .map(|(id, _)| id.clone()),
+    );
     let mut saved = None;
-    if working.as_ref() != Some(&now) {
+    if working.as_ref() != Some(&active) {
         match daemon.list_sessions().await {
             Ok(listed) => {
-                *working = Some(now.clone());
+                *working = Some(active);
                 *saved_sessions = listed
                     .sessions
                     .iter()
