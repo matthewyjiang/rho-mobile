@@ -25,6 +25,8 @@ pub struct PairedMachine {
     /// The token this device connects with, `rho_daemon_` and 64 hex
     /// digits.
     pub token: String,
+    /// This token was issued for this installation by a one-time redemption.
+    pub redeemed: bool,
 }
 
 impl fmt::Debug for PairedMachine {
@@ -129,12 +131,12 @@ pub async fn pair(
     device_name: String,
     client_id: String,
 ) -> Result<PairedMachine, PairFailure> {
-    let (address, name, token) = match BridgePaste::read(paste.trim())? {
+    let (address, name, token, redeemed) = match BridgePaste::read(paste.trim())? {
         BridgePaste::Pairing {
             address,
             token,
             name,
-        } => (address, name, token),
+        } => (address, name, token, false),
         BridgePaste::Code {
             address,
             code,
@@ -146,7 +148,7 @@ pub async fn pair(
                     message: "Invalid device identifier".to_owned(),
                 })?;
             let token = rho_ui_core::redeem(route, code, device_name, client).await?;
-            (address, name, token)
+            (address, name, token, true)
         }
         BridgePaste::Token(_) => return Err(PairFailure::TokenAlone),
     };
@@ -159,5 +161,6 @@ pub async fn pair(
         },
         address: address.to_string(),
         token: token.secret().to_owned(),
+        redeemed,
     })
 }
