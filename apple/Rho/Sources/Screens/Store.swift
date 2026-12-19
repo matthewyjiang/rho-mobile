@@ -51,6 +51,12 @@ final class Store {
     /// Why a session a screen shows stopped being followed, until it is
     /// again.
     var detached: [SessionKey: DetachReason]
+    /// A detach revokes writes, not a screen's pending request to follow.
+    private struct Follow {
+        let id = UUID()
+        var writeID: UUID?
+    }
+    private var follows: [SessionKey: Follow] = [:]
     /// Each machine's paired devices, once a screen read them.
     var devices: [String: DeviceList]
     /// The agents of each session followed that has any, as rho-ui's
@@ -162,6 +168,7 @@ final class Store {
             }
             timelines[key] = timeline
             detached[key] = nil
+            if follows[key]?.writeID == nil { follows[key]?.writeID = UUID() }
             // A reconnect attaches the session again; what a cut-off read
             // couldn't fetch may be read now.
             pictures.retryUnread(in: key)
@@ -190,6 +197,7 @@ final class Store {
             let key = SessionKey(machine: machine, id: session)
             guard watched.contains(key) else { return }
             detached[key] = reason
+            follows[key]?.writeID = nil
         }
     }
 
@@ -268,6 +276,7 @@ final class Store {
     private func watch(_ key: SessionKey) {
         guard client != nil else { return }
         watched.insert(key)
+        follows[key] = Follow()
         readAgents(key)
         attach(key)
     }
@@ -283,6 +292,7 @@ final class Store {
     private func unwatch(_ key: SessionKey) {
         guard client != nil else { return }
         watched.remove(key)
+        follows[key] = nil
         timelines[key] = nil
         agents[key] = nil
         detached[key] = nil
@@ -294,12 +304,13 @@ final class Store {
     /// keeps it wanted while its machine is offline and attaches it when it
     /// connects.
     private func attach(_ key: SessionKey) {
-        guard let client, watched.contains(key), detached[key] != .deleted else { return }
+        guard let client, let watch = follows[key]?.id, detached[key] != .deleted else { return }
         Task {
+            guard follows[key]?.id == watch else { return }
             do {
                 try await client.attach(machine: key.machine, session: key.id)
             } catch {
-                if watched.contains(key) {
+                if follows[key]?.id == watch, timelines[key] == nil {
                     detached[key] = .failed(message: words(of: error))
                 }
                 return
@@ -379,6 +390,7 @@ final class Store {
         staleLists[machine] = nil
         devices[machine] = nil
         timelines = timelines.filter { $0.key.machine != machine }
+        follows = follows.filter { $0.key.machine != machine }
         detached = detached.filter { $0.key.machine != machine }
         agents = agents.filter { $0.key.machine != machine }
         guard let client else { return }
@@ -471,21 +483,40 @@ final class Store {
 
     // MARK: Sessions
 
+    struct SessionWrite: Equatable {
+        let key: SessionKey
+        fileprivate let id: UUID?
+    }
+
+    func write(for key: SessionKey) -> SessionWrite? {
+        guard detached[key] == nil, client == nil || follows[key]?.writeID != nil else { return nil }
+        return SessionWrite(key: key, id: follows[key]?.writeID)
+    }
+
+    private func validate(_ action: SessionWrite) throws {
+        guard write(for: action.key) == action else { throw ClientError.NotAttached(session: action.key.id) }
+    }
+
     /// Sends `text` and its attachments to session `key`: a steer while
     /// its turn runs, else a prompt, which returns once its turn began. The
     /// client sends one again after a cut, until the daemon acks it, the
     /// machine fails, or the session leaves the stack.
-    func send(_ text: String, attachments: [OutgoingAttachment] = [], to key: SessionKey) async throws {
+    func send(_ text: String, attachments: [OutgoingAttachment] = [], to action: SessionWrite) async throws {
+        try validate(action)
+        let key = action.key
         guard let client else { return }
         if timelines[key]?.state.runningTurn != nil {
             try await client.steer(machine: key.machine, session: key.id, text: text, attachments: attachments)
         } else {
             try await client.prompt(machine: key.machine, session: key.id, text: text, attachments: attachments, key: PromptKey())
         }
+        try validate(action)
     }
 
     /// Stops session `key`'s running turn.
-    func stop(_ key: SessionKey) async throws {
+    func stop(_ action: SessionWrite) async throws {
+        try validate(action)
+        let key = action.key
         guard let client else { return }
         try await client.stop(machine: key.machine, session: key.id)
     }
@@ -496,12 +527,15 @@ final class Store {
     /// background waits for it; one a connection cuts off goes again, as
     /// the daemon treats answering one already closed as done. The
     /// mockups' request closes at once, as if the daemon took it.
-    func answer(_ key: SessionKey, input: UInt64, _ reply: InputReply) async throws {
+    func answer(_ action: SessionWrite, input: InputPrompt, _ reply: InputReply) async throws {
+        try validate(action)
+        let key = action.key
+        guard timelines[key]?.inputs.contains(input) == true else { throw ClientError.UnknownInput(input: input.id) }
         guard let client else {
-            timelines[key]?.inputs.removeAll { $0.id == input }
+            timelines[key]?.inputs.removeAll { $0 == input }
             return
         }
-        try await client.answer(machine: key.machine, session: key.id, input: input, reply: reply)
+        try await client.answer(machine: key.machine, session: key.id, input: input.id, reply: reply)
     }
 
     // MARK: Starting a session
@@ -554,6 +588,7 @@ final class Store {
         starting.insert(key)
         defer { starting.remove(key) }
         watched.insert(key)
+        follows[key] = Follow()
         var sent = false
         do {
             try Task.checkCancellation()

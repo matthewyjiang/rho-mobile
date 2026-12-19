@@ -202,11 +202,12 @@ struct InputCard: View {
     /// still sending, so nothing answers it twice; if it doesn't, the card
     /// stays, with what was typed, and says why.
     private func answer(_ reply: InputReply) {
+        guard let action = store.write(for: key) else { return }
         state.sending = true
         state.problem = nil
         Task {
             do {
-                try await store.answer(key, input: input.id, reply)
+                try await store.answer(action, input: input, reply)
             } catch {
                 state.problem = store.words(of: error)
                 state.sending = false

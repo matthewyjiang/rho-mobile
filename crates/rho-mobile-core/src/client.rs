@@ -484,17 +484,20 @@ impl Client {
             machines.emit_list();
             (daemon, how)
         };
-        let Some((daemon, generation)) = daemon else {
+        let Some((daemon, attachment)) = daemon else {
             return Ok(());
         };
         match link
-            .attach(&self.inner, &daemon, generation, session, None, how)
+            .attach(&self.inner, &daemon, attachment, session, None, how)
             .await
         {
             Ok(()) | Err(ClientError::Closed) => Ok(()),
             Err(error) => {
-                link.close(&self.inner, session, None);
-                Err(error)
+                if link.close(&self.inner, session, None, Some(attachment)) {
+                    Err(error)
+                } else {
+                    Ok(())
+                }
             }
         }
     }
@@ -507,7 +510,7 @@ impl Client {
     /// If the daemon refuses; the session is forgotten here anyway.
     pub async fn detach(&self, machine: &str, session: &str) -> Result<(), ClientError> {
         let link = self.inner.machine(machine)?;
-        link.close(&self.inner, session, None);
+        link.close(&self.inner, session, None, None);
         let Ok(daemon) = link.daemon(machine) else {
             return Ok(());
         };
@@ -579,9 +582,10 @@ impl Client {
         let id = SessionId::from(session);
         let prompt = prompt_for(text, attachments)?;
         let key = key.0.clone();
-        let _joined = link.join(&self.inner, session)?;
+        let followed = link.state().writable(session)?;
+        let _joined = link.join(&self.inner, session, followed)?;
         let turn = link
-            .send_with_retry(machine, session, |daemon| {
+            .send_with_retry(machine, session, followed, |daemon| {
                 let (id, prompt, key) = (id.clone(), prompt.clone(), key.clone());
                 async move {
                     if with_attachments {
@@ -645,8 +649,9 @@ impl Client {
         let prompt = prompt_for(text, attachments)?;
         // rho-ui-core: a steer idempotency key, as `PromptKey` is for a
         // prompt. A resend whose first answer was lost can steer twice.
+        let followed = link.state().writable(session)?;
         let sent = link
-            .send_with_retry(machine, session, |daemon| {
+            .send_with_retry(machine, session, followed, |daemon| {
                 let (id, prompt) = (id.clone(), prompt.clone());
                 async move {
                     if with_attachments {
@@ -679,7 +684,9 @@ impl Client {
     ///
     /// As the daemon refuses.
     pub async fn stop(&self, machine: &str, session: &str) -> Result<(), ClientError> {
-        let (daemon, _write) = self.daemon_for_write(machine)?;
+        let link = self.inner.machine(machine)?;
+        let (daemon, _write) = link.daemon_for_write(machine)?;
+        link.state().writable(session)?;
         daemon.cancel(&SessionId::from(session)).await?;
         Ok(())
     }
@@ -705,16 +712,17 @@ impl Client {
         reply: InputReply,
     ) -> Result<(), ClientError> {
         let link = self.inner.machine(machine)?;
-        let (id, answer) = {
+        let (id, answer, followed) = {
             let mut state = link.state();
+            let followed = state.writable(session)?;
             let open = state.open(session)?;
             let request = open
                 .request(input)
                 .ok_or(ClientError::UnknownInput { input })?;
-            (request.id(), answer_for(request.form(), reply)?)
+            (request.id(), answer_for(request.form(), reply)?, followed)
         };
         let session_id = SessionId::from(session);
-        link.send_with_retry(machine, session, |daemon| {
+        link.send_with_retry(machine, session, followed, |daemon| {
             let (session_id, answer) = (session_id.clone(), answer.clone());
             async move { daemon.answer(&session_id, id, &answer).await }
         })
@@ -1240,7 +1248,7 @@ enum SendOutcome<T> {
 /// could cancel a retry.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SendSession {
-    Followed,
+    Followed(u64),
     Loose,
 }
 
@@ -1309,7 +1317,14 @@ pub(crate) enum Follow {
 
 /// A session a new connection follows again: its ID, where its events
 /// left off, and how ([`MachineLink::connected`]).
-pub(crate) type Refollow = (String, Option<Cursor>, Follow);
+pub(crate) type Refollow = (String, Option<Cursor>, (u64, Follow));
+
+/// An attach can outlive both its connection and the screen that asked for it.
+#[derive(Clone, Copy)]
+struct Attachment {
+    generation: u64,
+    serial: u64,
+}
 
 /// Takes back a join ([`MachineLink::join`]) that no connection asked
 /// the daemon for yet, as the prompt it was for ends, sent or not: the
@@ -1319,13 +1334,17 @@ pub(crate) type Refollow = (String, Option<Cursor>, Follow);
 /// but isn't asked again for no prompt once its connection closed.
 struct Unjoin {
     link: Arc<MachineLink>,
+    serial: u64,
     session: String,
 }
 
 impl Drop for Unjoin {
     fn drop(&mut self) {
         let mut state = self.link.state();
-        if let Some((events, open)) = state.session(&self.session) {
+        if let Some((events, open)) = state
+            .session(&self.session)
+            .filter(|(_, open)| open.serial == self.serial)
+        {
             match &mut open.writer {
                 Writer::Joining {
                     requested: false, ..
@@ -1393,6 +1412,10 @@ struct LinkState {
     generation: u64,
     daemon: Option<Daemon>,
     sessions: BTreeMap<String, Open>,
+    next_follow: u64,
+    /// A subscription ended without a recovery action. Its absence is not
+    /// permission for a loose write. Only a new replay can lift the block.
+    detached: HashSet<String>,
     /// A suspend is waiting for the writes under way before closing. Until
     /// that close is ordered, a write already due may still start, so one
     /// logical operation spanning requests can finish.
@@ -1415,10 +1438,35 @@ impl LinkState {
             generation: 0,
             daemon: None,
             sessions: BTreeMap::new(),
+            next_follow: 0,
+            detached: HashSet::new(),
             suspending: false,
             suspend_close_sent: false,
             in_flight: 0,
         }
+    }
+
+    fn current(&self, session: &str, attachment: Attachment) -> bool {
+        self.generation == attachment.generation
+            && self.daemon.is_some()
+            && self
+                .sessions
+                .get(session)
+                .is_some_and(|open| open.serial == attachment.serial)
+    }
+
+    fn writable(&self, session: &str) -> Result<SendSession, ClientError> {
+        if self.detached.contains(session) {
+            return Err(ClientError::NotAttached {
+                session: session.to_owned(),
+            });
+        }
+        Ok(self
+            .sessions
+            .get(session)
+            .map_or(SendSession::Loose, |open| {
+                SendSession::Followed(open.serial)
+            }))
     }
 
     /// Opens `session` to follow whenever the machine connects, as `role`
@@ -1431,7 +1479,7 @@ impl LinkState {
         machine: &str,
         session: &str,
         role: Role,
-    ) -> Result<Option<(Daemon, u64)>, ClientError> {
+    ) -> Result<Option<(Daemon, Attachment)>, ClientError> {
         if self.gone {
             return Err(ClientError::UnknownMachine {
                 machine: machine.to_owned(),
@@ -1440,9 +1488,18 @@ impl LinkState {
         if self.sessions.contains_key(session) {
             return Ok(None);
         }
-        let open = Open::new(session, role);
+        self.next_follow += 1;
+        let open = Open::new(session, role, self.next_follow);
         self.sessions.insert(session.to_owned(), open);
-        Ok(self.daemon.clone().map(|daemon| (daemon, self.generation)))
+        Ok(self.daemon.clone().map(|daemon| {
+            (
+                daemon,
+                Attachment {
+                    generation: self.generation,
+                    serial: self.next_follow,
+                },
+            )
+        }))
     }
 
     /// Open `session`, with where its events go, which may be sent only
@@ -1493,17 +1550,21 @@ impl MachineLink {
                 let not_attached = || ClientError::NotAttached {
                     session: session.to_owned(),
                 };
+                let current = state.writable(session)?;
+                if followed != SendSession::Loose && current != followed {
+                    return Err(not_attached());
+                }
                 let waiting_for_attach = match (followed, state.sessions.get_mut(session)) {
                     (SendSession::Loose, _) => false,
-                    (SendSession::Followed, None) => return Err(not_attached()),
-                    (SendSession::Followed, Some(open))
+                    (SendSession::Followed(_), None) => return Err(not_attached()),
+                    (SendSession::Followed(_), Some(open))
                         if open.attach_failed_on == Some(generation) =>
                     {
                         return Err(not_attached());
                     }
                     // Observed, it takes nothing; once the attach its prompt
                     // asked for was refused, the prompt fails with why.
-                    (SendSession::Followed, Some(open)) if open.writer.observes() => {
+                    (SendSession::Followed(_), Some(open)) if open.writer.observes() => {
                         return Err(match (&open.join_refused, open.writer) {
                             (Some(refused), _) => refused.clone(),
                             (None, Writer::Run) => ClientError::Busy {
@@ -1512,7 +1573,7 @@ impl MachineLink {
                             (None, _) => not_attached(),
                         });
                     }
-                    (SendSession::Followed, Some(open)) => {
+                    (SendSession::Followed(_), Some(open)) => {
                         // As rho-ui's desktop: a send goes once the
                         // session's attach on this connection answered, so
                         // its daemon has it loaded.
@@ -1546,9 +1607,14 @@ impl MachineLink {
 
     /// Returns once `session` is no longer followed, as after
     /// [`Client::detach`].
-    async fn session_gone(&self, session: &str, changes: &mut watch::Receiver<u64>) {
+    async fn session_gone(
+        &self,
+        session: &str,
+        followed: SendSession,
+        changes: &mut watch::Receiver<u64>,
+    ) {
         loop {
-            if !self.state().sessions.contains_key(session) {
+            if self.state().writable(session).ok() != Some(followed) {
                 return;
             }
             if changes.changed().await.is_err() {
@@ -1578,9 +1644,18 @@ impl MachineLink {
         self: &Arc<Self>,
         inner: &Arc<Inner>,
         session: &str,
+        followed: SendSession,
     ) -> Result<Option<Unjoin>, ClientError> {
+        let SendSession::Followed(serial) = followed else {
+            return Ok(None);
+        };
         let attach = {
             let mut state = self.state();
+            if state.writable(session)? != followed {
+                return Err(ClientError::NotAttached {
+                    session: session.to_owned(),
+                });
+            }
             let (generation, daemon) = (state.generation, state.daemon.clone());
             let Some((events, open)) = state.session(session) else {
                 return Ok(None);
@@ -1613,7 +1688,16 @@ impl MachineLink {
             open.attached_on = None;
             open.attach_failed_on = None;
             let cursor = open.session.reattach();
-            daemon.map(|daemon| (daemon, generation, cursor))
+            daemon.map(|daemon| {
+                (
+                    daemon,
+                    Attachment {
+                        generation,
+                        serial: open.serial,
+                    },
+                    cursor,
+                )
+            })
         };
         self.touch();
         if let Some((daemon, generation, cursor)) = attach {
@@ -1634,6 +1718,7 @@ impl MachineLink {
             });
         }
         Ok(Some(Unjoin {
+            serial,
             link: Arc::clone(self),
             session: session.to_owned(),
         }))
@@ -1648,17 +1733,13 @@ impl MachineLink {
         self: &Arc<Self>,
         machine: &str,
         session: &str,
+        followed: SendSession,
         mut request: F,
     ) -> Result<T, ClientError>
     where
         F: FnMut(Daemon) -> Fut,
         Fut: Future<Output = Result<T, DaemonError>>,
     {
-        let followed = if self.state().sessions.contains_key(session) {
-            SendSession::Followed
-        } else {
-            SendSession::Loose
-        };
         let mut changes = self.changes.subscribe();
         let mut attempt = SendAttempt::First;
         loop {
@@ -1672,21 +1753,27 @@ impl MachineLink {
                 }
                 Err(error) => return Err(error),
             };
-            let result = if followed == SendSession::Followed {
-                let gone = self.session_gone(session, &mut changes);
+            let result = if followed == SendSession::Loose {
+                request(daemon).await
+            } else {
+                let gone = self.session_gone(session, followed, &mut changes);
                 tokio::select! {
-                    result = request(daemon) => result,
+                    biased;
                     () = gone => {
                         drop(guard);
                         return Err(ClientError::NotAttached {
                             session: session.to_owned(),
                         });
                     }
+                    result = request(daemon) => result,
                 }
-            } else {
-                request(daemon).await
             };
             drop(guard);
+            if followed != SendSession::Loose && self.state().writable(session)? != followed {
+                return Err(ClientError::NotAttached {
+                    session: session.to_owned(),
+                });
+            }
             match result {
                 Ok(done) => return Ok(done),
                 Err(DaemonError::Closed | DaemonError::Stopping(_)) => {
@@ -1809,13 +1896,28 @@ impl MachineLink {
     /// changed, and records what it says of itself in its row
     /// ([`Inner::feed`]). Nothing for a session not open.
     fn change_open(self: &Arc<Self>, inner: &Inner, session: &str, change: impl FnOnce(&mut Open)) {
-        let mut state = self.state();
+        self.apply_change(inner, session, self.state(), change);
+    }
+
+    fn apply_change(
+        self: &Arc<Self>,
+        inner: &Inner,
+        session: &str,
+        mut state: MutexGuard<'_, LinkState>,
+        change: impl FnOnce(&mut Open),
+    ) {
+        let generation = state.generation;
         let Some((events, open)) = state.session(session) else {
             return;
         };
         change(open);
+        let fresh =
+            open.resume.is_some() && open.attached_on == Some(generation) && open.caught_up();
         note_changes(events, &self.id, session, open);
         let changed = open.caught_up() && open.live_changed();
+        if fresh {
+            state.detached.remove(session);
+        }
         drop(state);
         if changed {
             inner.feed(self, session);
@@ -1824,12 +1926,24 @@ impl MachineLink {
 
     /// Stops following `session`, and tells the app why with `reason` if
     /// it was open: its row shows what the daemon's jobs say again.
-    fn close(self: &Arc<Self>, inner: &Inner, session: &str, reason: Option<DetachReason>) {
+    fn close(
+        self: &Arc<Self>,
+        inner: &Inner,
+        session: &str,
+        reason: Option<DetachReason>,
+        expected: Option<Attachment>,
+    ) -> bool {
         let mut state = self.state();
+        if expected.is_some_and(|a| !state.current(session, a)) {
+            return false;
+        }
         if state.sessions.remove(session).is_none() {
-            return;
+            return false;
         }
         if let Some(reason) = reason {
+            if matches!(reason, DetachReason::Failed { .. }) {
+                state.detached.insert(session.to_owned());
+            }
             state.events.send(ClientEvent::SessionDetached {
                 machine: self.id.clone(),
                 session: session.to_owned(),
@@ -1839,6 +1953,7 @@ impl MachineLink {
         drop(state);
         self.touch();
         inner.unfeed(self, [session]);
+        true
     }
 
     /// Records whether rho continues open `session`, as `sessions`, the
@@ -1961,7 +2076,7 @@ impl MachineLink {
                     *requested = true;
                 }
                 let how = open.writer.follow()?;
-                Some((id.clone(), open.cursor.clone(), how))
+                Some((id.clone(), open.cursor.clone(), (open.serial, how)))
             })
             .collect();
         (open, generation)
@@ -2021,9 +2136,17 @@ impl MachineLink {
         inner.change_list(|sessions| sessions.connected(&machine.id, identity));
         let attaches = open.into_iter().map(|(id, cursor, how)| {
             let (inner, machine, daemon) = (&inner, &machine, &daemon);
+            let (serial, how) = how;
             async move {
                 machine
-                    .reattach(inner, daemon, generation, &id, cursor, how)
+                    .reattach(
+                        inner,
+                        daemon,
+                        Attachment { generation, serial },
+                        &id,
+                        cursor,
+                        how,
+                    )
                     .await;
             }
         });
@@ -2047,32 +2170,34 @@ impl MachineLink {
         self: &Arc<Self>,
         inner: &Inner,
         daemon: &Daemon,
-        generation: u64,
+        attachment: Attachment,
         session: &str,
         cursor: Option<Cursor>,
         how: Follow,
     ) -> Result<(), ClientError> {
+        if !self.state().current(session, attachment) {
+            return Ok(());
+        }
         let id = SessionId::from(session);
         let attached = match how {
-            Follow::Attach => daemon.attach(&id, cursor.as_ref()).await?,
-            Follow::Observe => daemon.observe(&id, cursor.as_ref()).await?,
+            Follow::Attach => daemon.attach(&id, cursor.as_ref()).await,
+            Follow::Observe => daemon.observe(&id, cursor.as_ref()).await,
         };
-        let elapsed = attached.turn_elapsed();
-        {
-            let mut state = self.state();
-            if state.generation == generation && state.daemon.is_some() {
-                if let Some((events, open)) = state.session(session) {
-                    open.attached_on = Some(generation);
-                    open.attach_failed_on = None;
-                    if how == Follow::Attach && matches!(open.writer, Writer::Joining { .. }) {
-                        set_writer(events, &self.id, session, open, Writer::Person);
-                    }
-                }
-                drop(state);
-                self.touch();
-            }
+        let mut state = self.state();
+        if !state.current(session, attachment) {
+            return Ok(());
         }
-        self.change_open(inner, session, |open| {
+        let attached = attached?;
+        let elapsed = attached.turn_elapsed();
+        let Some((events, open)) = state.session(session) else {
+            return Ok(());
+        };
+        open.attached_on = Some(attachment.generation);
+        open.attach_failed_on = None;
+        if how == Follow::Attach && matches!(open.writer, Writer::Joining { .. }) {
+            set_writer(events, &self.id, session, open, Writer::Person);
+        }
+        self.apply_change(inner, session, state, |open| {
             open.workspace = Some(attached.workspace().to_path_buf());
             let continuity = open.session.attached(attached);
             open.resume = Some(match continuity {
@@ -2093,20 +2218,20 @@ impl MachineLink {
         self: &Arc<Self>,
         inner: &Inner,
         daemon: &Daemon,
-        generation: u64,
+        attachment: Attachment,
         session: &str,
         cursor: Option<Cursor>,
         how: Follow,
     ) -> Result<(), ClientError> {
         let mut first = self
-            .attach(inner, daemon, generation, session, cursor.clone(), how)
+            .attach(inner, daemon, attachment, session, cursor.clone(), how)
             .await;
         if matches!(
             first,
             Err(ClientError::Daemon { .. } | ClientError::Busy { .. })
         ) {
             first = self
-                .attach(inner, daemon, generation, session, cursor, how)
+                .attach(inner, daemon, attachment, session, cursor, how)
                 .await;
         }
         first
@@ -2124,7 +2249,7 @@ impl MachineLink {
         self: &Arc<Self>,
         inner: &Inner,
         daemon: &Daemon,
-        generation: u64,
+        attachment: Attachment,
         session: &str,
         mut cursor: Option<Cursor>,
         mut how: Follow,
@@ -2132,25 +2257,17 @@ impl MachineLink {
         // Twice at most: an observe refused isn't tried again here.
         loop {
             let Err(error) = self
-                .attach_retried(inner, daemon, generation, session, cursor, how)
+                .attach_retried(inner, daemon, attachment, session, cursor, how)
                 .await
             else {
                 return;
             };
             let observe = {
                 let mut state = self.state();
-                let current = state.generation == generation;
-                let Some((events, open)) = state.session(session).filter(|_| current) else {
-                    // A connection since follows it again.
-                    if error != ClientError::Closed {
-                        drop(state);
-                        self.report_detach(
-                            session,
-                            DetachReason::Failed {
-                                message: error.to_string(),
-                            },
-                        );
-                    }
+                if !state.current(session, attachment) {
+                    return;
+                }
+                let Some((events, open)) = state.session(session) else {
                     return;
                 };
                 // The connection's end settles a join's attach
@@ -2163,12 +2280,13 @@ impl MachineLink {
                     set_writer(events, &self.id, session, open, Writer::Run);
                     Some(open.session.reattach())
                 } else {
-                    open.attach_failed_on = Some(generation);
+                    open.attach_failed_on = Some(attachment.generation);
                     None
                 }
             };
             let Some(observed_from) = observe else {
                 self.report_detach(
+                    attachment,
                     session,
                     DetachReason::Failed {
                         message: error.to_string(),
@@ -2184,10 +2302,10 @@ impl MachineLink {
 
     /// Tells the app `session` couldn't attach, while keeping it wanted for
     /// the next connection.
-    fn report_detach(&self, session: &str, reason: DetachReason) {
+    fn report_detach(&self, attachment: Attachment, session: &str, reason: DetachReason) {
         let reported = {
             let state = self.state();
-            if state.sessions.contains_key(session) {
+            if state.current(session, attachment) {
                 state.events.send(ClientEvent::SessionDetached {
                     machine: self.id.clone(),
                     session: session.to_owned(),
@@ -2244,7 +2362,14 @@ impl MachineLink {
                         let Some(how) = open.writer.follow() else {
                             return;
                         };
-                        (open.session.reattach(), generation, how)
+                        (
+                            open.session.reattach(),
+                            Attachment {
+                                generation,
+                                serial: open.serial,
+                            },
+                            how,
+                        )
                     };
                     let (machine, daemon) = (Arc::clone(self), daemon.clone());
                     let shared = Arc::clone(inner);
@@ -2261,10 +2386,11 @@ impl MachineLink {
                             message: "The daemon stopped sending updates for this session."
                                 .to_owned(),
                         }),
+                        None,
                     );
                 }
                 Detached::Deleted => {
-                    self.close(inner, session.as_str(), Some(DetachReason::Deleted));
+                    self.close(inner, session.as_str(), Some(DetachReason::Deleted), None);
                 }
                 // Only an observer hears it, once nothing writes the
                 // session: a subagent's run ended. Not followed again, as
@@ -2394,6 +2520,8 @@ fn note_composing(events: &Events, machine: &str, session: &str, open: &mut Open
 
 /// A session the app follows.
 struct Open {
+    /// Distinguishes a fresh follow of the same session on the same connection.
+    serial: u64,
     session: Session,
     /// Its rows and turns.
     transcript: Transcript,
@@ -2439,8 +2567,9 @@ struct Open {
 }
 
 impl Open {
-    fn new(session: &str, role: Role) -> Self {
+    fn new(session: &str, role: Role, serial: u64) -> Self {
         Self {
+            serial,
             role,
             writer: match role {
                 Role::Own => Writer::Person,
@@ -2563,10 +2692,92 @@ impl Open {
 mod tests {
     use super::*;
 
+    async fn timeline(client: &Client, id: &str) {
+        loop {
+            if matches!(client.next_event().await,
+                ClientEvent::TimelineReplaced { session, .. } if session == id)
+            {
+                return;
+            }
+        }
+    }
+
+    async fn rejects_writes(client: &Client, fake: &crate::FakeMachine) {
+        let sent = client
+            .prompt("devbox", "work", "stale", vec![], &PromptKey::new())
+            .await;
+        assert_eq!(
+            fake.prompts("work"),
+            0,
+            "a detached prompt reached the daemon: {sent:?}"
+        );
+        assert!(matches!(sent, Err(ClientError::NotAttached { .. })));
+        assert!(matches!(
+            client.steer("devbox", "work", "stale", vec![]).await,
+            Err(ClientError::NotAttached { .. })
+        ));
+        assert!(matches!(
+            client.stop("devbox", "work").await,
+            Err(ClientError::NotAttached { .. })
+        ));
+        assert!(matches!(
+            client
+                .answer(
+                    "devbox",
+                    "work",
+                    1,
+                    InputReply::Questions {
+                        answers: HashMap::new()
+                    }
+                )
+                .await,
+            Err(ClientError::NotAttached { .. })
+        ));
+    }
+
+    /// Neither acquiring nor dropping a previous prompt's join may take
+    /// the next follow-up away from the person while it waits offline.
     #[test]
-    fn an_unknown_detach_ends_the_follow_without_reporting_deletion() {
+    fn a_reopened_subagent_owns_its_own_join() {
+        let fake = crate::FakeMachine::start();
+        let client = Client::new();
+        client
+            .connect(&fake.machine("devbox".to_owned()))
+            .expect("a valid machine");
+        client.begin_suspend();
+        smol::block_on(client.suspend());
+        let link = client.inner.machine("devbox").expect("the machine");
+        let observe_ended = || {
+            let mut state = link.state();
+            state
+                .follow("devbox", "sub", Role::Subagent)
+                .expect("follow offline");
+            let open = state.open("sub").expect("observed");
+            open.continues = true;
+            open.writer = Writer::Ended;
+            state.writable("sub").expect("current follow")
+        };
+        let old = observe_ended();
+        let first = link.join(&client.inner, "sub", old).expect("first prompt");
+        smol::block_on(client.detach("devbox", "sub")).expect("leave sub");
+        let current = observe_ended();
+        assert!(matches!(
+            link.join(&client.inner, "sub", old),
+            Err(ClientError::NotAttached { .. })
+        ));
+        let _second = link
+            .join(&client.inner, "sub", current)
+            .expect("second prompt");
+        drop(first);
+        let timeline = client.timeline("devbox", "sub").expect("still followed");
+        assert!(matches!(timeline.composing.writer, SessionWriter::Person));
+    }
+
+    #[test]
+    fn an_unknown_detach_blocks_writes_until_a_fresh_follow() {
         let fake = crate::FakeMachine::start();
         fake.save_session("work", "Work");
+        fake.save_session("other", "Other");
         let client = Client::new();
         client
             .connect(&fake.machine("devbox".to_owned()))
@@ -2574,12 +2785,17 @@ mod tests {
         smol::block_on(smol::future::or(
             async {
                 client.attach("devbox", "work").await.expect("follow work");
-                while !matches!(
-                    client.next_event().await,
-                    ClientEvent::TimelineReplaced { .. }
-                ) {}
+                timeline(&client, "work").await;
                 let link = client.inner.machine("devbox").expect("the machine");
                 let daemon = client.daemon("devbox").expect("connected");
+                let old = link.state().writable("work").expect("following");
+                let old_attach = {
+                    let state = link.state();
+                    Attachment {
+                        generation: state.generation,
+                        serial: state.sessions["work"].serial,
+                    }
+                };
                 link.route(
                     &client.inner,
                     &daemon,
@@ -2588,10 +2804,6 @@ mod tests {
                         reason: Detached::Unknown,
                     },
                 );
-                assert!(matches!(
-                    client.timeline("devbox", "work"),
-                    Err(ClientError::NotAttached { .. })
-                ));
                 loop {
                     if let ClientEvent::SessionDetached {
                         machine,
@@ -2607,10 +2819,49 @@ mod tests {
                         break;
                     }
                 }
+                assert!(matches!(
+                    client.timeline("devbox", "work"),
+                    Err(ClientError::NotAttached { .. })
+                ));
+                client
+                    .prompt("devbox", "other", "loose", vec![], &PromptKey::new())
+                    .await
+                    .expect("a loose prompt");
+                client
+                    .attach("devbox", "other")
+                    .await
+                    .expect("another subscription");
+                timeline(&client, "other").await;
+                rejects_writes(&client, &fake).await;
+
+                // The synthetic detach only reached the client, not the fake daemon.
+                client.detach("devbox", "work").await.expect("leave work");
+                assert!(matches!(
+                    client.stop("devbox", "work").await,
+                    Err(ClientError::NotAttached { .. })
+                ));
+                client
+                    .attach("devbox", "work")
+                    .await
+                    .expect("follow afresh");
+                timeline(&client, "work").await;
+                // An old attach refusal must not close the replacement.
+                assert!(!link.close(&client.inner, "work", None, Some(old_attach)));
+                let delayed: Result<(), ClientError> = link
+                    .send_with_retry("devbox", "work", old, |_| async {
+                        panic!("an old request reached the new subscription")
+                    })
+                    .await;
+                assert!(matches!(delayed, Err(ClientError::NotAttached { .. })));
+                client
+                    .prompt("devbox", "work", "fresh", vec![], &PromptKey::new())
+                    .await
+                    .expect("a fresh prompt");
+                assert_eq!(fake.prompts("work"), 1);
             },
             async {
                 smol::Timer::after(Duration::from_secs(10)).await;
-                panic!("the client did not report the detach");
+                panic!("the client did not settle the subscription");
             },
         ));
     }
