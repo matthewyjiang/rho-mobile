@@ -692,12 +692,17 @@ final class Store {
         clearPushProblems(machine: saved.id)
         devices[saved.id] = nil
         if let index = machines.firstIndex(where: { $0.id == saved.id }) {
-            retire(saved.id)
+            // Leave the live link for `connect` to replace. The same
+            // credential must keep its push registration; a different one
+            // unregisters on that old connection. Forget is the path that
+            // unregisters through `retire`.
+            dropMachineState(saved.id)
             machines[index] = summary
         } else {
             machines.append(summary)
         }
         connect(saved, token: paired.token, with: client)
+        list = client.sessions()
     }
 
     /// Forgets `machine`, its token, push key and sessions, and disconnects
@@ -711,8 +716,9 @@ final class Store {
         if client != nil { MachineBook.forget(machine) }
     }
 
-    private func retire(_ machine: String) {
-        let pairing = machinePairings[machine]
+    /// Drops the screens and lists that belonged to this machine's current
+    /// pairing. The client link stays until the caller replaces or removes it.
+    private func dropMachineState(_ machine: String) {
         listStates[machine] = nil
         for key in watched where key.machine == machine {
             watched.remove(key)
@@ -727,6 +733,11 @@ final class Store {
         agents = agents.filter { $0.key.machine != machine }
         machinePairings[machine] = nil
         pushAgain = pushAgain.filter { $0.machine != machine }
+    }
+
+    private func retire(_ machine: String) {
+        let pairing = machinePairings[machine]
+        dropMachineState(machine)
         guard let client else { return }
         // A pairing already replaced under this ID must stay: a late
         // unregister belongs to the pairing captured above, and a mismatch

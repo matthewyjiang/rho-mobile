@@ -140,6 +140,60 @@ final class PushUITests: XCTestCase {
         }
     }
 
+    /// Pasting the same reusable pairing string again keeps the device
+    /// credential. That reconnect must not unregister the confirmed
+    /// registration: an alert sent before the replacement registers again
+    /// would otherwise be missed.
+    func testSameCredentialRePairKeepsPushRegistration() async throws {
+        let fake = FakeMachine.start()
+        defer { withExtendedLifetime(fake) {} }
+        let reader = try await connectedReader(fake)
+        let app = launchWithPush()
+        let paste = fake.pairing(name: "devbox")
+        pair(app, paste)
+        openMachine(app, "devbox")
+        expectConnected(app)
+        let toggle = app.switches["Notifications"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: wait), "push is offered")
+        tap(toggle)
+        eventually("the toggle is on") { toggle.value as? String == "1" }
+        await eventuallyAsync("the device registers") {
+            let registration = await pushRegistration(reader)
+            return registration.read && registration.environments.contains(.sandbox)
+        }
+
+        app.navigationBars.buttons.firstMatch.tap()
+        // Watch the daemon across the replacement, not after it: a mistaken
+        // unregister can be followed by a fresh register before the machine
+        // screen is open again. Detached so the pairing taps, which occupy
+        // the main actor, cannot pause the reads.
+        let watch = Task.detached {
+            let deadline = Date.now.addingTimeInterval(12)
+            var read = false
+            var dropped = false
+            repeat {
+                if let devices = try? await reader.devices(machine: "reader") {
+                    read = true
+                    if !devices.devices.contains(where: { $0.push == .sandbox }) {
+                        dropped = true
+                    }
+                }
+                await Task.yield()
+            } while Date.now < deadline
+            return (read, dropped)
+        }
+        pairAgain(app, paste)
+        let row = app.staticTexts["devbox"]
+        XCTAssertTrue(row.waitForExistence(timeout: wait), "the machine is listed again")
+        row.tap()
+        expectConnected(app)
+        XCTAssertTrue(toggle.waitForExistence(timeout: wait), "push is offered again")
+        XCTAssertEqual(toggle.value as? String, "1", "the saved choice stays on")
+        let observed = await watch.value
+        XCTAssertTrue(observed.0, "the devices were read")
+        XCTAssertFalse(observed.1, "same-credential re-pair unregistered push")
+    }
+
     /// Denied permission blocks delivery, not editing the saved choice.
     func testDeniedPermissionDoesNotRegister() async throws {
         let fake = FakeMachine.start()
