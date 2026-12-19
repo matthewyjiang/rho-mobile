@@ -33,6 +33,179 @@ final class SessionUITests: XCTestCase {
         }
     }
 
+    func testHistoryJoinsARealPageAtTheReadingPosition() {
+        let fake = FakeMachine.startHistory()
+        fake.holdHistory()
+        defer { fake.releaseHistory() }
+        let app = launch(forgetting: true, textSize: .large)
+        pair(app, fake.pairing(name: "devbox"))
+        openSession(app, titled: "History")
+        func question(_ n: Int) -> XCUIElement { app.staticTexts["Question \(n): what does this do?"] }
+        XCTAssertTrue(question(59).waitForExistence(timeout: wait))
+        XCTAssertFalse(question(50).exists)
+        XCTAssertFalse(fake.historyWaiting())
+        let anchor = app.staticTexts["Answer 54"]
+        XCTAssertTrue(anchor.waitForExistence(timeout: wait))
+        while !fake.historyWaiting() {
+            let y = anchor.frame.minY
+            app.scrollViews.firstMatch.swipeDown(velocity: .fast)
+            if anchor.frame.minY <= y { break }
+        }
+        eventually("one history page requested") { fake.historyWaiting() }
+        XCTAssertTrue(anchor.isHittable)
+        let y = anchor.frame.minY
+        fake.releaseHistory()
+        XCTAssertTrue(question(50).waitForExistence(timeout: wait))
+        eventually("the retained answer stays in place") { anchor.isHittable && abs(anchor.frame.minY - y) <= 1 }
+        XCTAssertFalse(question(0).exists)
+        fake.deliver(session: "old", reply: "Delivered after paging.")
+        XCTAssertTrue(app.staticTexts["Delivered after paging."].waitForExistence(timeout: wait))
+        XCTAssertTrue(question(50).exists)
+        XCTAssertTrue(question(59).exists)
+    }
+
+    func testHistoryHoldsTheFirstStepWhenWorkGroupsJoin() {
+        for first in [4, 3] {
+            let app = launch(forgetting: false, textSize: .large, mockup: "04-session-history-work-\(first)")
+            let load = app.buttons["Earlier messages"]
+            XCTAssertTrue(load.wait(for: \.isHittable, toEqual: true, timeout: wait))
+            if first == 3 { app.buttons["Read 2 files"].tap() }
+            let step = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@", "part-\(first).rs")
+            ).firstMatch
+            XCTAssertTrue(step.wait(for: \.isHittable, toEqual: true, timeout: wait))
+            let y = step.frame.minY
+            load.tap()
+            XCTAssertTrue(app.buttons["Worked"].waitForExistence(timeout: wait))
+            eventually("the original work step stays in place") { step.isHittable && abs(step.frame.minY - y) <= 1 }
+        }
+    }
+
+    func testHistoryLeavesFoldedStepsClosedWhenWorkGroupsJoin() {
+        let app = launch(forgetting: false, mockup: "04-session-history-work-3")
+        let before = app.buttons["Read 2 files"]
+        XCTAssertTrue(before.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        let y = before.frame.minY
+        app.buttons["Earlier messages"].tap()
+        let after = app.buttons["Read 4 files"]
+        eventually("the folded group stays in place") { after.isHittable && abs(after.frame.minY - y) <= 1 }
+        XCTAssertEqual(after.value as? String, "Folded")
+    }
+
+    func testHistoryKeepsTheOpenTurnWhenEarlierMessagesArrive() {
+        let app = launch(forgetting: false, textSize: .large, mockup: "04-session-history")
+        let field = app.textFields["Composer"]
+        func reply(_ run: Int) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Run \(run) passed.")).firstMatch
+        }
+        func scrollBack(from run: Int, until reached: () -> Bool) {
+            let keyboard = app.keyboards.firstMatch
+            let anchor = reply(run)
+            let nav = app.navigationBars.firstMatch
+            let bar = composerBar(app)
+            let draft = field.value as? String ?? ""
+            while !reached() {
+                let y = anchor.frame.minY
+                let typing = keyboard.exists
+                // The scroll view extends behind the keyboard. Recompute the
+                // visible strip on each drag as the keyboard slides away.
+                let inset = field.frame.height
+                let top = nav.frame.maxY + inset
+                let bottom = bar.frame.minY - inset
+                XCTAssertGreaterThan(bottom, top)
+                let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: top))
+                start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: bottom - top)),
+                            withVelocity: .fast, thenHoldForDuration: 0)
+                XCTAssertEqual(field.value as? String ?? "", draft, "scrolling must not type into the draft")
+                if anchor.frame.minY <= y, typing == keyboard.exists { break }
+            }
+        }
+
+        XCTAssertTrue(reply(15).wait(for: \.isHittable, toEqual: true, timeout: wait))
+        XCTAssertFalse(reply(10).exists)
+        let retry = app.buttons["Retry loading earlier messages"]
+        scrollBack(from: 11) { retry.isHittable }
+        XCTAssertTrue(retry.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        let worked = app.buttons.matching(NSPredicate(format: "label == 'Worked'")).firstMatch
+        worked.tap()
+        let tool = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'run-11.log'")).firstMatch
+        XCTAssertTrue(tool.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        let y = tool.frame.minY
+        retry.tap()
+        XCTAssertTrue(reply(6).waitForExistence(timeout: wait))
+        eventually("the same open tool stays in place") {
+            tool.isHittable && abs(tool.frame.minY - y) <= 1
+        }
+        XCTAssertFalse(reply(1).exists)
+        field.tap()
+        XCTAssertTrue(field.wait(for: \.hasKeyboardFocus, toEqual: true, timeout: wait))
+        XCTAssertTrue(tool.isHittable)
+        scrollBack(from: 6) { reply(1).exists }
+        XCTAssertTrue(reply(1).waitForExistence(timeout: wait))
+        XCTAssertFalse(app.buttons["Earlier messages"].exists)
+        scrollBack(from: 1) { reply(1).isHittable }
+        XCTAssertTrue(reply(1).wait(for: \.isHittable, toEqual: true, timeout: wait))
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Run 11 passed.'")).count, 1)
+    }
+
+    func testComposerFocusKeepsTheParagraphBeingRead() {
+        checkComposerFocus(afterScrollingBack: true)
+    }
+
+    func testComposerFocusKeepsTheLatestParagraphAboveTheKeyboard() {
+        checkComposerFocus(afterScrollingBack: false)
+    }
+
+    private func checkComposerFocus(afterScrollingBack: Bool) {
+        let app = launch(forgetting: false, textSize: .large, mockup: "04-session-long")
+        let bar = composerBar(app)
+        let field = app.textFields["Composer"]
+        let keyboard = app.keyboards.firstMatch
+        let nav = app.navigationBars.firstMatch
+        func paragraph(_ number: Int) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Paragraph \(number). ")).firstMatch
+        }
+        func waitUntilVisible(_ text: XCUIElement) {
+            var previous = [CGFloat]()
+            eventually("paragraph settled between the navigation bar and composer") {
+                let frame = text.frame
+                let top = nav.frame.maxY
+                let bottom = bar.frame.minY
+                let bounds = [top, frame.minY, frame.maxY, bottom]
+                defer { previous = bounds }
+                return bounds == previous && !frame.isEmpty && frame.minY >= top && frame.maxY <= bottom
+            }
+        }
+
+        let last = paragraph(18)
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        waitUntilVisible(last)
+        let target = afterScrollingBack ? paragraph(9) : last
+        if afterScrollingBack {
+            XCTAssertTrue(target.exists)
+            let top = nav.frame.maxY
+            let startY = top + field.frame.height
+            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: startY))
+            while target.frame.minY < top {
+                let y = target.frame.minY
+                let distance = min(startY - y, bar.frame.minY - startY)
+                start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)),
+                            withVelocity: .slow, thenHoldForDuration: 0.3)
+                if target.frame.minY <= y { break }
+            }
+            waitUntilVisible(target)
+            XCTAssertGreaterThan(last.frame.minY, bar.frame.minY)
+        }
+
+        XCTAssertFalse(field.hasKeyboardFocus || keyboard.exists)
+        field.tap()
+        XCTAssertTrue(field.wait(for: \.hasKeyboardFocus, toEqual: true, timeout: wait))
+        XCTAssertTrue(keyboard.waitForExistence(timeout: wait))
+        waitUntilVisible(target)
+        XCTAssertTrue(field.hasKeyboardFocus && keyboard.frame.intersects(app.frame))
+        XCTAssertLessThanOrEqual(bar.frame.maxY, keyboard.frame.minY)
+    }
+
     func testLongSenderMessageFoldsAboveItsAttachments() {
         let app = launch(forgetting: false, mockup: "04-session-long-message")
 

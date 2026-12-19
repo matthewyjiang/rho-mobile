@@ -32,8 +32,8 @@ use crate::{
     lock,
     outgoing::{prompt_for, OutgoingAttachment},
     session_list::{
-        self, session_key, AgentsListing, Freshness, ListToggle, Live, Read, SessionListing,
-        SessionMove, Sessions,
+        self, session_key, AgentsListing, ListToggle, Live, Read, SessionListing, SessionMove,
+        Sessions,
     },
     snapshot::InputPrompt,
     timeline::{Composing, ContextUse, SessionTimeline, SessionWriter, TurnState},
@@ -238,7 +238,14 @@ impl Client {
     /// Disconnects machine `id` and forgets it, with its sessions.
     pub fn remove(&self, id: &str) {
         // Bound first, so the machines lock is released before retiring.
-        let removed = lock(&self.inner.machines).remove(id);
+        let removed = {
+            let mut machines = lock(&self.inner.machines);
+            let removed = machines.remove(id);
+            machines.events.send(ClientEvent::MachineRemoved {
+                machine: id.to_owned(),
+            });
+            removed
+        };
         if let Some(link) = removed {
             link.retire();
         }
@@ -302,8 +309,8 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// If the machine, or another its family runs on, isn't connected, or a
-    /// daemon refuses, as one from before session marks does: the list
+    /// If the machine, or another its family runs on, has no current list,
+    /// or a daemon refuses, as one from before session marks does: the list
     /// shows the sessions as their daemons have them, those of a machine
     /// not connected as they were.
     pub async fn move_session(
@@ -316,34 +323,35 @@ impl Client {
         // suspend can't fall between one family's marks.
         let writes = {
             let mut machines = lock(&self.inner.machines);
-            let mut available = HashMap::new();
-            for (id, entry) in &machines.entries {
-                if let Ok((daemon, write)) = entry.link.daemon_for_write(id) {
-                    available.insert(id.clone(), (Arc::clone(&entry.link), daemon, write));
-                }
-            }
-            if !machines.entries.contains_key(machine) {
-                return Err(ClientError::UnknownMachine {
-                    machine: machine.to_owned(),
-                });
-            }
-            if !available.contains_key(machine) {
+            let starter =
+                machines
+                    .entries
+                    .get(machine)
+                    .ok_or_else(|| ClientError::UnknownMachine {
+                        machine: machine.to_owned(),
+                    })?;
+            if starter.list_state != Some(ListState::Current) {
                 return Err(ClientError::NotConnected {
                     machine: machine.to_owned(),
                 });
             }
-            let marks = machines.sessions.mark(machine, session, to, |machine| {
-                available.contains_key(machine)
-            });
+            let mut writes = Vec::new();
+            for (id, marks) in machines.sessions.marks(machine, session, to) {
+                let entry = machines
+                    .entries
+                    .get(&id)
+                    .filter(|entry| entry.list_state == Some(ListState::Current))
+                    .ok_or_else(|| ClientError::NotConnected {
+                        machine: id.clone(),
+                    })?;
+                let (daemon, write) = entry.link.daemon_for_write(&id)?;
+                writes.push((Arc::clone(&entry.link), daemon, write, marks));
+            }
+            for (link, _, _, marks) in &writes {
+                machines.sessions.show_marks(&link.id, marks);
+            }
             machines.emit_list();
-            marks
-                .into_iter()
-                .filter_map(|(machine, marks)| {
-                    available
-                        .remove(&machine)
-                        .map(|(link, daemon, write)| (link, daemon, write, marks))
-                })
-                .collect::<Vec<_>>()
+            writes
         };
         let mut marked = Ok(());
         for (link, daemon, write, marks) in writes {
@@ -517,6 +525,66 @@ impl Client {
         // Sent even when the session was already forgotten here: an attach
         // of it may still be on its way, which this then follows on the wire.
         daemon.detach(&SessionId::from(session)).await?;
+        Ok(())
+    }
+
+    /// Fetch one page for the window the reader saw. The updated timeline
+    /// arrives in order with live changes, never via the request's return.
+    /// A stale or already pending request does nothing.
+    ///
+    /// # Errors
+    ///
+    /// The machine or session is unavailable, or the daemon refused the page.
+    pub async fn load_earlier(
+        &self,
+        machine: &str,
+        session: &str,
+        key: u64,
+    ) -> Result<(), ClientError> {
+        let link = self.inner.machine(machine)?;
+        // Cancelling the future also releases its claim on this page.
+        let claim = Arc::new(());
+        let (daemon, through) = {
+            let mut state = link.state();
+            let daemon = state.daemon.clone().ok_or(ClientError::Closed)?;
+            let open = state.open(session)?;
+            if open.attached_on.is_none() || !open.caught_up() {
+                return Err(ClientError::Closed);
+            }
+            let Some(through) = open.session.earlier().cloned() else {
+                return Ok(());
+            };
+            if open.transcript.earlier() != Some(key) || open.loading.upgrade().is_some() {
+                return Ok(());
+            }
+            open.loading = Arc::downgrade(&claim);
+            (daemon, through)
+        };
+        let result = daemon.history(&SessionId::from(session), &through).await;
+        let mut state = link.state();
+        let Some((events, open)) = state.session(session) else {
+            return Ok(());
+        };
+        if open.attached_on.is_none() || !open.loading.ptr_eq(&Arc::downgrade(&claim)) {
+            return Ok(());
+        }
+        open.loading = Weak::new();
+        let page = match result {
+            Ok(page) => page,
+            Err(rho_ui_core::HistoryError::Daemon(error)) => return Err(error.into()),
+            // Like desktop, wait for the rewind's replay rather than racing
+            // a second attach against the one the session already owns.
+            Err(rho_ui_core::HistoryError::Moved) => return Err(ClientError::HistoryMoved),
+        };
+        if let Some(added) = open.session.prepend_history(page) {
+            let page = open.transcript.prepend(&open.session, added, key);
+            open.shown_state = Some(page.state.clone());
+            events.send(ClientEvent::TimelinePrepended {
+                machine: machine.to_owned(),
+                session: session.to_owned(),
+                page,
+            });
+        }
         Ok(())
     }
 
@@ -763,7 +831,7 @@ impl Client {
                 let open = state.open(session)?;
                 return image::held(
                     open.transcript.entries(&open.session),
-                    entry,
+                    open.transcript.entry_index(entry).unwrap_or(u32::MAX),
                     index,
                     bytes,
                     hash,
@@ -845,7 +913,7 @@ impl Client {
             id.to_owned(),
             Entry {
                 link: machine,
-                freshness: Freshness::default(),
+                list_state: None,
             },
         );
         drop(machines);
@@ -954,7 +1022,7 @@ struct Seen {
 /// One machine, and whether its part of the session list is current.
 struct Entry {
     link: Arc<MachineLink>,
-    freshness: Freshness,
+    list_state: Option<ListState>,
 }
 
 impl Machines {
@@ -962,15 +1030,8 @@ impl Machines {
     /// changes of the list. Its link tells the app nothing more;
     /// [`MachineLink::retire`] it once this lock is released.
     fn remove(&mut self, id: &str) -> Option<Arc<MachineLink>> {
-        let Entry { link, freshness } = self.entries.remove(id)?;
+        let Entry { link, .. } = self.entries.remove(id)?;
         link.silence();
-        if freshness.is_stale() {
-            // A machine of this ID connected again starts afresh.
-            self.events.send(ClientEvent::SessionListState {
-                machine: id.to_owned(),
-                state: ListState::Current,
-            });
-        }
         self.sessions.remove_machine(id);
         self.emit_list();
         Some(link)
@@ -979,6 +1040,13 @@ impl Machines {
     /// Whether `link` is machine `link.id`'s, not one removed or replaced.
     fn serves(&self, link: &Arc<MachineLink>) -> bool {
         (self.entries.get(&link.id)).is_some_and(|entry| Arc::ptr_eq(&entry.link, link))
+    }
+
+    fn on_connection(&self, machine: &Arc<MachineLink>, generation: u64) -> bool {
+        self.serves(machine) && {
+            let state = machine.state();
+            state.daemon.is_some() && state.generation == generation
+        }
     }
 
     /// Clears the Done of the session on screen, if its daemon can be told,
@@ -1109,47 +1177,58 @@ impl Inner {
     /// Takes a read of `machine`'s daemon, or why it failed, which keeps
     /// the list as last read, and tells the app what changed. Nothing, for
     /// a machine removed or replaced meanwhile.
-    fn list_read(self: &Arc<Self>, machine: &Arc<MachineLink>, read: Result<Read, String>) {
+    fn list_read(
+        self: &Arc<Self>,
+        machine: &Arc<MachineLink>,
+        generation: u64,
+        read: Result<Read, String>,
+    ) {
         let mut machines = lock(&self.machines);
-        let Some(entry) = machines
-            .entries
-            .get_mut(&machine.id)
-            .filter(|entry| Arc::ptr_eq(&entry.link, machine))
-        else {
+        if !machines.on_connection(machine, generation) {
             return;
-        };
+        }
         let failed = match &read {
             Ok(read) => read.failed.clone(),
             Err(error) => Some(error.clone()),
         };
-        if let Some(state) = entry.freshness.read(failed) {
+        let state = match failed {
+            None => ListState::Current,
+            Some(message) => ListState::Stale { message },
+        };
+        let entry = machines.entries.get_mut(&machine.id).expect("current link");
+        let changed = entry.list_state.as_ref() != Some(&state);
+        entry.list_state = Some(state.clone());
+        let (seen, unasked) = if let Ok(read) = read {
+            machines.sessions.read(&machine.id, read);
+            // An open session the read listed only now, and whether rho
+            // continues each, as its row says now.
+            let open: Vec<String> = machine.state().sessions.keys().cloned().collect();
+            for session in &open {
+                machine.read_continues(&machines.sessions, session);
+                machines.feed(machine, session);
+            }
+            // A turn that ended on screen is seen, as on a focused desktop.
+            let seen = machines.see_in_focus();
+            let unasked = machines.sessions.take_unasked(&machine.id);
+            machines.emit_list();
+            (seen, unasked)
+        } else {
+            (None, Vec::new())
+        };
+        // Current follows the rows it certifies, even when an empty or
+        // unchanged list produced no SessionsChanged event.
+        if changed {
             machines.events.send(ClientEvent::SessionListState {
                 machine: machine.id.clone(),
                 state,
             });
         }
-        let Ok(mut read) = read else { return };
-        if let Some(list) = &mut read.pull_requests {
-            let events = lock(&machine.pull_request_events);
-            list.sets.retain(|(session, _)| {
-                list.asked.get(session).copied().unwrap_or(0)
-                    == events.get(session).copied().unwrap_or(0)
-            });
+        drop(machines);
+        if let Some(seen) = seen {
+            self.tell_seen(seen);
         }
-        machines.sessions.read(&machine.id, read);
-        // An open session the read listed only now, and whether rho
-        // continues each, as its row says now.
-        let open: Vec<String> = machine.state().sessions.keys().cloned().collect();
-        for session in &open {
-            machine.read_continues(&machines.sessions, session);
-            machines.feed(machine, session);
-        }
-        // A turn that ended on screen is seen, as on a focused desktop.
-        let seen = machines.see_in_focus();
-        let unasked = machines.sessions.take_unasked(&machine.id);
-        self.emit_seen(machines, seen);
         if !unasked.is_empty() {
-            self.read_projects(machine, unasked);
+            self.read_projects(machine, generation, unasked);
         }
     }
 
@@ -1184,7 +1263,12 @@ impl Inner {
     /// rho-ui's desktop does (`workspaces.rs`): a slow answer holds up no
     /// read. A daemon that reads no repositories, or fails to, leaves them
     /// named by their folders until its next connection asks again.
-    fn read_projects(self: &Arc<Self>, link: &Arc<MachineLink>, folders: Vec<PathBuf>) {
+    fn read_projects(
+        self: &Arc<Self>,
+        link: &Arc<MachineLink>,
+        generation: u64,
+        folders: Vec<PathBuf>,
+    ) {
         let (inner, link) = (Arc::downgrade(self), Arc::clone(link));
         self.spawn(async move {
             let Ok(daemon) = link.daemon(&link.id) else {
@@ -1197,7 +1281,7 @@ impl Inner {
             let Some(inner) = inner.upgrade() else { return };
             let mut machines = lock(&inner.machines);
             // Not for a machine removed or replaced meanwhile.
-            if machines.serves(&link) {
+            if machines.on_connection(&link, generation) {
                 machines.sessions.learn(&link.id, &folders, &read);
                 machines.emit_list();
             }
@@ -2114,7 +2198,18 @@ impl MachineLink {
         self.touch();
         // What they said is stale until they are followed again, and what
         // the connection read of pull requests went with it.
-        inner.change_list(|sessions| sessions.disconnected(&self.id));
+        {
+            let mut machines = lock(&inner.machines);
+            if machines.serves(self) {
+                machines
+                    .entries
+                    .get_mut(&self.id)
+                    .expect("current link")
+                    .list_state = None;
+                machines.sessions.disconnected(&self.id);
+                machines.emit_list();
+            }
+        }
         inner.unfeed(self, open.iter().map(String::as_str));
     }
 
@@ -2133,7 +2228,14 @@ impl MachineLink {
         // as its hello names it, and its folders asked about again, as an
         // upgraded daemon may read them now.
         let identity = daemon.info().identity();
-        inner.change_list(|sessions| sessions.connected(&machine.id, identity));
+        {
+            let mut machines = lock(&inner.machines);
+            if !machines.on_connection(&machine, generation) {
+                return;
+            }
+            machines.sessions.connected(&machine.id, identity);
+            machines.emit_list();
+        }
         let attaches = open.into_iter().map(|(id, cursor, how)| {
             let (inner, machine, daemon) = (&inner, &machine, &daemon);
             let (serial, how) = how;
@@ -2156,8 +2258,22 @@ impl MachineLink {
                 &daemon,
                 &machine.relist,
                 &machine.pull_request_events,
-                |read| {
-                    inner.list_read(&machine, read);
+                |read| inner.list_read(&machine, generation, read),
+                |mut list| {
+                    let mut machines = lock(&inner.machines);
+                    if !machines.on_connection(&machine, generation) {
+                        return;
+                    }
+                    let events = lock(&machine.pull_request_events);
+                    list.sets.retain(|(session, _)| {
+                        list.asked.get(session).copied().unwrap_or(0)
+                            == events.get(session).copied().unwrap_or(0)
+                    });
+                    drop(events);
+                    machines
+                        .sessions
+                        .read_pull_requests(&machine.id.as_str().into(), list);
+                    machines.emit_list();
                 },
             ),
         )
@@ -2201,8 +2317,10 @@ impl MachineLink {
             open.workspace = Some(attached.workspace().to_path_buf());
             let continuity = open.session.attached(attached);
             open.resume = Some(match continuity {
+                _ if open.resume == Some(Resume::Rewind) => Resume::Rewind,
+                Continuity::Replaced { kept: 0, .. } => Resume::Rewind,
                 Continuity::Kept if cursor.is_some() => Resume::Tail,
-                // A first attach, or one the daemon replayed whole.
+                // First attach or replay from the last saved entry.
                 Continuity::Kept | Continuity::Replaced { .. } => Resume::Reset,
             });
             open.transcript
@@ -2343,7 +2461,11 @@ impl MachineLink {
                         .or_default() += 1;
                     let key = session_key(&self.id, session.as_str());
                     let set = pull_requests.clone();
-                    inner.change_list(|sessions| sessions.replace_pull_requests(&key, set));
+                    let mut machines = lock(&inner.machines);
+                    if machines.serves(self) {
+                        machines.sessions.replace_pull_requests(&key, set);
+                        machines.emit_list();
+                    }
                 }
                 self.change_open(inner, session.as_str(), |open| {
                     if let Some(index) = open.session.apply(update) {
@@ -2432,6 +2554,8 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
     };
     let state = open.transcript.state(&open.session);
     if let Some(resume) = open.resume.take() {
+        open.loading = Weak::new();
+        open.transcript.replayed(&open.session);
         let composing = open.composing();
         let timeline = (open.transcript).whole(
             &open.session,
@@ -2525,6 +2649,7 @@ struct Open {
     session: Session,
     /// Its rows and turns.
     transcript: Transcript,
+    loading: Weak<()>,
     /// Where its events left off when the connection ended.
     cursor: Option<Cursor>,
     /// Set by an attach's answer until the replay caught up, which shows
@@ -2580,6 +2705,7 @@ impl Open {
             shown_composing: None,
             session: Session::new(SessionId::from(session)),
             transcript: Transcript::default(),
+            loading: Weak::new(),
             cursor: None,
             resume: None,
             shown_state: None,

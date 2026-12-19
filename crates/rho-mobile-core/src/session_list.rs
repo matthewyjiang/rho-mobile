@@ -36,7 +36,7 @@ mod workspaces;
 
 use agents::agents;
 pub use agents::{AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart};
-pub(crate) use follow::{follow, Freshness, PullRequestList, Read};
+pub(crate) use follow::{follow, PullRequestList, Read};
 use listing::listing;
 pub use listing::{
     Heard, InboxActivity, ListFold, ListItem, ListLine, ListRow, ListSection, ListToggle, Mark,
@@ -84,12 +84,8 @@ impl Sessions {
         let Read {
             jobs,
             saved,
-            pull_requests,
             failed: _,
         } = read;
-        if let Some(pull_requests) = pull_requests {
-            self.read_pull_requests(&machine, pull_requests);
-        }
         let children = jobs
             .children
             .iter()
@@ -189,7 +185,7 @@ impl Sessions {
 
     /// Takes the pull requests `read` of `machine`'s sessions answered,
     /// each replacing what the machine said of that session, never merged.
-    fn read_pull_requests(&mut self, machine: &MachineId, read: PullRequestList) {
+    pub(crate) fn read_pull_requests(&mut self, machine: &MachineId, read: PullRequestList) {
         for (session, set) in read.sets {
             let key = SessionKey::new(machine.clone(), session);
             if self.pull_requests.get(&key) != Some(&set) {
@@ -241,28 +237,17 @@ impl Sessions {
 
     /// The marks that make `step` of session `id` of `machine` now
     /// ([`moves::marks`]), grouped by the machine whose daemon keeps them:
-    /// a family folds sessions of several machines. The list shows those of
-    /// machines that are `connected` at once, until each daemon's next
-    /// listing says what it saved; the others keep the marks they had.
+    /// a family folds sessions of several machines.
     // rho-ui-core: marking a family on each of its machines is rho-ui's
     // (`app.rs` `mark_sessions`), restated here.
-    pub(crate) fn mark(
-        &mut self,
+    pub(crate) fn marks(
+        &self,
         machine: &str,
         id: &str,
         step: SessionMove,
-        connected: impl Fn(&str) -> bool,
     ) -> Vec<(String, Vec<(SessionId, NewSessionMark)>)> {
         let now = u64::try_from(now_unix()).unwrap_or(0);
         let marks = moves::marks(&self.list, &session_key(machine, id), step, now);
-        for (id, mark) in marks
-            .iter()
-            .filter(|(id, _)| connected(id.machine.as_str()))
-        {
-            if let Some(shown) = SessionMark::stamped(mark, now) {
-                self.list.set_mark(id, shown);
-            }
-        }
         let mut by_machine: Vec<(String, Vec<(SessionId, NewSessionMark)>)> = Vec::new();
         for (key, mark) in marks {
             let machine = key.machine.as_str();
@@ -272,6 +257,17 @@ impl Sessions {
             }
         }
         by_machine
+    }
+
+    /// Show the move only once every machine in the family can take it.
+    pub(crate) fn show_marks(&mut self, machine: &str, marks: &[(SessionId, NewSessionMark)]) {
+        let now = u64::try_from(now_unix()).unwrap_or(0);
+        for (id, mark) in marks {
+            if let Some(shown) = SessionMark::stamped(mark, now) {
+                self.list
+                    .set_mark(&session_key(machine, id.as_str()), shown);
+            }
+        }
     }
 
     /// Session `session` of `machine`'s agents, as of the last rebuild;

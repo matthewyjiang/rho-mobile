@@ -933,6 +933,214 @@ async fn run_a_turn(client: &Client, machine: &Machine1, session: &str) -> Sessi
     client.timeline("devbox", session).expect("attached")
 }
 
+async fn joined(client: &Client, before: &SessionTimeline) -> SessionTimeline {
+    let page = until(client, "the earlier page", |event| match event {
+        ClientEvent::TimelinePrepended { page, .. } => Some(page),
+        _ => None,
+    })
+    .await;
+    assert_eq!(before.earlier, Some(page.key), "the page joins this window");
+    let mut timeline = before.clone();
+    let shift = u32::try_from(page.rows.len()).expect("page fits") - page.replaces;
+    timeline.rows.splice(..byte(page.replaces), page.rows);
+    for turn in &mut timeline.turns {
+        for span in std::iter::once(&mut turn.rows).chain(&mut turn.working) {
+            span.start += shift;
+            span.end += shift;
+        }
+        for row in &mut turn.pinned {
+            *row += shift;
+        }
+    }
+    timeline.turns.splice(..0, page.turns);
+    timeline.earlier = page.earlier;
+    timeline.state = page.state;
+    assert_eq!(
+        timeline,
+        client.timeline("devbox", "old").expect("attached"),
+        "the page and retained suffix reconstruct the full timeline"
+    );
+    timeline
+}
+
+fn assert_previous_rows(before: &SessionTimeline, after: &SessionTimeline) {
+    let offset = after.rows.len() - before.rows.len();
+    for (ix, (old, new)) in before.rows.iter().zip(&after.rows[offset..]).enumerate() {
+        // A page can start partway through a work run. Only its first
+        // row can gain steps, and every old step must still match exactly.
+        match (ix, old, new) {
+            (0, TimelineRow::Work(run), TimelineRow::Work(joined)) if joined.entry < run.entry => {
+                let added = byte(run.entry - joined.entry);
+                assert_eq!(
+                    &joined.steps[added..],
+                    run.steps,
+                    "the split run's original steps and IDs"
+                );
+            }
+            _ => assert_eq!(old, new, "row {ix}, added {offset} rows"),
+        }
+    }
+}
+
+fn questions(timeline: &SessionTimeline) -> Vec<&str> {
+    timeline
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TimelineRow::User { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn history_opens_at_the_newest_window() {
+    let machine = Machine1::start(Script {
+        replay_turns: 60,
+        ..Script::default()
+    });
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        let (_, opened) = replaced(&client, "old").await;
+        let shown = questions(&opened);
+        assert!((1..60).contains(&shown.len()));
+        assert_eq!(shown.last(), Some(&"Question 59: what does this do?"));
+        assert_eq!(
+            questions(&client.timeline("devbox", "old").expect("attached")),
+            shown
+        );
+        let mut timeline = opened;
+        let mut pages = 0;
+        while let Some(key) = timeline.earlier {
+            let before = questions(&timeline).len();
+            client
+                .load_earlier("devbox", "old", key)
+                .await
+                .expect("page");
+            let next = joined(&client, &timeline).await;
+            assert_previous_rows(&timeline, &next);
+            assert!(questions(&next).len() > before || next.earlier.is_none());
+            client
+                .load_earlier("devbox", "old", key)
+                .await
+                .expect("stale demand");
+            assert_eq!(client.timeline("devbox", "old").expect("attached"), next);
+            timeline = next;
+            pages += 1;
+        }
+        assert!(pages > 1);
+        let all: Vec<_> = (0..60)
+            .map(|n| format!("Question {n}: what does this do?"))
+            .collect();
+        assert_eq!(questions(&timeline), all);
+    });
+}
+
+#[test]
+fn history_retries_once_asked_and_keeps_live_updates() {
+    use rho_ui_core::fake_daemon::HistoryPages;
+    let machine = Machine1::start(Script {
+        replay_turns: 60,
+        ..Script::default()
+    });
+    let client = Arc::new(Client::new());
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        let (_, opened) = replaced(&client, "old").await;
+        let key = opened.earlier.expect("windowed");
+        machine.fake.history_pages(HistoryPages::Refused);
+        assert!(client.load_earlier("devbox", "old", key).await.is_err());
+        assert_eq!(opened, client.timeline("devbox", "old").expect("unchanged"));
+        machine.fake.history_pages(HistoryPages::Served);
+        machine.fake.hold(Answers::HistoryPages);
+        let loading = smol::spawn({
+            let client = Arc::clone(&client);
+            async move { client.load_earlier("devbox", "old", key).await }
+        });
+        until_fact("the page is held", || {
+            machine.fake.waiting(Answers::HistoryPages) == 1
+        })
+        .await;
+        client
+            .load_earlier("devbox", "old", key)
+            .await
+            .expect("duplicate demand");
+        machine.fake.deliver(&SessionId::from("old"), "Delivered.");
+        assert_eq!(idle_reply(&client, "old").await, "Delivered.");
+        let live = client.timeline("devbox", "old").expect("attached");
+        machine.fake.release(Answers::HistoryPages);
+        loading.await.expect("retry");
+        let joined = joined(&client, &live).await;
+        assert_previous_rows(&live, &joined);
+        assert!(joined.rows.len() > live.rows.len());
+        assert_eq!(joined, client.timeline("devbox", "old").expect("attached"));
+    });
+}
+
+#[test]
+fn history_drops_an_in_flight_page_across_reconnect() {
+    let machine = Machine1::start(Script {
+        replay_turns: 60,
+        ..Script::default()
+    });
+    let client = Arc::new(Client::new());
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("old attaches");
+        let (_, opened) = replaced(&client, "old").await;
+        let key = opened.earlier.expect("windowed");
+        machine.fake.hold(Answers::HistoryPages);
+        let loading = smol::spawn({
+            let client = Arc::clone(&client);
+            async move { client.load_earlier("devbox", "old", key).await }
+        });
+        until_fact("the page is held", || {
+            machine.fake.waiting(Answers::HistoryPages) == 1
+        })
+        .await;
+        client.begin_suspend();
+        client.suspend().await;
+        machine.fake.release(Answers::HistoryPages);
+        client.resume_now();
+        connected(&client).await;
+        let (_, resumed) = replaced(&client, "old").await;
+        let _ = loading.await;
+        assert_eq!(resumed.rows, opened.rows);
+        let next = resumed.earlier.expect("still windowed");
+        assert_ne!(key, next);
+        client
+            .load_earlier("devbox", "old", key)
+            .await
+            .expect("stale demand");
+        assert_eq!(resumed, client.timeline("devbox", "old").expect("attached"));
+        client
+            .load_earlier("devbox", "old", next)
+            .await
+            .expect("fresh demand");
+        let joined = joined(&client, &resumed).await;
+        assert!(joined.rows.len() > resumed.rows.len());
+        machine.fake.restart();
+        let (resume, restarted) = replaced(&client, "old").await;
+        assert_eq!(resume, Resume::Reset);
+        assert_eq!(
+            restarted.rows, joined.rows,
+            "replay after the last saved entry retains paged IDs"
+        );
+    });
+}
+
 /// A turn's time is the daemon's, so a client that didn't watch the turn,
 /// as one started after the app was quit, shows it as the session
 /// replays: the same, to the second the daemon's replay keeps.
@@ -1163,6 +1371,7 @@ fn a_report_is_one_line_with_its_body() {
                 text: "Done · TACO loader".to_owned(),
                 urgency: Urgency::Notable,
                 tone: NoticeTone::Success,
+                is_process: false,
             }]
         );
         assert!(!lines[0].text.contains("w2"), "no session id");
@@ -2091,9 +2300,9 @@ fn resume_now_redials_and_reattaches() {
         .expect("a valid machine");
     block_on(async {
         connected(&client).await;
+        current_list(&client, "devbox").await;
         client.attach("devbox", "old").await.expect("old attaches");
         replaced(&client, "old").await;
-        let lists = machine.fake.job_lists();
 
         client.begin_suspend();
         client.suspend().await;
@@ -2105,12 +2314,35 @@ fn resume_now_redials_and_reattaches() {
             _ => None,
         })
         .await;
+        let lists = machine.fake.job_lists();
+        machine
+            .fake
+            .save_session("fresh", Path::new("/w/tally"), "Saved while suspended");
         client.resume_now();
         connected(&client).await;
-        let (resume, _) = replaced(&client, "old").await;
-        assert_eq!(resume, Resume::Tail);
-        until(&client, "a fresh list", |event| {
-            matches!(event, ClientEvent::SessionsChanged { .. }).then_some(())
+
+        let mut replayed = false;
+        let mut listed = false;
+        until(&client, "the replay and a fresh list", |event| {
+            match event {
+                ClientEvent::TimelineReplaced {
+                    machine,
+                    session,
+                    resume,
+                    ..
+                } if machine == "devbox" && session == "old" => {
+                    assert_eq!(resume, Resume::Tail);
+                    replayed = true;
+                }
+                ClientEvent::SessionsChanged { list } => {
+                    listed |= list
+                        .rows
+                        .iter()
+                        .any(|row| row.machine == "devbox" && row.id == "fresh");
+                }
+                _ => {}
+            }
+            (replayed && listed).then_some(())
         })
         .await;
         assert!(
@@ -2342,6 +2574,22 @@ fn a_session_started_from_another_machine_folds_under_its_starter() {
         })
         .await;
         let step = family_move(&list).expect("a move of the family");
+        client.begin_suspend();
+        client.suspend().await;
+        mac.fake.hold(Answers::SessionLists);
+        client.resume_now();
+        current_list(&client, "devbox").await;
+        until_fact("worker list held", || {
+            mac.fake.waiting(Answers::SessionLists) > 0
+        })
+        .await;
+        let before = workstation.fake.mark("s1");
+        assert!(matches!(client.move_session("devbox", "s1", step).await,
+            Err(ClientError::NotConnected { machine }) if machine == "mac"));
+        assert_eq!(workstation.fake.mark("s1"), before);
+        assert_eq!(family_move(&client.sessions()), Some(step));
+        mac.fake.release(Answers::SessionLists);
+        current_list(&client, "mac").await;
         client
             .move_session("devbox", "s1", step)
             .await
@@ -4309,4 +4557,138 @@ async fn files_fetch_whole(client: &Client, reply_entry: u32, folder: &Path) {
         ),
         "a session that isn't attached"
     );
+}
+
+#[test]
+fn a_paired_relaunch_lists_sessions_before_pull_requests_answer() {
+    let machine = Machine1::start(Script::default());
+    let paired = machine.machine(TOKEN);
+    block_on(async {
+        let first = Client::new();
+        first.connect(&paired).expect("connect");
+        listed(&first, "first launch", |list| !list.rows.is_empty()).await;
+        drop(first);
+
+        machine
+            .fake
+            .save_lead("new", Path::new("/leads/new"), "New lead", &[]);
+        let method = "rho/session/pull_request/list";
+        machine.bridge.swallow(method);
+        let before = machine.bridge.asked(method);
+        let client = Client::new();
+        client.connect(&paired).expect("reconnect");
+        listed(&client, "live lead without enrichment", |list| {
+            list.rows.iter().any(|row| row.id == "new")
+        })
+        .await;
+        until_fact("enrichment requested", || {
+            machine.bridge.asked(method) > before
+        })
+        .await;
+        current_list(&client, "devbox").await;
+    });
+}
+
+async fn current_list(client: &Client, id: &str) {
+    until(client, "the snapshot is current", |event| match event {
+        ClientEvent::SessionListState {
+            machine,
+            state: ListState::Current,
+        } if machine == id => Some(()),
+        _ => None,
+    })
+    .await;
+}
+
+#[test]
+fn a_held_snapshot_does_not_hold_other_machines_or_certify_old_rows() {
+    let slow = Machine1::start(Script::default());
+    let fast = Machine1::start(Script::default());
+    let client = Client::new();
+    slow.fake.hold(Answers::SessionLists);
+    client.connect(&slow.machine(TOKEN)).expect("slow");
+    block_on(async {
+        until_fact("saved sessions requested", || {
+            slow.fake.waiting(Answers::SessionLists) > 0
+        })
+        .await;
+        client
+            .connect(&Machine {
+                id: "fast".into(),
+                ..fast.machine(TOKEN)
+            })
+            .expect("fast");
+        until(&client, "only fast can be current", |event| match event {
+            ClientEvent::SessionListState {
+                machine,
+                state: ListState::Current,
+            } => {
+                assert_eq!(machine, "fast");
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
+        let list = client.sessions();
+        assert!(list.rows.iter().any(|row| row.id == "s1"));
+        assert!(list.rows.iter().all(|row| row.machine == "fast"));
+        slow.fake.release(Answers::SessionLists);
+        current_list(&client, "devbox").await;
+        client.remove("fast");
+        let initial = client.sessions();
+        assert!(initial.rows.iter().any(|row| row.id == "s1"));
+        client.begin_suspend();
+        client.suspend().await;
+        slow.fake.hold(Answers::SessionLists);
+        client.resume_now();
+        until_fact("foreground read", || {
+            slow.fake.waiting(Answers::SessionLists) > 0
+        })
+        .await;
+        assert_eq!(client.sessions().rows, initial.rows);
+        assert!(matches!(
+            client
+                .move_session("devbox", "s1", SessionMove::Restore)
+                .await,
+            Err(ClientError::NotConnected { .. })
+        ));
+        slow.fake.release(Answers::SessionLists);
+        current_list(&client, "devbox").await;
+    });
+}
+
+#[test]
+fn a_replacement_does_not_inherit_a_queued_snapshot_or_its_readiness() {
+    let old = Machine1::start(Script::default());
+    old.fake
+        .save_lead("private", Path::new("/leads/private"), "Old pairing", &[]);
+    let new = Machine1::start(Script::default());
+    let client = Client::new();
+    client.connect(&old.machine(TOKEN)).expect("old");
+    block_on(async {
+        until_fact("old rows queued", || {
+            client.sessions().rows.iter().any(|row| row.id == "private")
+        })
+        .await;
+        client.remove("devbox");
+        new.fake.hold(Answers::SessionLists);
+        client.connect(&new.machine(TOKEN)).expect("new");
+        until(&client, "removal", |event| {
+            matches!(event, ClientEvent::MachineRemoved { .. }).then_some(())
+        })
+        .await;
+        until_fact("new snapshot held", || {
+            new.fake.waiting(Answers::SessionLists) > 0
+        })
+        .await;
+        assert_eq!(client.sessions().rows, []);
+        client.search("nothing matches this query");
+        new.fake.release(Answers::SessionLists);
+        current_list(&client, "devbox").await;
+        assert_eq!(client.sessions().sections, []);
+        client.search("");
+        let list = client.sessions();
+        assert!(list.rows.iter().any(|row| row.id == "s1"));
+        assert!(!list.rows.iter().any(|row| row.id == "private"));
+    });
 }

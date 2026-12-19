@@ -1,27 +1,62 @@
 import RhoMobileCore
 import SwiftUI
 
+/// Measure only the same row (or visible step of a joined run) on both
+/// sides of a page. Late layout callbacks carry their original request.
+struct TranscriptMarker {
+    enum Target: Equatable { case row(UInt32), step(UInt32) }
+    let target: Target?
+    let page: UInt64?
+    let retained: Target?
+    let restoration: UInt64?
+    let measure: (CGFloat, UInt64?, UInt64?) -> Void
+
+    @ViewBuilder func at(_ location: Target) -> some View {
+        if location == target || location == retained {
+            Color.clear.onGeometryChange(for: CGFloat.self) {
+                $0.frame(in: .named("transcript")).minY
+            } action: { y in
+                if location == target { measure(y, page, nil) }
+                if location == retained { measure(y, page, restoration) }
+            }
+            .id(location == retained ? restoration : nil)
+        }
+    }
+}
+
 /// A session's rows, turn by turn. Under each prompt a header says
 /// "Working for 38s" while the turn runs; once it finishes, "Worked for
 /// 39s", and the turn's working folds behind it, leaving the reply below.
 struct TranscriptView: View {
-    let timeline: SessionTimeline
+    let timeline: LoadedTimeline
     /// The machine the session runs on, which a sender session shares.
     let machine: String
     @Binding var folds: Folds
     /// The time a running turn counts to, when the clock stands still, as
     /// in the mockups; nil follows the real one.
     let clock: Date?
+    let marker: TranscriptMarker
     @ScaledLayout private var layout
 
     var body: some View {
-        ForEach(timeline.preamble, id: \.self) { row($0) }
-        ForEach(timeline.turns.indices, id: \.self) { turn($0) }
+        ForEach(timeline.rows[timeline.preamble].enumerated(), id: \.element.entry) { ix, _ in row(ix) }
+        ForEach(turns) { turn($0.index) }
         // A turn whose prompt hasn't come back from the daemon yet.
         if let running = timeline.state.runningTurn, running.index == nil {
             WorkingHeader(turn: running, clock: clock)
         }
         TurnLine(state: timeline.state)
+    }
+
+    private struct TurnPosition: Identifiable {
+        let id: UInt32
+        let index: Int
+    }
+
+    private var turns: [TurnPosition] {
+        timeline.turns.enumerated().map { index, turn in
+            TurnPosition(id: timeline.rows[Int(turn.rows.start)].entry, index: index)
+        }
     }
 
     @ViewBuilder private func turn(_ index: Int) -> some View {
@@ -38,7 +73,8 @@ struct TranscriptView: View {
                     TurnHeader(label: worked(turn), open: folds[fold])
                 }
             }
-            ForEach(rows.dropFirst(), id: \.self) { ix in
+            ForEach(timeline.rows[rows.dropFirst()].enumerated(), id: \.element.entry) { offset, _ in
+                let ix = prompt + 1 + offset
                 if running != nil || folds[fold] || !isFolded(ix, in: turn) {
                     row(ix)
                 }
@@ -60,7 +96,11 @@ struct TranscriptView: View {
         turn.took.map { "Worked for \(tookText(took: $0))" } ?? "Worked"
     }
 
-    @ViewBuilder private func row(_ ix: Int) -> some View {
+    private func row(_ ix: Int) -> some View {
+        content(ix).background { marker.at(.row(timeline.rows[ix].entry)) }
+    }
+
+    @ViewBuilder private func content(_ ix: Int) -> some View {
         switch timeline.rows[ix] {
         case let .user(entry, text, images, origin):
             if let origin {
@@ -117,7 +157,7 @@ struct TranscriptView: View {
         case let .work(work):
             // The newest row of a running turn is still being written.
             let live = timeline.state.runningTurn != nil && ix == timeline.rows.count - 1
-            WorkRowView(row: work, live: live, folds: $folds)
+            WorkRowView(row: work, live: live, folds: $folds, marker: marker)
         }
     }
 
@@ -226,9 +266,11 @@ private struct NoticeView: View {
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(line.dot.color)
                         .accessibilityHidden(true)
-                    // A session's title may run long: the line wraps rather
-                    // than hide its end, which the body doesn't repeat.
-                    Text(line.text)
+                    let preview = line.isProcess && chevron && !open
+                    let title = preview ? line.text.split(whereSeparator: \.isNewline).joined(separator: " ") : line.text
+                    Text(title)
+                        .lineLimit(preview ? 1 : nil)
+                        .truncationMode(.tail)
                         .foregroundStyle(line.urgency == .needsYou ? .primary : .secondary)
                     if chevron && n == 0 { Chevron(open: open) }
                 }

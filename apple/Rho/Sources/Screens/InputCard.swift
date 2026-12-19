@@ -47,12 +47,19 @@ struct InputCard: View {
             // whole lines fit, so it ends on a line with an ellipsis rather
             // than clipped mid-line, and its sheet has the whole of it.
             AtMost(height: cap) {
-                if plan != nil {
+                if let plan {
                     ViewThatFits(in: .vertical) {
                         header(previewLines: 3)
                         header(previewLines: 2)
                         header(previewLines: 1)
-                        ScrollView { header(previewLines: 3) }.scrollBounceBehavior(.basedOnSize)
+                        VStack(alignment: .leading, spacing: Space.joined.points) {
+                            ScrollView { title }.scrollBounceBehavior(.basedOnSize)
+                            Text(Markdown.inline(plan.text))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 } else {
                     ViewThatFits(in: .vertical) {
@@ -72,21 +79,25 @@ struct InputCard: View {
         .sheet(isPresented: $state.sheetOpen) { sheet }
     }
 
+    private var title: some View {
+        Label {
+            // As is, as the desktop shows it: the title quotes the
+            // command or tool to approve, and Markdown in it could hide
+            // part of what runs. Whole, for the same reason: the header
+            // scrolls instead, when it is too tall.
+            Text(input.title)
+                .fontWeight(.semibold)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: icon).foregroundStyle(Color.rhoWarning)
+        }
+    }
+
     /// The title, and the detail. `previewLines` caps a plan's preview:
     /// the most lines the card offers that fit whole.
     private func header(previewLines: Int = 3) -> some View {
         VStack(alignment: .leading, spacing: layout[CardLayout.section]) {
-            Label {
-                // As is, as the desktop shows it: the title quotes the
-                // command or tool to approve, and Markdown in it could hide
-                // part of what runs. Whole, for the same reason: the header
-                // scrolls instead, when it is too tall.
-                Text(input.title)
-                    .fontWeight(.semibold)
-                    .fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: icon).foregroundStyle(Color.rhoWarning)
-            }
+            title
             if let description = input.description, !description.isEmpty {
                 Group {
                     if case .secret = input.form {

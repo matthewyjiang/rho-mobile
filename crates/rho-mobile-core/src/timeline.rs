@@ -5,7 +5,7 @@
 //! the turn ends behind "Worked for 39s". `transcript.rs` keeps the
 //! timeline and makes these.
 //!
-//! Rows and steps carry the index of the entry they start at, which stays
+//! Rows and steps carry the stable number of the entry they start at, which stays
 //! as entries arrive and older ones change: a fold the app keeps is keyed
 //! by it.
 
@@ -40,6 +40,8 @@ pub struct SessionTimeline {
     pub state: TurnState,
     /// What the person can send it, and who runs it.
     pub composing: Composing,
+    /// Opaque request key for the preceding page, absent at the beginning.
+    pub earlier: Option<u64>,
 }
 
 /// Who writes a session, and who runs it, as rho-ui's desktop shows a
@@ -158,6 +160,24 @@ pub enum TurnState {
         /// Why, as the daemon says.
         message: String,
     },
+}
+
+/// A prefix joined to a loaded timeline. Entry IDs stay fixed, row
+/// positions in the retained turns advance by `rows.len() - replaces`.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TimelinePage {
+    /// The loaded window's request key.
+    pub key: u64,
+    /// The next request key, absent at the beginning.
+    pub earlier: Option<u64>,
+    /// How many rows at the start to replace, including a joined work run.
+    pub replaces: u32,
+    /// New rows and any changed rows at the join.
+    pub rows: Vec<TimelineRow>,
+    /// Only the new turns, already in their final positions.
+    pub turns: Vec<Turn>,
+    /// The running turn's index can move too.
+    pub state: TurnState,
 }
 
 /// What changed in an attached session's [`SessionTimeline`]: its rows
@@ -322,13 +342,30 @@ pub enum TimelineRow {
 /// rail draws it.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct NoticeLine {
-    /// The event in words, one line of plain text, such as "Needs a
-    /// decision · Wire the list".
+    /// The full event in plain text, including any newlines in a command.
     pub text: String,
     /// What it asks of the reader: whether its dot is filled.
     pub urgency: Urgency,
     /// How it reads: its dot's color, where its urgency leaves room.
     pub tone: NoticeTone,
+    /// Whether the event is about a background process.
+    pub is_process: bool,
+}
+
+impl NoticeLine {
+    fn new(
+        text: &str,
+        urgency: Urgency,
+        tone: NoticeTone,
+        subject: Option<&NotificationSubject>,
+    ) -> Self {
+        Self {
+            text: text.to_owned(),
+            urgency,
+            tone,
+            is_process: matches!(subject, Some(NotificationSubject::Process { .. })),
+        }
+    }
 }
 
 /// A run of tool calls and thoughts, which shows as one line.
@@ -654,11 +691,11 @@ pub enum RetryReason {
 
 impl TimelineRow {
     /// `row`, under the rows `above` it, from `entries`.
-    pub(crate) fn of(row: &Row, above: &[Row], entries: &[Entry]) -> Self {
+    pub(crate) fn of(row: &Row, above: &[Row], entries: &[Entry], base: usize) -> Self {
         match row {
-            Row::Message(ix) => Self::message(*ix, above, entries),
+            Row::Message(ix) => Self::message(*ix, above, entries, base),
             Row::Work(run) => Self::Work(WorkRow::of(
-                run.start,
+                base + run.start,
                 entries.get(run.clone()).unwrap_or_default(),
             )),
         }
@@ -668,13 +705,13 @@ impl TimelineRow {
     /// session's entries were rewound, as for a replay, may outlive its
     /// entry until the replay catches up: it shows as an empty notice, as
     /// a handoff does until it finishes.
-    fn message(ix: usize, above: &[Row], entries: &[Entry]) -> Self {
-        let at = index(ix);
+    fn message(ix: usize, above: &[Row], entries: &[Entry], base: usize) -> Self {
+        let at = index(base + ix);
         match entries.get(ix) {
             Some(Entry::User(message)) => Self::User {
                 entry: at,
                 text: message.text().to_owned(),
-                images: image::attached(ix, message),
+                images: image::attached(base + ix, message),
                 origin: message.origin().cloned(),
             },
             Some(Entry::Agent(message)) => Self::Agent {
@@ -711,7 +748,7 @@ impl TimelineRow {
             Some(Entry::Surface(_)) => Self::Surface { entry: at },
             // `Timeline` puts every step in a work row.
             Some(step @ (Entry::Thought(_) | Entry::Tool(_))) => {
-                Self::Work(WorkRow::of(ix, std::slice::from_ref(step)))
+                Self::Work(WorkRow::of(base + ix, std::slice::from_ref(step)))
             }
             Some(Entry::Handoff(_)) | None => Self::Notice {
                 entry: at,
@@ -728,18 +765,22 @@ impl TimelineRow {
 /// per event it tells of, each as urgent and in the tone rho says of it,
 /// or its title alone from a rho that doesn't say.
 fn lines(notice: &Notice) -> Vec<NoticeLine> {
-    let items = notice.items().iter().map(|item| NoticeLine {
-        text: item.text.clone(),
-        urgency: notice.item_urgency(item),
-        tone: notice.item_tone(item),
+    let items = notice.items().iter().map(|item| {
+        NoticeLine::new(
+            &item.text,
+            notice.item_urgency(item),
+            notice.item_tone(item),
+            Some(&item.subject),
+        )
     });
     let lines: Vec<NoticeLine> = items.collect();
     if lines.is_empty() {
-        return vec![NoticeLine {
-            text: notice.title().to_owned(),
-            urgency: notice.urgency(),
-            tone: notice.tone(),
-        }];
+        return vec![NoticeLine::new(
+            notice.title(),
+            notice.urgency(),
+            notice.tone(),
+            None,
+        )];
     }
     lines
 }
@@ -774,6 +815,34 @@ fn without_routing<'a>(detail: &'a str, id: &str) -> Option<&'a str> {
         .then(|| rest.trim_start_matches('\n'))
 }
 
+/// A work run can grow across the join. A wake can gain an explanation
+/// through an initial run of cards and messages from other sessions.
+pub(crate) fn joined_rows(rows: &[Row], entries: &[Entry]) -> usize {
+    if matches!(rows.first(), Some(Row::Work(_))) {
+        return 1;
+    }
+    let rail = rows
+        .iter()
+        .take_while(|row| railed(row, entries).is_some())
+        .count();
+    if matches!(rows.get(rail), Some(Row::Message(ix)) if matches!(entries.get(*ix), Some(Entry::Wake(_))))
+    {
+        return rail + 1;
+    }
+    0
+}
+
+fn railed(row: &Row, entries: &[Entry]) -> Option<bool> {
+    match row {
+        Row::Message(ix) => match entries.get(*ix) {
+            Some(Entry::Notice(notice)) => Some(notice.is_card()),
+            Some(Entry::User(message)) if message.origin().is_some() => Some(false),
+            _ => None,
+        },
+        Row::Work(_) => None,
+    }
+}
+
 // rho-ui-core: whether a wake is explained is rho-ui's
 // (`transcript.rs`, `is_explained_wake`, over `rail.rs`'s `Railed`),
 // restated here: asked for on rho-ui-core's `Timeline`.
@@ -782,18 +851,10 @@ fn without_routing<'a>(detail: &'a str, id: &str) -> Option<&'a str> {
 /// holds notices and the messages someone other than the person sent; a
 /// plain notice says nothing of why rho went on.
 fn explained(above: &[Row], entries: &[Entry]) -> bool {
-    let railed = |row: &Row| match row {
-        Row::Message(ix) => match entries.get(*ix) {
-            Some(Entry::Notice(notice)) => Some(notice.is_card()),
-            Some(Entry::User(message)) if message.origin().is_some() => Some(false),
-            _ => None,
-        },
-        Row::Work(_) => None,
-    };
     above
         .iter()
         .rev()
-        .map_while(railed)
+        .map_while(|row| railed(row, entries))
         .any(|explains| explains)
 }
 
@@ -943,7 +1004,22 @@ pub(crate) fn index(n: usize) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::without_routing;
+    use super::{without_routing, NoticeLine, NoticeTone, NotificationSubject, Urgency};
+
+    #[test]
+    fn only_a_process_subject_marks_a_command() {
+        let text = "Completed · set -e;\nprint tally";
+        let line = |subject| NoticeLine::new(text, Urgency::Notable, NoticeTone::Success, subject);
+        let process = NotificationSubject::Process { id: "p".to_owned() };
+        let workflow = NotificationSubject::Workflow {
+            run: "w".to_owned(),
+        };
+        let command = line(Some(&process));
+        assert!(command.is_process);
+        assert_eq!(command.text, text);
+        assert!(!line(Some(&workflow)).is_process);
+        assert!(!line(None).is_process);
+    }
 
     /// A card about a session opens with rho's routing line, which names
     /// the session by its id: its body starts after it. A body that opens

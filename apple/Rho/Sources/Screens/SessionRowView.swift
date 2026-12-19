@@ -29,76 +29,58 @@ extension InboxActivity {
 }
 
 struct SessionRowView: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
+    let title: String
     let row: ListRow
-    /// The machine's label, shown when the list spans more than one.
     let machine: String?
-    /// The time the mockups' clock stands at; nil follows the real one.
     let clock: Date?
     @ScaledLayout private var layout
 
     var body: some View {
         VStack(alignment: .leading, spacing: layout[Space.part]) {
-            Text(row.title)
-                .fontWeight(row.status?.kind == .needsYou ? .semibold : .regular)
-                .fixedSize(horizontal: false, vertical: true)
-            let layoutAxis = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: layout[Space.part]))
-                : AnyLayout(HStackLayout())
-            layoutAxis {
-                // Each part shows whole or not at all, never cut mid-word:
-                // the machine gives way first, then the projects' names,
-                // down to the first one's, which the badges still show.
-                ViewThatFits(in: .horizontal) {
-                    if let machine { projectLine(names: row.projectNames, machine: machine) }
-                    projectLine(names: row.projectNames, machine: nil)
-                    if row.projects.count > 1 { projectLine(names: row.projects[0], machine: nil) }
-                    projectLine(names: nil, machine: nil)
+            Text(title)
+                .font(.body.weight(row.status?.kind == .needsYou ? .bold : .medium))
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline) {
+                    origin
+                    Spacer(minLength: layout[Space.sibling])
+                    status
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(projectsLabel)
-                if !typeSize.isAccessibilitySize { Spacer(minLength: layout[Space.sibling]) }
-                RowStatus(row: row, clock: clock)
-                    .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+                VStack(alignment: .leading, spacing: layout[Row.detail]) {
+                    origin
+                    status
+                }
             }
             .font(.subheadline)
-            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
         }
+        .lineLimit(nil)
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, layout[Row.verticalInset])
         .frame(minHeight: Control.hitArea.points)
         .accessibilityElement(children: .combine)
     }
 
-    /// The line with `names` beside the badges, and `machine` if any.
-    private func projectLine(names: String?, machine: String?) -> some View {
-        HStack(spacing: layout[Space.sibling]) {
-            if !row.projects.isEmpty {
-                ProjectStack(projects: row.projects)
-            }
-            if let names, !names.isEmpty {
-                Text(names)
-                    .foregroundStyle(.secondary)
-                    .fixedSize()
-            }
-            if let machine {
-                Label(machine, systemImage: "desktopcomputer")
-                    .labelStyle(.titleAndIcon)
-                    .foregroundStyle(.tertiary)
-                    .fixedSize()
-            }
+    @ViewBuilder private var origin: some View {
+        let parts = [row.projectNames, machine].compactMap { $0 }.filter { !$0.isEmpty }
+        if !parts.isEmpty {
+            let spoken = row.projects + (machine.map { ["on \($0)"] } ?? [])
+            Text(parts.joined(separator: " · "))
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(spoken.joined(separator: ", "))
         }
     }
 
-    /// What VoiceOver reads of the line, whichever part of it shows: every
-    /// project, and the machine.
-    private var projectsLabel: String {
-        let projects = row.projects.joined(separator: ", ")
-        guard let machine else { return projects }
-        return projects.isEmpty ? "on \(machine)" : "\(projects), on \(machine)"
+    private var status: some View {
+        let urgent = row.status?.kind == .needsYou
+        return RowStatus(row: row, clock: clock, markColor: urgent ? .inboxAttention : nil)
+            .fontWeight(urgent ? .semibold : nil)
     }
 }
 
-/// A session on one line: in Agents or on a shelf. Its
+extension Color {
+    static let inboxAttention = Color(light: 0x924909, dark: 0xFFBB73)
+}
+
+/// A session on one line in Agents. Its
 /// title, then what it's doing, when it wakes, or its age.
 struct LineRowView: View {
     let row: ListRow
@@ -139,6 +121,7 @@ struct LineRowView: View {
 struct RowStatus: View {
     let row: ListRow
     let clock: Date?
+    var markColor: Color? = nil
     @ScaledLayout private var layout
 
     var body: some View {
@@ -149,7 +132,7 @@ struct RowStatus: View {
                     .accessibilityLabel("Pinned")
             }
             if let status = row.status {
-                MarkLabel(mark: status)
+                MarkLabel(mark: status, color: markColor)
             } else {
                 TimelineView(.everyMinute) { context in
                     let now = Int64((clock ?? context.date).timeIntervalSince1970)
@@ -173,6 +156,7 @@ struct RowStatus: View {
 /// before it, muted, as rho-ui draws a rollup.
 struct MarkLabel: View {
     let mark: Mark
+    var color: Color? = nil
     @ScaledLayout private var layout
 
     var body: some View {
@@ -185,7 +169,7 @@ struct MarkLabel: View {
             }
             Label(mark.word, systemImage: mark.kind.symbol)
                 .labelStyle(.titleAndIcon)
-                .foregroundStyle(mark.kind.color)
+                .foregroundStyle(color ?? mark.kind.color)
         }
     }
 }
@@ -290,20 +274,51 @@ struct FoldHeader<Title: View>: View {
     }
 }
 
-struct Tally: View {
+struct InboxHeader<Title: View>: View {
+    let fold: ListFold
+    let count: UInt32
     var waiting: UInt32 = 0
     var done: UInt32 = 0
+    let toggle: () -> Void
+    @ViewBuilder let title: Title
+    @ScaledLayout private var layout
 
     var body: some View {
-        part(waiting, waiting > 1 ? "need you" : "needs you", .needsYou)
-        part(done, "done", .done)
+        Button(action: toggle) {
+            VStack(alignment: .leading, spacing: layout[Space.part]) {
+                HStack(spacing: layout[Space.sibling]) {
+                    title
+                    Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
+                    Spacer(minLength: Space.joined.points)
+                    if fold != .held {
+                        Image(systemName: fold == .closed ? "chevron.forward" : "chevron.down")
+                            .imageScale(.small)
+                            .foregroundStyle(Color.rhoBlue)
+                            .accessibilityHidden(true)
+                    }
+                }
+                if fold == .closed && (waiting > 0 || done > 0) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack { tally }
+                        VStack(alignment: .leading) { tally }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                }
+            }
+            .frame(minHeight: Control.hitArea.points)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(fold == .held)
+        .accessibilityValue(fold == .closed ? "Folded" : "Open")
     }
 
-    @ViewBuilder private func part(_ count: UInt32, _ word: String, _ mark: MarkKind) -> some View {
-        if count > 0 {
-            Text("· \(count) \(word)")
-                .foregroundStyle(mark.color)
+    @ViewBuilder private var tally: some View {
+        if waiting > 0 {
+            Text(waiting == 1 ? "1 needs you" : "\(waiting) need you")
+                .foregroundStyle(Color.inboxAttention)
         }
+        if done > 0 { Text("\(done) done").foregroundStyle(.secondary) }
     }
 }
 

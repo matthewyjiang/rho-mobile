@@ -8,7 +8,9 @@ use std::{path::PathBuf, sync::Mutex};
 
 use rho_ui_core::{
     fake_bridge::FakeBridge,
-    fake_daemon::{Delivered, FakeDaemon, Pose, Script, SessionLists, Started, LEAD_CARDS},
+    fake_daemon::{
+        Answers, Delivered, FakeDaemon, Pose, Script, SessionLists, Started, LEAD_CARDS,
+    },
     Origin, SessionId,
 };
 
@@ -48,6 +50,51 @@ impl FakeMachine {
     #[uniffi::constructor]
     pub fn start() -> Self {
         Self::with(Script::default())
+    }
+
+    /// A windowed session titled History with sixty saved turns.
+    ///
+    /// # Panics
+    ///
+    /// If the OS refuses a temporary directory, a socket or a thread.
+    #[uniffi::constructor]
+    pub fn start_history() -> Self {
+        let machine = Self::with(Script {
+            replay_turns: 60,
+            ..Script::default()
+        });
+        machine.daemon.retitle("old", "History");
+        machine
+    }
+
+    /// Holds the saved-session snapshot without holding the handshake.
+    pub fn hold_session_lists(&self) {
+        self.daemon.hold(Answers::SessionLists);
+    }
+
+    /// Whether the daemon has a snapshot waiting to be delivered.
+    pub fn session_lists_waiting(&self) -> bool {
+        self.daemon.waiting(Answers::SessionLists) > 0
+    }
+
+    /// Delivers held snapshots and resumes ordinary listing.
+    pub fn release_session_lists(&self) {
+        self.daemon.release(Answers::SessionLists);
+    }
+
+    /// Holds page answers, but not live events.
+    pub fn hold_history(&self) {
+        self.daemon.hold(Answers::HistoryPages);
+    }
+
+    /// Whether the reader has requested a page whose answer is held.
+    pub fn history_waiting(&self) -> bool {
+        self.daemon.waiting(Answers::HistoryPages) > 0
+    }
+
+    /// Releases held answers and serves subsequent pages normally.
+    pub fn release_history(&self) {
+        self.daemon.release(Answers::HistoryPages);
     }
 
     /// Starts one as a daemon from before session marks, which refuses

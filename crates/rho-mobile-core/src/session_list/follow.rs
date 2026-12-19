@@ -15,17 +15,15 @@ use rho_ui_core::{
     BranchLookup, Daemon, DaemonError, FeedWait, JobFeed, Jobs, PullRequestError, SessionId,
     SessionListing, SessionPullRequests,
 };
-use tokio::sync::Notify;
+use tokio::sync::{watch, Notify};
 
-use crate::{event::ListState, lock};
+use crate::lock;
 
 /// What one read of a machine's daemon says: its jobs, its saved sessions
-/// when they were listed again, and its sessions' pull requests when those
-/// were listed again.
+/// when they were listed again.
 pub(crate) struct Read {
     pub(super) jobs: Jobs,
     pub(super) saved: Option<SessionListing>,
-    pub(crate) pull_requests: Option<PullRequestList>,
     /// Why what it reads is not current, when one part failed and the rest
     /// was read: the list keeps this, stale.
     pub(crate) failed: Option<String>,
@@ -38,31 +36,6 @@ pub(crate) struct PullRequestList {
     pub(crate) sets: Vec<(SessionId, SessionPullRequests)>,
 }
 
-/// Whether a machine's part of the list is as its daemon has it: why its
-/// latest read failed, if it did.
-#[derive(Debug, Default)]
-pub(crate) struct Freshness(Option<String>);
-
-impl Freshness {
-    /// Whether the latest read failed.
-    pub(crate) fn is_stale(&self) -> bool {
-        self.0.is_some()
-    }
-
-    /// Takes how a read went: `None` if it was read, else why it failed,
-    /// in rho's words. Returns the list's state when that changed.
-    pub(crate) fn read(&mut self, failed: Option<String>) -> Option<ListState> {
-        if self.0 == failed {
-            return None;
-        }
-        self.0.clone_from(&failed);
-        Some(match failed {
-            None => ListState::Current,
-            Some(message) => ListState::Stale { message },
-        })
-    }
-}
-
 /// Follows the job list on `daemon`, with the saved sessions, and gives
 /// `report` each read, or why it failed, until the connection ends. Each
 /// note on `relist` lists the saved sessions again at once, as after a
@@ -71,6 +44,37 @@ pub(crate) async fn follow(
     daemon: &Daemon,
     relist: &Notify,
     pull_request_events: &Mutex<HashMap<SessionId, u64>>,
+    report: impl Fn(Result<Read, String>),
+    enrich: impl Fn(PullRequestList),
+) {
+    // Only the latest membership matters. A slow PR lookup must not hold
+    // back either the first list or subsequent changes to it.
+    let (sessions, mut latest) = watch::channel(Vec::new());
+    let enrichments = async {
+        let mut reads = PullRequestReads::default();
+        loop {
+            tokio::select! {
+                changed = latest.changed() => if changed.is_err() { return; },
+                () = sleep(reads.due_in()) => {}
+            }
+            let ids = latest.borrow_and_update().clone();
+            if let Some(list) = reads.read(daemon, &ids, pull_request_events).await {
+                if *latest.borrow() == ids {
+                    enrich(list);
+                }
+            }
+        }
+    };
+    tokio::select! {
+        () = follow_lists(daemon, relist, sessions, report) => {}
+        () = enrichments => {}
+    }
+}
+
+async fn follow_lists(
+    daemon: &Daemon,
+    relist: &Notify,
+    sessions: watch::Sender<Vec<SessionId>>,
     report: impl Fn(Result<Read, String>),
 ) {
     let mut feed = loop {
@@ -88,15 +92,13 @@ pub(crate) async fn follow(
     // before the first listing.
     let mut working = None;
     let mut saved_sessions = BTreeSet::new();
-    let mut pull_requests = PullRequestReads::default();
     loop {
         let read = read(
             daemon,
             &mut feed,
             &mut working,
             &mut saved_sessions,
-            &mut pull_requests,
-            pull_request_events,
+            &sessions,
         )
         .await;
         let waiting: Result<(), &DaemonError> = match &read {
@@ -112,23 +114,20 @@ pub(crate) async fn follow(
             Err(DaemonError::Closed) => return,
             Err(error) => report(Err(error.to_string())),
         }
-        let pull_requests_due = pull_requests.due_in();
         let woke = match wait {
             FeedWait::Timer(wait) => tokio::select! {
                 () = tokio::time::sleep(wait) => Woke::Timer,
-                () = sleep(pull_requests_due) => Woke::PullRequests,
                 () = relist.notified() => Woke::Relist,
             },
             FeedWait::Changed(timer) => tokio::select! {
                 changed = feed.changed() => if changed.is_ok() { Woke::Changed } else { Woke::Closed },
                 () = sleep(timer) => Woke::Timer,
-                () = sleep(pull_requests_due) => Woke::PullRequests,
                 () = relist.notified() => Woke::Relist,
             },
         };
         match woke {
             Woke::Closed => return,
-            Woke::Changed | Woke::PullRequests => {}
+            Woke::Changed => {}
             Woke::Timer => feed.elapsed(),
             // A relist restarts the wait, so what its timer would have
             // made due is due now too.
@@ -148,8 +147,6 @@ enum Woke {
     Closed,
     /// The feed's timer ran out.
     Timer,
-    /// The pull requests are due again.
-    PullRequests,
     /// The saved sessions are to be listed again.
     Relist,
 }
@@ -167,8 +164,7 @@ async fn read(
     feed: &mut JobFeed,
     working: &mut Option<BTreeSet<SessionId>>,
     saved_sessions: &mut BTreeSet<SessionId>,
-    pull_requests: &mut PullRequestReads,
-    pull_request_events: &Mutex<HashMap<SessionId, u64>>,
+    sessions: &watch::Sender<Vec<SessionId>>,
 ) -> Result<(Read, Option<DaemonError>), DaemonError> {
     let mut failed = None;
     if let Err(error) = feed.refresh().await {
@@ -208,15 +204,14 @@ async fn read(
             }
         }
     }
-    let sessions: Vec<SessionId> = saved_sessions.union(&now).cloned().collect();
-    let pull_requests = pull_requests
-        .read(daemon, &sessions, pull_request_events)
-        .await;
+    let ids: Vec<_> = saved_sessions.union(&now).cloned().collect();
+    if *sessions.borrow() != ids {
+        sessions.send_replace(ids);
+    }
     Ok((
         Read {
             jobs,
             saved,
-            pull_requests,
             failed: None,
         },
         failed,
