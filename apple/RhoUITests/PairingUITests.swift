@@ -59,7 +59,8 @@ final class PairingUITests: XCTestCase {
             app.navigationBars["Settings"].buttons.element(boundBy: 0).tap()
             let bar = app.navigationBars.firstMatch
             XCTAssertTrue(bar.buttons["Settings"].wait(for: \.isHittable, toEqual: true, timeout: wait))
-            XCTAssertTrue(bar.buttons["Machines"].isHittable)
+            XCTAssertFalse(bar.buttons["Machines"].exists)
+            XCTAssertFalse(bar.buttons["New"].exists)
             pair(app, fake.pairingCode(name: "devbox"))
             pairingClosed(app)
             openSettings(app)
@@ -67,13 +68,6 @@ final class PairingUITests: XCTestCase {
             machines.tap()
             XCTAssertTrue(app.staticTexts["devbox"].waitForExistence(timeout: wait))
         }
-    }
-
-    private func openSettings(_ app: XCUIApplication) {
-        let settings = app.buttons["Settings"]
-        XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: wait))
-        settings.tap()
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: wait))
     }
 
     private func expectSelection(_ app: XCUIApplication, _ choice: String) {

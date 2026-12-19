@@ -84,11 +84,19 @@ extension XCTestCase {
         XCTAssertTrue(sheet.waitForNonExistence(timeout: wait), "the pairing sheet closed")
     }
 
-    /// Opens machine `label`, from the session list.
+    func openSettings(_ app: XCUIApplication) {
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        settings.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: wait))
+    }
+
+    /// Opens machine `label` through Settings.
     func openMachine(_ app: XCUIApplication, _ label: String) {
         pairingClosed(app)
+        openSettings(app)
         let machines = app.buttons["Machines"]
-        XCTAssertTrue(machines.waitForExistence(timeout: wait), "the session list")
+        XCTAssertTrue(machines.wait(for: \.isHittable, toEqual: true, timeout: wait), "Machines in Settings")
         machines.tap()
         let row = app.staticTexts[label]
         XCTAssertTrue(row.waitForExistence(timeout: wait), "\(label) is listed: \(app.debugDescription)")
