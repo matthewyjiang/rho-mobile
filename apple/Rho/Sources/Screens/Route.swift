@@ -1,6 +1,7 @@
 enum Route: Hashable {
     case session(SessionKey)
     case agents(SessionKey)
+    case settings
     case machines
     case machine(String)
     case devices(machine: String)
@@ -22,7 +23,7 @@ enum Route: Hashable {
     var machine: String? {
         switch self {
         case let .session(key), let .agents(key): key.machine
-        case .machines: nil
+        case .settings, .machines: nil
         case let .machine(id), let .devices(id): id
         }
     }

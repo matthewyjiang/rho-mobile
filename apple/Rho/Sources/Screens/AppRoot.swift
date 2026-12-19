@@ -11,7 +11,10 @@ struct AppRoot: View {
     @Environment(Store.self) private var store
     @FocusedValue(\.sessionComposerFocus) private var composerFocus
 
-    init(path: [Route] = [], seed: Seed = Seed()) {
+    @Binding private var appearance: AppAppearance
+
+    init(appearance: Binding<AppAppearance>, path: [Route] = [], seed: Seed = Seed()) {
+        _appearance = appearance
         self.seed = seed
         seeded = path.last
         _path = State(initialValue: path)
@@ -63,6 +66,7 @@ struct AppRoot: View {
                 route.machine.map { !machines.contains($0) } ?? false
             }
         }
+        .preferredColorScheme(appearance.scheme)
     }
 
     private var rootList: some View {
@@ -111,10 +115,104 @@ struct AppRoot: View {
             SessionView(key: key, draft: store.draft(for: key, seed: seed), seed: seed)
         case let .agents(key):
             AgentsView(key: key, seed: seed)
+        case .settings: SettingsView(appearance: $appearance)
         case .machines: MachinesView(pairing: seed.pairing)
         case let .machine(id): MachineView(id: id)
         case let .devices(machine):
             DevicesView(machine: machine, revoking: seed.revoking, pairing: seed.pairDevice)
         }
+    }
+}
+
+enum AppAppearance: String, CaseIterable {
+    case system, light, dark
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .system: "circle.lefthalf.filled"
+        case .light: "sun.max.fill"
+        case .dark: "moon.fill"
+        }
+    }
+}
+
+private struct SettingsView: View {
+    @Binding var appearance: AppAppearance
+    @Environment(Store.self) private var store
+    @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledLayout private var layout
+
+    var body: some View {
+        List {
+            Section("Appearance") {
+                ForEach(AppAppearance.allCases, id: \.self) { choice in
+                    Button {
+                        appearance = choice
+                    } label: {
+                        HStack {
+                            Label {
+                                Text(choice.rawValue.capitalized)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } icon: {
+                                if !textSize.isAccessibilitySize { Image(systemName: choice.symbol) }
+                            }
+                            Spacer()
+                            if appearance == choice {
+                                Image(systemName: "checkmark")
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(.tint)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .frame(minHeight: Control.hitArea.points)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(appearance == choice ? .isSelected : [])
+                }
+            }
+            Section {
+                NavigationLink(value: Route.machines) {
+                    Label {
+                        VStack(alignment: .leading, spacing: layout[Row.detail]) {
+                            Text("Machines")
+                            Text(connectionSummary)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        if !textSize.isAccessibilitySize { Image(systemName: "desktopcomputer") }
+                    }
+                    .frame(minHeight: Control.hitArea.points)
+                }
+                .accessibilityLabel("Machines")
+                .accessibilityValue(connectionSummary)
+            } footer: {
+                if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                   let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+                    Text("Rho \(version) (\(build))")
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .lineLimit(nil)
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var connectionSummary: String {
+        let machines = store.machines
+        guard !machines.isEmpty else { return "None paired" }
+        let connected = machines.count { $0.state.isConnected }
+        return "\(connected) of \(machines.count) connected"
     }
 }

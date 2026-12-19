@@ -8,6 +8,32 @@ final class LeadsUITests: XCTestCase {
         executionTimeAllowance = 180
     }
 
+    func testPairedRelaunchWaitsForTheFirstList() {
+        withFakeMachine { fake in
+            fake.saveLead(id: "first", title: "First launch")
+            let app = launch(forgetting: true)
+            pair(app, fake.pairing(name: "devbox"))
+            pairingClosed(app)
+            let row = { (text: String) in
+                app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+            }
+            XCTAssertTrue(row("First launch").waitForExistence(timeout: wait))
+            app.terminate()
+            fake.saveLead(id: "next", title: "Saved while away")
+            fake.holdSessionLists()
+            defer { fake.releaseSessionLists() }
+            relaunch(app)
+            eventually("the first snapshot is held") { fake.sessionListsWaiting() }
+            let loading = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Loading sessions'")).firstMatch
+            XCTAssertTrue(loading.waitForExistence(timeout: wait))
+            XCTAssertFalse(app.staticTexts["No sessions"].exists)
+            XCTAssertFalse(row("Saved while away").exists)
+            fake.releaseSessionLists()
+            XCTAssertTrue(row("Saved while away").waitForExistence(timeout: wait))
+            XCTAssertTrue(loading.waitForNonExistence(timeout: wait))
+        }
+    }
+
     func testLeadActivityOpensTheOnlyRequester() {
         withFakeMachine { fake in
             fake.saveSession(id: "mine", title: "Tidy my notes")
@@ -30,6 +56,17 @@ final class LeadsUITests: XCTestCase {
             XCTAssertTrue(row("Tidy my notes").exists)
             XCTAssertFalse(row("Wire the list").exists)
             XCTAssertFalse(row("Worker one").exists)
+            let header = app.buttons["leads-header"]
+            header.tap()
+            eventually("the folded header keeps the request count") {
+                header.value as? String == "Folded" && header.label.contains("1 needs you")
+            }
+            XCTAssertFalse(row("Ship the phone").exists)
+            header.tap()
+            eventually("the request is actionable again") {
+                header.value as? String == "Open" && activity.exists && activity.isHittable
+            }
+            XCTAssertGreaterThanOrEqual(activity.frame.height, 44)
             activity.tap()
             XCTAssertTrue(app.navigationBars["Worker one"].waitForExistence(timeout: wait))
             eventually("the requester is followed") { fake.followers(session: "w1") == 1 }
@@ -62,11 +99,13 @@ final class LeadsUITests: XCTestCase {
         XCTAssertTrue(header.waitForExistence(timeout: wait), "the Leads header: \(app.debugDescription)")
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.exists, "the search field")
-        let title = app.navigationBars["Sessions"]
+        let bar = app.navigationBars.firstMatch
+        XCTAssertTrue(bar.buttons["Settings"].isHittable, "the home toolbar")
+        XCTAssertTrue(bar.buttons["Machines"].isHittable, "direct access to Machines")
         XCTAssertTrue(header.isHittable, "the header takes a tap")
         XCTAssertLessThan(search.frame.maxY, header.frame.midY, "the search field sits over the list: \(search.frame)")
         XCTAssertGreaterThanOrEqual(
-            header.frame.minY, max(search.frame.maxY, title.frame.maxY),
+            header.frame.minY, max(search.frame.maxY, bar.frame.maxY),
             "the header lies below the search field: \(header.frame) under \(search.frame)"
         )
         let lead = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Coordinating the next rho-ui and rho releases")).firstMatch

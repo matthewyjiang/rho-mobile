@@ -52,6 +52,26 @@ enum Fixtures {
         took: tallyTook
     )
 
+    // The initial window cuts through a work run, with no later prompt.
+    static func workHistory(from first: Int) -> LoadedTimeline {
+        let steps = (max(1, first) ... 4).map { tool("read_file(part-\($0).rs)", .read) }
+        var rows = [work("Read \(steps.count) files", lead: .tool(.read), steps)]
+        if first == 0 { rows.insert(user("Check the parser."), at: 0) }
+        rows.append(tallyLong.rows.last!)
+        return timeline(rows, state: .idle, firstEntry: UInt32(first), earlier: first == 0 ? nil : 1)
+    }
+
+    static func history(from start: Int) -> LoadedTimeline {
+        let rows = (start ... 15).flatMap { run in
+            [
+                user("Check run \(run)."),
+                work("Read 1 file", lead: .tool(.read), [tool("read_file(run-\(run).log)", .read)]),
+                agent("Run \(run) passed. The tie at the cut-off keeps the first word in alphabetical order."),
+            ]
+        }
+        return timeline(rows, state: .idle, firstEntry: UInt32(start * 3), earlier: start > 1 ? UInt64(start - 5) : nil)
+    }
+
     /// The same finished session, long enough to run under the navigation
     /// bar at the default text size.
     static let tallyLong = timeline(
@@ -307,7 +327,7 @@ enum Fixtures {
         ended: Bool,
         model: String? = "Huge",
         reasoning: String? = "High"
-    ) -> SessionTimeline {
+    ) -> LoadedTimeline {
         let reading = tool(
             "read_file(src/parser.rs)",
             .read,
@@ -391,7 +411,7 @@ enum Fixtures {
         return Folds(open: [.message(entry)])
     }()
 
-    static let timelines: [SessionKey: SessionTimeline] = [
+    static let timelines: [SessionKey: LoadedTimeline] = [
         shipLead: shipReported,
         tally: tallyRunning,
         flaky: flakyAsking,
@@ -450,9 +470,9 @@ extension Fixtures {
     /// ago the running turn began, and `delay` what holds it up.
     static func timeline(
         _ rows: [TimelineRow], inputs: [InputPrompt] = [], state turning: Turning, since: Int64? = nil,
-        delay: TurnDelay? = nil, took: [TimeInterval?] = []
-    ) -> SessionTimeline {
-        let rows = numbered(rows)
+        delay: TurnDelay? = nil, took: [TimeInterval?] = [], firstEntry: UInt32 = 0, earlier: UInt64? = nil
+    ) -> LoadedTimeline {
+        let rows = numbered(rows, from: firstEntry)
         // A prompt opens a turn, and so does a wake.
         let prompts = rows.indices.filter {
             switch rows[$0] {
@@ -481,13 +501,13 @@ extension Fixtures {
         default: .idle
         }
         let composing = Composing(writer: .person, agent: nil, model: nil, reasoning: nil, context: nil)
-        return SessionTimeline(rows: rows, turns: turns, inputs: inputs, state: state, composing: composing)
+        return LoadedTimeline(SessionTimeline(rows: rows, turns: turns, inputs: inputs, state: state, composing: composing, earlier: earlier))
     }
 
     /// `rows` with the entries they would start at: one per message, and
     /// one per step of a work row.
-    private static func numbered(_ rows: [TimelineRow]) -> [TimelineRow] {
-        var next: UInt32 = 0
+    private static func numbered(_ rows: [TimelineRow], from first: UInt32) -> [TimelineRow] {
+        var next = first
         func take() -> UInt32 {
             defer { next += 1 }
             return next
@@ -531,8 +551,11 @@ extension Fixtures {
     static func agent(_ text: String) -> TimelineRow { .agent(entry: 0, text: text) }
 
     /// A card rho sent: one event, and its body.
-    static func card(_ text: String, _ urgency: Urgency, _ tone: NoticeTone, detail: String?) -> TimelineRow {
-        .notice(entry: 0, lines: [NoticeLine(text: text, urgency: urgency, tone: tone)], detail: detail)
+    static func card(
+        _ text: String, _ urgency: Urgency, _ tone: NoticeTone, detail: String?, isProcess: Bool = false
+    ) -> TimelineRow {
+        let line = NoticeLine(text: text, urgency: urgency, tone: tone, isProcess: isProcess)
+        return .notice(entry: 0, lines: [line], detail: detail)
     }
 
     /// A turn rho began of its own, as a card above says why.

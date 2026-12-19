@@ -105,6 +105,8 @@ struct AgentsButton: View {
                     Text("\(count)").monospacedDigit()
                 }
             }
+            .font(.subheadline)
+            .imageScale(.small)
         }
         .accessibilityLabel("Agents")
         .accessibilityIdentifier("session-agents")

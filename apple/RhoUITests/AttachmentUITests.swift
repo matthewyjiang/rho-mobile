@@ -21,15 +21,21 @@ final class AttachmentUITests: XCTestCase {
         for size in composerTextSizes {
             withFakeMachine { fake in
                 let app = follow(fake, textSize: size)
-                UIPasteboard.general.images = [image]
                 let bar = composerBar(app)
-                // One short letter keeps the field to one line at AX5;
-                // the hint wraps there.
+                let field = app.textFields["Composer"]
+                XCTAssertTrue(field.waitForExistence(timeout: wait))
+                XCTAssertEqual(field.label, "Ask Rho to do something")
+                assertConcentric(bar.buttons["Send"], in: bar, "\(size): empty Send")
+                let emptyHeight = bar.frame.height
+                keep(app, "composer-empty-\(size.rawValue)")
+
+                UIPasteboard.general.images = [image]
                 compose(app, "x")
 
                 var attach = bar.buttons["Attach"]
                 XCTAssertTrue(attach.waitForExistence(timeout: wait), "\(size): the attachment menu")
                 assertConcentric(attach, in: bar, "\(size): Attach", edge: .leading)
+                XCTAssertEqual(bar.frame.height, emptyHeight, accuracy: 1, "\(size): the hint takes one line")
                 keep(app, "paperclip-one-line-\(size.rawValue)")
 
                 attach.tap()
@@ -43,7 +49,15 @@ final class AttachmentUITests: XCTestCase {
                 attach = bar.buttons["Attach"]
                 XCTAssertTrue(attach.waitForExistence(timeout: wait), "\(size): the attachment menu below the strip")
                 assertConcentric(attach, in: bar, "\(size): Attach below the strip", edge: .leading, oneLine: false)
+                XCTAssertGreaterThan(field.frame.width, bar.frame.width / 2, "\(size): most of the bar is for writing")
                 keep(app, "paperclip-strip-\(size.rawValue)")
+
+                let remove = app.buttons["Remove Pasted image"]
+                XCTAssertTrue(remove.isHittable, "\(size): the remove control is reachable while editing")
+                remove.tap()
+                XCTAssertTrue(remove.waitForNonExistence(timeout: wait), "\(size): the attachment is removed")
+                assertConcentric(attach, in: bar, "\(size): Attach after removal", edge: .leading)
+                XCTAssertEqual(field.value as? String, "x", "\(size): removal preserves the draft")
             }
         }
     }

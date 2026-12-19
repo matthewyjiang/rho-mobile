@@ -8,10 +8,25 @@ struct RhoApp: App {
     @State private var store: Store? = Self.openStore()
     @Environment(\.scenePhase) private var scenePhase
 
+    @AppStorage(RhoApp.appearanceKey) private var appearance = AppAppearance.system
+
+    private static let appearanceKey: String = {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["RHO_UI_TEST"] == "1" {
+            let key = "testAppearance"
+            if UserDefaults.standard.bool(forKey: "forget-machines") {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+            return key
+        }
+        #endif
+        return "appearance"
+    }()
+
     var body: some Scene {
         WindowGroup {
             if let store {
-                AppRoot().environment(store)
+                AppRoot(appearance: $appearance).environment(store)
             } else {
                 #if DEBUG
                 MockupCatalog()

@@ -260,6 +260,15 @@ fn removal_unregisters_the_old_pairing_not_its_replacement() {
             "the connected pairing is removed"
         );
         assert_eq!(client.machine_pairing("devbox"), None, "it goes at once");
+        within("the removal fence", async {
+            loop {
+                if let ClientEvent::MachineRemoved { machine } = client.next_event().await {
+                    assert_eq!(machine, "devbox");
+                    break;
+                }
+            }
+        })
+        .await;
         assert!(
             !client.remove_unregistering_push("devbox", old_pairing),
             "and only once"

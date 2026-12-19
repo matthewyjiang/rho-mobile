@@ -9,7 +9,7 @@ use rho_ui_core::{
 use crate::{
     session_list::SessionListing,
     snapshot::InputPrompt,
-    timeline::{Composing, SessionTimeline, TimelineChange, TurnState},
+    timeline::{Composing, SessionTimeline, TimelineChange, TimelinePage, TurnState},
 };
 
 /// Something that changed, for the app to show.
@@ -25,6 +25,11 @@ pub enum ClientEvent {
         /// Where its connection is now.
         state: ConnectionState,
     },
+    /// End of the events queued before an explicit [`crate::Client::remove`].
+    MachineRemoved {
+        /// The machine, whose ID may be paired again.
+        machine: String,
+    },
     /// The session list changed: every machine's, laid out as rho-ui's
     /// sidebar lays it out.
     SessionsChanged {
@@ -32,9 +37,9 @@ pub enum ClientEvent {
         list: SessionListing,
     },
     /// Whether a machine's sessions in the session list are as its daemon
-    /// has them: told when that changes. A read that failed keeps them as
-    /// last read. A machine added starts current, and one removed
-    /// while stale is told current.
+    /// has them. Sent after the first read on each connection (even if
+    /// empty or unchanged), then on changes. A failed read keeps the last
+    /// list. Changed rows precede the state that describes them.
     SessionListState {
         /// The machine.
         machine: String,
@@ -52,6 +57,15 @@ pub enum ClientEvent {
         resume: Resume,
         /// The timeline as it stands.
         timeline: SessionTimeline,
+    },
+    /// Earlier rows joined the attached session, in order with live updates.
+    TimelinePrepended {
+        /// The machine.
+        machine: String,
+        /// The session.
+        session: String,
+        /// The prefix to apply to the loaded window.
+        page: TimelinePage,
     },
     /// Rows or turns of an attached session's timeline were added,
     /// changed, or went, as when a reply streams, a tool call ends, or a
@@ -315,9 +329,11 @@ uniffi::custom_type!(LocalNetwork, String, {
         .ok_or_else(|| uniffi::deps::anyhow::anyhow!("not a local network: {text}")),
 });
 
-/// What the daemon sent again when a session was attached again.
+/// Why the whole timeline was sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum Resume {
+    /// A fresh window replaced all previously shown entries.
+    Rewind,
     /// Only what came after the session's cursor: the timeline stands,
     /// and grows.
     Tail,
@@ -331,6 +347,9 @@ pub enum Resume {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 #[uniffi::export(Display)]
 pub enum ClientError {
+    /// A rewind removed the requested boundary. Wait for a fresh replay.
+    #[error("history changed")]
+    HistoryMoved,
     /// The machine's address isn't a bridge's.
     #[error("{message}")]
     InvalidAddress {

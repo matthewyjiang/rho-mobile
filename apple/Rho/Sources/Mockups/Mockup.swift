@@ -22,7 +22,7 @@ struct Mockup: Identifiable {
     }
 
     static let all: [Mockup] = pair + machines + list + session + approval + questions + devices + notification + connection
-        + agents + start + pictures + markdown + tables
+        + agents + start + pictures + markdown + tables + settings
 
     static func named(_ name: String) -> Mockup? { all.first { $0.id == name } }
 
@@ -89,10 +89,18 @@ struct Mockup: Identifiable {
 
     // MARK: 3. Session list
 
+    static let offline: @MainActor (Store) -> Void = { store in
+        store.machines[0].state = .reconnecting
+        store.machines[1].state = .failed(failure: .failed("Network is unreachable (os error 51)"))
+    }
+
     static let list = [
         Mockup(id: "03-list"),
         // The leads' cards folded under their header, which says what waits.
         Mockup(id: "03-list-leads-folded") { $0.list = Fixtures.list(.init(leadsFolded: true)) },
+        Mockup(id: "03-list-leads-tallies") {
+            $0.list = Fixtures.list(.init(leadsFolded: true, releaseDone: true))
+        },
         // The Snoozed and Settled shelves opened, the settled one paged, on
         // a quiet day.
         Mockup(id: "03-list-shelves") { $0.list = Fixtures.list(.init(shelvesOpen: true, quiet: true)) },
@@ -100,16 +108,23 @@ struct Mockup: Identifiable {
         Mockup(id: "03-list-filtered", seed: Seed(machineFilter: Fixtures.workstation)) {
             $0.list = Fixtures.list(.init(only: Fixtures.workstation))
         },
+        Mockup(id: "03-list-loading") { store in
+            store.list = .empty
+            store.listStates = [:]
+        },
         Mockup(id: "03-list-empty") { $0.list = .empty },
         Mockup(id: "03-list-no-machines", change: nothingPaired),
-        Mockup(id: "03-list-offline") { store in
-            store.machines[0].state = .reconnecting
-            store.machines[1].state = .failed(failure: .failed("Network is unreachable (os error 51)"))
-        },
+        Mockup(id: "03-list-offline", change: offline),
         // A move the daemon refused, over the list the row went back to.
         Mockup(id: "03-list-move-refused") { $0.moveProblem = "this machine's rho is from before session marks" },
         // The devbox's list didn't read: its rows stand as last read.
-        Mockup(id: "03-list-stale") { $0.staleLists[Fixtures.devbox] = "the daemon didn't answer in time" },
+        Mockup(id: "03-list-stale") { $0.listStates[Fixtures.devbox] = .stale(message: "the daemon didn't answer in time") },
+    ]
+
+    static let settings = [
+        Mockup(id: "13-settings", path: [.settings]),
+        Mockup(id: "13-settings-offline", path: [.settings], change: offline),
+        Mockup(id: "13-settings-unpaired", path: [.settings], change: nothingPaired),
     ]
 
     // MARK: 4. Session
@@ -144,10 +159,47 @@ struct Mockup: Identifiable {
         attachments: [pendingScreenshot, pendingNotes]
     )
 
+    static func splitWork(_ first: Int) -> Mockup {
+        Mockup(id: "04-session-history-work-\(first)", path: [tally], seed: Seed(transcriptY: 0)) { store in
+            store.timelines[Fixtures.tally] = Fixtures.workHistory(from: first)
+            store.mockHistory = { _ in Fixtures.workHistory(from: 0) }
+        }
+    }
+
     static let session = [
+        splitWork(3), splitWork(4),
         Mockup(id: "04-session-streaming", path: [tally]),
         Mockup(id: "04-session-steer", path: [tally], seed: Seed(draft: "Also cover three-way ties", focusComposer: true)),
         Mockup(id: "04-session-done", path: [tally], change: done),
+        Mockup(id: "04-session-history", path: [tally]) { store in
+            store.timelines[Fixtures.tally] = Fixtures.history(from: 11)
+            var refuse = true
+            store.mockHistory = { page in
+                if refuse {
+                    refuse = false
+                    throw URLError(.networkConnectionLost)
+                }
+                return Fixtures.history(from: Int(page))
+            }
+        },
+        Mockup(id: "04-session-command-notice", path: [tally]) { store in
+            let command = """
+            Completed · set -e;
+            python3 - <<'PY'
+            from collections import Counter
+            words = 'pear apple apple plum pear'.split()
+            counts = Counter(words)
+            for word in sorted(counts):
+                print(word, counts[word])
+            print('Tally complete')
+            PY
+            """
+            store.timelines[Fixtures.tally] = Fixtures.timeline([
+                Fixtures.user("Count the fruit in the sample."),
+                Fixtures.card("Started", .notable, .accent, detail: "Reading the sample."),
+                Fixtures.card(command, .notable, .success, detail: "Three distinct fruits.", isProcess: true),
+            ], state: .idle)
+        },
         Mockup(id: "04-session-worked", path: [tally], seed: Seed(folds: worked), change: done),
         Mockup(id: "04-session-steps", path: [tally], seed: Seed(folds: steps), change: done),
         Mockup(id: "04-session-step", path: [tally], seed: Seed(folds: Folds(
@@ -221,7 +273,7 @@ struct Mockup: Identifiable {
 
     /// Shows subagent fixture `timeline`: its row only in the list's row
     /// table, as the session list hides the subagents themselves.
-    static func subagenting(_ timeline: SessionTimeline) -> @MainActor (Store) -> Void {
+    static func subagenting(_ timeline: LoadedTimeline) -> @MainActor (Store) -> Void {
         { store in
             store.list.rows.append(Fixtures.subagentRow)
             store.timelines[Fixtures.subagent] = timeline
@@ -474,6 +526,7 @@ enum SystemScreen {
 struct MockupHost: View {
     let mockup: Mockup
     @State private var store: Store
+    @State private var appearance = AppAppearance.system
 
     init(mockup: Mockup) {
         self.mockup = mockup
@@ -487,12 +540,13 @@ struct MockupHost: View {
         case .lockScreenSealed: LockScreenMockup(content: NotificationContent(opened: false))
         case .banner: BannerMockup()
         case nil:
-            AppRoot(path: mockup.path, seed: mockup.seed)
+            AppRoot(appearance: $appearance, path: mockup.path, seed: mockup.seed)
                 .environment(store)
         }
     }
 }
 
+#Preview("Settings") { MockupHost(mockup: .named("13-settings")!) }
 #Preview("Session list") { MockupHost(mockup: .named("03-list")!) }
 #Preview("Offline") { MockupHost(mockup: .named("03-list-offline")!) }
 #Preview("Session streaming") { MockupHost(mockup: .named("04-session-streaming")!) }

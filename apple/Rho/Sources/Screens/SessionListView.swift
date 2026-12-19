@@ -24,12 +24,11 @@ struct SessionListView: View {
                     .overlay { empty }
             }
         }
-        // Under the title, not floating over the list's last rows. On the
+        // Under the toolbar, not floating over the list's last rows. On the
         // screen from the start, even with nothing to search: added once the
         // first machine paired, it went to the foot of the screen instead.
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
-        .navigationTitle("Sessions")
-        .toolbarTitleDisplayMode(.inlineLarge)
+        .navigationBarTitleDisplayMode(.inline)
         .onChange(of: query, initial: true) { store.search(query) }
         .onChange(of: filter, initial: true) { store.filter(machine: filter) }
         // The filter is the list's to keep: a machine removed lets it go.
@@ -52,8 +51,12 @@ struct SessionListView: View {
     private var problems: [(machine: String, line: MachineStateLine)] {
         listed.compactMap { machine in
             if !machine.state.isConnected { return (machine.id, MachineStateLine(machine: machine)) }
-            return store.staleLists[machine.id].map {
-                (machine.id, MachineStateLine(label: machine.label, line: "Can't refresh: \($0)", failed: true))
+            switch store.listStates[machine.id] {
+            case .current: return nil
+            case let .stale(message):
+                return (machine.id, MachineStateLine(label: machine.label, line: "Can't refresh: \(message)", failed: true))
+            case nil:
+                return (machine.id, MachineStateLine(label: machine.label, line: "Loading sessions", failed: false))
             }
         }
     }
@@ -63,7 +66,11 @@ struct SessionListView: View {
             let problems = problems
             if !problems.isEmpty {
                 Section {
-                    ForEach(problems, id: \.machine) { $0.line }
+                    ForEach(problems, id: \.machine) { problem in
+                        problem.line
+                            .fixedSize(horizontal: false, vertical: true)
+                            .listRowSeparator(.hidden)
+                    }
                 }
             }
             // One listing for every line, so each finds its row in it.
@@ -72,11 +79,17 @@ struct SessionListView: View {
                 Section {
                     ForEach(section.lines, id: \.id) { line($0.item, in: listing) }
                 } header: {
-                    if let header = section.header { self.header(header, of: section.id) }
+                    if let header = section.header {
+                        self.header(header, of: section.id)
+                            .font(.title3.bold())
+                            .foregroundStyle(.primary)
+                            .textCase(nil)
+                            .lineLimit(nil)
+                    }
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
     }
 
     // MARK: Headers
@@ -85,18 +98,14 @@ struct SessionListView: View {
     @ViewBuilder private func header(_ header: SectionHeader, of id: String) -> some View {
         switch header {
         case let .leads(count, waiting, done, fold, toggle):
-            FoldHeader(fold: fold, count: count, toggle: { store.toggle(toggle) }) {
+            InboxHeader(fold: fold, count: count, waiting: waiting, done: done, toggle: { store.toggle(toggle) }) {
                 Text("Leads")
-                // Folded, it says what waits under it, as a fold line does.
-                if fold == .closed {
-                    Tally(waiting: waiting, done: done)
-                }
             }
             .accessibilityIdentifier("leads-header")
         case .sessions:
             Text("Sessions")
         case let .shelf(shelf, label, count, fold, toggle):
-            FoldHeader(fold: fold, count: count, toggle: { store.toggle(toggle) }) {
+            InboxHeader(fold: fold, count: count, toggle: { store.toggle(toggle) }) {
                 Label(label, systemImage: shelf.symbol)
             }
             .accessibilityIdentifier(id)
@@ -113,18 +122,24 @@ struct SessionListView: View {
             inboxRow(listing.row(ix), activity: activity, in: listing)
         case let .shelved(ix):
             let row = listing.row(ix)
-            rowLink(row) { LineRowView(row: row, clock: store.clock, muted: false) }
-                .sessionMoves(row)
+            rowLink(row) {
+                SessionRowView(title: row.plainTitle, row: row, machine: machineLabel(row), clock: store.clock)
+            }
+            .sessionMoves(row)
+            .disabled(!store.hasCurrentList(row.machine))
         case let .more(count, toggle):
-            Button("Show \(count) more") { store.toggle(toggle) }
-                .frame(minHeight: Control.hitArea.points)
+            Button { store.toggle(toggle) } label: {
+                Text("Show \(count) more")
+                    .frame(maxWidth: .infinity, minHeight: Control.hitArea.points, alignment: .leading)
+                    .contentShape(.rect)
+            }
         }
     }
 
     private func inboxRow(_ row: ListRow, activity: InboxActivity?, in listing: SessionListing) -> some View {
         VStack(alignment: .leading, spacing: Space.joined.points) {
             rowLink(row) {
-                SessionRowView(row: row, machine: machineLabel(row), clock: store.clock)
+                SessionRowView(title: row.title, row: row, machine: machineLabel(row), clock: store.clock)
             }
             if let activity, let detail = activity.detail {
                 let requester = activity.onlyRequest.map { listing.row($0) }
@@ -135,18 +150,28 @@ struct SessionListView: View {
                         open(.agents(row.key))
                     }
                 } label: {
-                    Label(detail.text, systemImage: detail.kind.symbol)
-                        .font(.subheadline)
-                        .foregroundStyle(detail.kind.color)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, minHeight: Control.hitArea.points, alignment: .leading)
-                        .contentShape(Rectangle())
+                    let urgent = detail.kind == .needsYou
+                    HStack(alignment: .firstTextBaseline) {
+                        Label(detail.text, systemImage: detail.kind.symbol)
+                            .fontWeight(urgent ? .semibold : .regular)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: Space.joined.points)
+                        Image(systemName: "chevron.forward")
+                            .imageScale(.small)
+                            .accessibilityHidden(true)
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(urgent ? Color.inboxAttention : detail.kind.color)
+                    .multilineTextAlignment(.leading)
+                    .frame(minHeight: Control.hitArea.points)
+                    .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                .disabled(!store.hasCurrentList(requester?.machine ?? row.machine))
             }
         }
         .sessionMoves(row)
+        .disabled(!store.hasCurrentList(row.machine))
     }
 
     /// `row`'s content, opening its session unless only a machine the app
@@ -171,6 +196,14 @@ struct SessionListView: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button { open(.settings) } label: {
+                InboxMark()
+                    .contentShape(.rect)
+            }
+            .accessibilityLabel("Settings")
+        }
+        .sharedBackgroundVisibility(.hidden)
         if store.machines.count > 1 {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -205,10 +238,18 @@ struct SessionListView: View {
     }
 
     @ViewBuilder private var empty: some View {
-        if store.list.sections.isEmpty && !query.isEmpty {
-            ContentUnavailableView.search(text: query)
-        } else if store.list.sections.isEmpty && problems.isEmpty {
-            ContentUnavailableView("No sessions", systemImage: "bubble.left.and.bubble.right")
+        if store.list.sections.isEmpty && !listed.isEmpty && problems.isEmpty {
+            if !query.isEmpty {
+                ContentUnavailableView.search(text: query)
+            } else if let filter, let machine = store.machine(filter) {
+                ContentUnavailableView("No sessions on \(machine.label)", systemImage: "desktopcomputer")
+            } else {
+                ContentUnavailableView {
+                    Label("No sessions", systemImage: "tray")
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(Color.rhoBlue)
+                }
+            }
         }
     }
 }

@@ -190,8 +190,8 @@ enum Pill {
 /// token model: the button's circle sits `cornerInset` from the field's
 /// rounded end, so the circle and the field end are concentric.
 enum ComposerLayout {
-    /// A button's filled circle, as Messages draws Send, scaling with the
-    /// composer's body text.
+    /// The action's filled circle, scaled relative to `.title` independently
+    /// of the composer's body text.
     static let buttonGlyph = LayoutLength(30)
     /// From the field's rounded end to the button circle. This is also the
     /// field corner's inset: `end` is the circle plus this inset on both
@@ -201,14 +201,9 @@ enum ComposerLayout {
     /// The composer's end corner as a share of its end square: half makes
     /// the end a semicircle concentric with the circular button inside it.
     static let endCornerRatio: CGFloat = 0.5
-    /// Above and below the prompt text, centering one line in the composer
-    /// while leaving room for the field to grow with more lines. Fixed
-    /// because the text's own line height already grows; scaling this too
-    /// would make one line taller than the composer's end.
-    static let textVertical = LayoutLength(14, scalesWithText: false)
-    /// An attachment chip's height: the thumbnail's side too, as rho-ui's
-    /// large cards, scaling so the picture stays visible at accessibility sizes.
-    static let attachmentHeight = LayoutLength(64)
+    /// Physical minimum for a thumbnail or file chip. Chips grow with the
+    /// end controls and can expand to fit their text and touch targets.
+    static let attachmentHeight = LayoutLength(64, scalesWithText: false)
     /// A file attachment chip's widest width: enough for its icon and a
     /// useful part of the file's name before the row scrolls sideways.
     static let attachmentFileWidth = LayoutLength(192)
@@ -444,4 +439,43 @@ enum SystemMockupLayout {
     static let homeIconColumns = 4
     /// The count of icons that fills the mock home screen behind a banner.
     static let homeIconCount = 20
+}
+
+/// AppIcon.icon's rho.svg in its own coordinates, scaled to the navigation bar.
+struct InboxMark: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+    private static let side = LayoutLength(34, scalesWithText: false)
+    private static let gear = LayoutLength(16, scalesWithText: false)
+
+    var body: some View {
+        Canvas { context, size in
+            let scale = size.width / 1024
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: 62.05, y: 68.48)
+            context.scaleBy(x: 1.8249, y: 1.8249)
+            var stem = Path()
+            stem.move(to: CGPoint(x: 175.34, y: 196.86))
+            stem.addLine(to: CGPoint(x: 137.5, y: 374.88))
+            context.stroke(stem, with: .foreground, style: StrokeStyle(lineWidth: 64, lineCap: .round))
+            context.translateBy(x: 256, y: 214)
+            context.rotate(by: .degrees(12))
+            context.fill(Path(ellipseIn: CGRect(x: -114.46, y: -121.65, width: 228.92, height: 243.3)), with: .foreground)
+        }
+        .foregroundStyle(contrast == .increased ? Color.primary : .rhoAccent)
+        .frame(width: Self.side.points, height: Self.side.points)
+        .background(LinearGradient(
+            colors: [Color(light: 0xFFEEDD, dark: 0x3A2C34), Color(light: 0xFFD9C2, dark: 0x1F1820)],
+            startPoint: .top, endPoint: .bottom
+        ), in: Circle())
+        .frame(width: Control.hitArea.points, height: Control.hitArea.points)
+        .overlay(alignment: .bottomTrailing) {
+            Image(systemName: "gearshape.fill")
+                .resizable()
+                .scaledToFit()
+                .frame(width: Self.gear.points, height: Self.gear.points)
+                .foregroundStyle(.primary)
+                .background(.background, in: Circle())
+        }
+        .accessibilityHidden(true)
+    }
 }
