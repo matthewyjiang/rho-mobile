@@ -73,10 +73,8 @@ final class LeadsUITests: XCTestCase {
         }
     }
 
-    /// With leads listed, the list shows the Leads header in full under
-    /// the search field, which sits under the title, not tucked beneath it
-    /// nor at the foot of the screen: right after pairing, and when the
-    /// app opens again. The lead's title is visible.
+    /// The Leads header and lead title sit below the toolbar and search
+    /// field, both right after pairing and when the app opens again.
     func testTheLeadsHeaderShowsUnderTheSearchField() {
         withFakeMachine { fake in
             fake.saveSession(id: "mine", title: "Tidy my notes")
@@ -101,7 +99,8 @@ final class LeadsUITests: XCTestCase {
         XCTAssertTrue(search.exists, "the search field")
         let bar = app.navigationBars.firstMatch
         XCTAssertTrue(bar.buttons["Settings"].isHittable, "the home toolbar")
-        XCTAssertTrue(bar.buttons["Machines"].isHittable, "direct access to Machines")
+        XCTAssertTrue(bar.buttons["New"].isHittable)
+        XCTAssertFalse(bar.buttons["Machines"].exists)
         XCTAssertTrue(header.isHittable, "the header takes a tap")
         XCTAssertLessThan(search.frame.maxY, header.frame.midY, "the search field sits over the list: \(search.frame)")
         XCTAssertGreaterThanOrEqual(

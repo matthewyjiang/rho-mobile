@@ -219,11 +219,6 @@ struct SessionListView: View {
                 }
             }
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            NavigationLink(value: Route.machines) {
-                Label("Machines", systemImage: "desktopcomputer")
-            }
-        }
         if !store.machines.isEmpty {
             ToolbarItem(placement: .topBarTrailing) {
                 // On the machine the list keeps to, else the first connected.
