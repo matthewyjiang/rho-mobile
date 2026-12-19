@@ -2751,6 +2751,63 @@ fn a_daemon_that_pushes_nothing_is_listed_again() {
     });
 }
 
+/// A screen can go away with a replay queued, or already in Swift but not
+/// applied. Neither may reach a new screen even when its attach is refused.
+#[test]
+fn reopening_waits_for_the_previous_screens_events() {
+    let machine = Machine1::start(Script::default());
+    let client = Client::new();
+    client
+        .connect(&machine.machine(TOKEN))
+        .expect("a valid machine");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("first attach");
+        until_fact("replay queued", || {
+            !client
+                .timeline("devbox", "old")
+                .expect("open")
+                .rows
+                .is_empty()
+        })
+        .await;
+        // Remove the wire round trip: only the event loop can hold up close.
+        client.begin_suspend();
+        client.suspend().await;
+        let mut closing = std::pin::pin!(client.end_follow("devbox", "old"));
+        assert!(futures::poll!(&mut closing).is_pending());
+        assert!(client.timeline("devbox", "old").is_err());
+        replaced(&client, "old").await;
+        // The listener has the replay, but hasn't yet applied it.
+        assert!(futures::poll!(&mut closing).is_pending());
+        within(
+            "the listener passes the old replay",
+            smol::future::or(&mut closing, async {
+                loop {
+                    client.next_event().await;
+                }
+            }),
+        )
+        .await;
+
+        client.resume_now();
+        connected(&client).await;
+        client.attach("devbox", "old").await.expect("reopen");
+        replaced(&client, "old").await;
+        client.detach("devbox", "old").await.expect("leave old");
+        machine
+            .other_client()
+            .await
+            .delete_session(&SessionId::from("old"))
+            .await
+            .expect("no longer followed");
+        client
+            .attach("devbox", "old")
+            .await
+            .expect_err("deleted session refuses the new follow");
+    });
+}
+
 /// A session that fell behind is attached again; when the daemon refuses
 /// that, as for a session deleted meanwhile, the app is told, the session
 /// stays wanted for the next connection, and a send on this one fails.

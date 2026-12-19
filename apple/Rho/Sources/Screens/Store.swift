@@ -62,8 +62,11 @@ final class Store {
     private struct Follow {
         let id = UUID()
         var writeID: UUID?
+        var attaching: Task<Void, Never>?
     }
     private var follows: [SessionKey: Follow] = [:]
+    /// Screens can reopen before the listener consumes the old follow's events.
+    @ObservationIgnored private var closing: [SessionKey: UUID] = [:]
     /// Each machine's paired devices, once a screen read them.
     var devices: [String: DeviceList]
     /// The agents of each session followed that has any, as rho-ui's
@@ -173,7 +176,7 @@ final class Store {
         case let .timelineReplaced(machine, session, resume, timeline):
             // A `.tail` or a `.reset`, the whole timeline comes again.
             let key = SessionKey(machine: machine, id: session)
-            guard watched.contains(key) else { return }
+            guard retiring[machine] == nil, follows[key] != nil else { return }
             if resume == .reset || resume == .rewind {
                 // Entries may have gone or moved while the app was away.
                 pictures.forgetEntries(in: key, from: 0)
@@ -192,6 +195,7 @@ final class Store {
             history[key] = .joined(page.key)
         case let .timelineChanged(machine, session, change):
             let key = SessionKey(machine: machine, id: session)
+            guard retiring[machine] == nil, follows[key] != nil else { return }
             if let entry = change.truncatedEntry {
                 pictures.forgetEntries(in: key, from: entry)
             }
@@ -201,6 +205,7 @@ final class Store {
             }
         case let .turnChanged(machine, session, state):
             let key = SessionKey(machine: machine, id: session)
+            guard retiring[machine] == nil, follows[key] != nil else { return }
             timelines[key]?.state = state
             // A turn that ended may have written the files its pictures
             // name.
@@ -213,7 +218,7 @@ final class Store {
             timelines[SessionKey(machine: machine, id: session)]?.inputs.removeAll { $0.id == input }
         case let .sessionDetached(machine, session, reason):
             let key = SessionKey(machine: machine, id: session)
-            guard watched.contains(key) else { return }
+            guard retiring[machine] == nil, follows[key] != nil else { return }
             history[key] = nil
             detached[key] = reason
             follows[key]?.writeID = nil
@@ -295,6 +300,7 @@ final class Store {
     private func watch(_ key: SessionKey) {
         guard client != nil else { return }
         watched.insert(key)
+        guard closing[key] == nil else { return }
         follows[key] = Follow()
         readAgents(key)
         attach(key)
@@ -310,7 +316,9 @@ final class Store {
     func loadEarlier(_ key: SessionKey) {
         guard let page = timelines[key]?.earlier, history[key] != .loading else { return }
         history[key] = .loading
+        let watch = follows[key]?.id
         Task {
+            guard follows[key]?.id == watch else { return }
             do {
                 #if DEBUG
                 if let mockHistory {
@@ -322,24 +330,35 @@ final class Store {
                 // Only the ordered event stream installs a successful response.
                 try await client?.loadEarlier(machine: key.machine, session: key.id, key: page)
             } catch ClientError.HistoryMoved {
-                if timelines[key]?.earlier == page, history[key] == .loading { history[key] = .moved }
+                if follows[key]?.id == watch, timelines[key]?.earlier == page, history[key] == .loading { history[key] = .moved }
             } catch {
-                if timelines[key]?.earlier == page, history[key] == .loading { history[key] = .failed }
+                if follows[key]?.id == watch, timelines[key]?.earlier == page, history[key] == .loading { history[key] = .failed }
             }
         }
     }
 
     /// Stops following session `key`, which no screen shows any more.
     private func unwatch(_ key: SessionKey) {
-        guard client != nil else { return }
+        guard let client else { return }
         watched.remove(key)
-        follows[key] = nil
+        let follow = follows.removeValue(forKey: key)
         timelines[key] = nil
         history[key] = nil
         agents[key] = nil
         detached[key] = nil
         pictures.forget(key)
-        detach(key)
+        guard let follow else { return }
+        closing[key] = follow.id
+        Task {
+            // Order the detach after an attach already on its way, then
+            // drain even an event already handed to the Swift listener.
+            await follow.attaching?.value
+            guard closing[key] == follow.id else { return }
+            await client.endFollow(machine: key.machine, session: key.id)
+            guard closing[key] == follow.id else { return }
+            closing[key] = nil
+            if watched.contains(key) { watch(key) }
+        }
     }
 
     /// Asks the client to follow `key` while a screen shows it. The client
@@ -347,24 +366,16 @@ final class Store {
     /// connects.
     private func attach(_ key: SessionKey) {
         guard let client, let watch = follows[key]?.id, detached[key] != .deleted else { return }
-        Task {
+        follows[key]?.attaching = Task {
             guard follows[key]?.id == watch else { return }
             do {
                 try await client.attach(machine: key.machine, session: key.id)
             } catch {
-                if follows[key]?.id == watch, timelines[key] == nil {
+                if follows[key]?.id == watch {
                     detached[key] = .failed(message: words(of: error))
                 }
-                return
             }
-            // The screen went while it attached.
-            if !watched.contains(key) { detach(key) }
         }
-    }
-
-    private func detach(_ key: SessionKey) {
-        guard let client else { return }
-        Task { try? await client.detach(machine: key.machine, session: key.id) }
     }
 
     // MARK: Background and foreground
@@ -443,6 +454,7 @@ final class Store {
         history = history.filter { $0.key.machine != machine }
         devices[machine] = nil
         timelines = timelines.filter { $0.key.machine != machine }
+        closing = closing.filter { $0.key.machine != machine }
         follows = follows.filter { $0.key.machine != machine }
         detached = detached.filter { $0.key.machine != machine }
         agents = agents.filter { $0.key.machine != machine }

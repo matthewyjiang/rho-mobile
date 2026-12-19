@@ -21,7 +21,7 @@ use rho_ui_core::{
     RunState, Session, SessionId, SessionKey, TurnInstant,
 };
 use tokio::{
-    sync::{mpsc, watch, Mutex as AsyncMutex, Notify},
+    sync::{mpsc, oneshot, watch, Mutex as AsyncMutex, Notify},
     task::JoinHandle,
 };
 
@@ -148,7 +148,7 @@ impl fmt::Debug for InputReply {
 #[derive(uniffi::Object)]
 pub struct Client {
     inner: Arc<Inner>,
-    events: AsyncMutex<mpsc::UnboundedReceiver<ClientEvent>>,
+    events: AsyncMutex<mpsc::UnboundedReceiver<Delivery>>,
     /// Shut down without waiting when the client goes.
     runtime: Option<tokio::runtime::Runtime>,
 }
@@ -255,11 +255,16 @@ impl Client {
     /// awaits it.
     pub async fn next_event(&self) -> ClientEvent {
         let mut events = self.events.lock().await;
-        match events.recv().await {
-            Some(event) => event,
-            // The client holds the sender, so this never ends.
-            None => std::future::pending().await,
+        while let Some(delivery) = events.recv().await {
+            match delivery {
+                Delivery::Event(event) => return event,
+                Delivery::Drained(done) => {
+                    let _ = done.send(());
+                }
+            }
         }
+        // The client holds the sender, so this never ends.
+        std::future::pending().await
     }
 
     /// The session list as it stands, every machine's.
@@ -526,6 +531,21 @@ impl Client {
         // of it may still be on its way, which this then follows on the wire.
         daemon.detach(&SessionId::from(session)).await?;
         Ok(())
+    }
+
+    /// Stops following like [`Self::detach`], then waits for the app's
+    /// single [`Self::next_event`] loop to finish applying all earlier events.
+    /// Run outside that loop. A new screen for this session can then attach
+    /// without receiving its predecessor's queued replay, even if the daemon
+    /// refused the detach (the local follow is gone either way).
+    pub async fn end_follow(&self, machine: &str, session: &str) {
+        let _ = self.detach(machine, session).await;
+        let (done, drained) = oneshot::channel();
+        let _ = lock(&self.inner.machines)
+            .events
+            .0
+            .send(Delivery::Drained(done));
+        let _ = drained.await;
     }
 
     /// Fetch one page for the window the reader saw. The updated timeline
@@ -989,15 +1009,24 @@ pub(crate) struct Inner {
     pub(crate) timing: Mutex<link::Timing>,
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "keep ordinary events inline as before instead of allocating each one for a rare drain marker"
+)]
+enum Delivery {
+    Event(ClientEvent),
+    Drained(oneshot::Sender<()>),
+}
+
 /// Where the app's events go. Each lock's data holds one, and an event is
 /// sent only through the data the lock guards, while it is held: two
 /// producers can't send what they saw in another order than they saw it.
 /// The channel never blocks.
-struct Events(mpsc::UnboundedSender<ClientEvent>);
+struct Events(mpsc::UnboundedSender<Delivery>);
 
 impl Events {
     fn send(&self, event: ClientEvent) {
-        let _ = self.0.send(event);
+        let _ = self.0.send(Delivery::Event(event));
     }
 }
 
