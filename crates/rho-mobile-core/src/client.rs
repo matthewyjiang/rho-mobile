@@ -2253,6 +2253,16 @@ impl MachineLink {
                         (machine.reattach(&shared, &daemon, generation, id, cursor, how)).await;
                     });
                 }
+                Detached::Unknown => {
+                    self.close(
+                        inner,
+                        session.as_str(),
+                        Some(DetachReason::Failed {
+                            message: "The daemon stopped sending updates for this session."
+                                .to_owned(),
+                        }),
+                    );
+                }
                 Detached::Deleted => {
                     self.close(inner, session.as_str(), Some(DetachReason::Deleted));
                 }
@@ -2546,5 +2556,62 @@ impl Open {
         let state = self.shown_state.clone().unwrap_or(TurnState::Idle);
         let composing = (self.shown_composing.clone()).unwrap_or_else(|| self.composing());
         (self.transcript).whole(&self.session, self.inputs(), state, composing)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_detach_ends_the_follow_without_reporting_deletion() {
+        let fake = crate::FakeMachine::start();
+        fake.save_session("work", "Work");
+        let client = Client::new();
+        client
+            .connect(&fake.machine("devbox".to_owned()))
+            .expect("a valid machine");
+        smol::block_on(smol::future::or(
+            async {
+                client.attach("devbox", "work").await.expect("follow work");
+                while !matches!(
+                    client.next_event().await,
+                    ClientEvent::TimelineReplaced { .. }
+                ) {}
+                let link = client.inner.machine("devbox").expect("the machine");
+                let daemon = client.daemon("devbox").expect("connected");
+                link.route(
+                    &client.inner,
+                    &daemon,
+                    DaemonEvent::Detached {
+                        session: SessionId::from("work"),
+                        reason: Detached::Unknown,
+                    },
+                );
+                assert!(matches!(
+                    client.timeline("devbox", "work"),
+                    Err(ClientError::NotAttached { .. })
+                ));
+                loop {
+                    if let ClientEvent::SessionDetached {
+                        machine,
+                        session,
+                        reason,
+                    } = client.next_event().await
+                    {
+                        assert_eq!(machine, "devbox");
+                        assert_eq!(session, "work");
+                        assert!(
+                            matches!(reason, DetachReason::Failed { message } if !message.is_empty())
+                        );
+                        break;
+                    }
+                }
+            },
+            async {
+                smol::Timer::after(Duration::from_secs(10)).await;
+                panic!("the client did not report the detach");
+            },
+        ));
     }
 }
