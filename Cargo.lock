@@ -1934,9 +1934,9 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.19.0"
+version = "1.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c0b2d6060055cac7216e467be40ab9102cfb77bfa834b53a79fc544239c0bb0"
+checksum = "3a845da253862e8797fb872a7ba9e69a1ab2b5a344c587519702ba00d9894602"
 dependencies = [
  "base64 0.23.1",
  "schemars",
@@ -1952,10 +1952,11 @@ dependencies = [
 
 [[package]]
 name = "rho-ui-core"
-version = "0.16.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#a0cf151ff9bbe0cb1601a8a790be2b3a13d3622a"
+version = "0.21.0"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#bdf7bb6b11106e25cf194694c0ca03de91ecf235"
 dependencies = [
  "base64 0.22.1",
+ "blocking",
  "bytes",
  "cfg_aliases 0.2.2",
  "chrono",
@@ -1967,6 +1968,7 @@ dependencies = [
  "image",
  "jiff",
  "js-sys",
+ "libc",
  "portable-pty",
  "regex",
  "rho-a2ui",
@@ -1976,6 +1978,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha2",
  "shell-words",
  "similar",
  "tempfile",
@@ -1989,6 +1992,8 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "web-time",
+ "winapi-util",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

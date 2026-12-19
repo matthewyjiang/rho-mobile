@@ -74,6 +74,15 @@ final class Store {
     /// Why a session a screen shows stopped being followed, until it is
     /// again.
     var detached: [SessionKey: DetachReason]
+    /// A detach revokes writes, not a screen's pending request to follow.
+    private struct Follow {
+        let id = UUID()
+        var writeID: UUID?
+        var attaching: Task<Void, Never>?
+    }
+    private var follows: [SessionKey: Follow] = [:]
+    /// Screens can reopen before the listener consumes the old follow's events.
+    @ObservationIgnored private var closing: [SessionKey: UUID] = [:]
     /// Each machine's paired devices, once a screen read them.
     var devices: [String: DeviceList]
     /// The agents of each session followed that has any, as rho-ui's
@@ -207,7 +216,7 @@ final class Store {
         case let .timelineReplaced(machine, session, resume, timeline):
             // A `.tail` or a `.reset`, the whole timeline comes again.
             let key = SessionKey(machine: machine, id: session)
-            guard watched.contains(key) else { return }
+            guard retiring[machine] == nil, follows[key] != nil else { return }
             if resume == .reset || resume == .rewind {
                 // Entries may have gone or moved while the app was away.
                 pictures.forgetEntries(in: key, from: 0)
@@ -215,6 +224,7 @@ final class Store {
             history[key] = resume == .rewind ? .rewind(UUID()) : nil
             timelines[key] = LoadedTimeline(timeline)
             detached[key] = nil
+            if follows[key]?.writeID == nil { follows[key]?.writeID = UUID() }
             // A reconnect attaches the session again; what a cut-off read
             // couldn't fetch may be read now.
             pictures.retryUnread(in: key)
@@ -225,6 +235,7 @@ final class Store {
             history[key] = .joined(page.key)
         case let .timelineChanged(machine, session, change):
             let key = SessionKey(machine: machine, id: session)
+            guard retiring[machine] == nil, follows[key] != nil else { return }
             if let entry = change.truncatedEntry {
                 pictures.forgetEntries(in: key, from: entry)
             }
@@ -234,6 +245,7 @@ final class Store {
             }
         case let .turnChanged(machine, session, state):
             let key = SessionKey(machine: machine, id: session)
+            guard retiring[machine] == nil, follows[key] != nil else { return }
             timelines[key]?.state = state
             // A turn that ended may have written the files its pictures
             // name.
@@ -246,9 +258,10 @@ final class Store {
             timelines[SessionKey(machine: machine, id: session)]?.inputs.removeAll { $0.id == input }
         case let .sessionDetached(machine, session, reason):
             let key = SessionKey(machine: machine, id: session)
-            guard watched.contains(key) else { return }
+            guard retiring[machine] == nil, follows[key] != nil else { return }
             history[key] = nil
             detached[key] = reason
+            follows[key]?.writeID = nil
         }
     }
 
@@ -355,6 +368,8 @@ final class Store {
     private func watch(_ key: SessionKey) {
         guard client != nil else { return }
         watched.insert(key)
+        guard closing[key] == nil else { return }
+        follows[key] = Follow()
         readAgents(key)
         attach(key)
     }
@@ -369,7 +384,9 @@ final class Store {
     func loadEarlier(_ key: SessionKey) {
         guard let page = timelines[key]?.earlier, history[key] != .loading else { return }
         history[key] = .loading
+        let watch = follows[key]?.id
         Task {
+            guard follows[key]?.id == watch else { return }
             do {
                 #if DEBUG
                 if let mockHistory {
@@ -381,50 +398,54 @@ final class Store {
                 // Only the ordered event stream installs a successful response.
                 try await client?.loadEarlier(machine: key.machine, session: key.id, key: page)
             } catch ClientError.HistoryMoved {
-                if timelines[key]?.earlier == page, history[key] == .loading { history[key] = .moved }
+                if follows[key]?.id == watch, timelines[key]?.earlier == page, history[key] == .loading { history[key] = .moved }
             } catch {
-                if timelines[key]?.earlier == page, history[key] == .loading { history[key] = .failed }
+                if follows[key]?.id == watch, timelines[key]?.earlier == page, history[key] == .loading { history[key] = .failed }
             }
         }
     }
 
     /// Stops following session `key`, which no screen shows any more.
     private func unwatch(_ key: SessionKey) {
-        guard client != nil else { return }
+        guard let client else { return }
         watched.remove(key)
         drafts[key] = nil
+        let follow = follows.removeValue(forKey: key)
         timelines[key] = nil
         history[key] = nil
         agents[key] = nil
         detached[key] = nil
         pictures.forget(key)
-        detach(key)
+        guard let follow else { return }
+        closing[key] = follow.id
+        Task {
+            // Order the detach after an attach already on its way, then
+            // drain even an event already handed to the Swift listener.
+            await follow.attaching?.value
+            guard closing[key] == follow.id else { return }
+            await client.endFollow(machine: key.machine, session: key.id)
+            guard closing[key] == follow.id else { return }
+            closing[key] = nil
+            if watched.contains(key) { watch(key) }
+        }
     }
 
     /// Asks the client to follow `key` while a screen shows it. The client
     /// keeps it wanted while its machine is offline and attaches it when it
     /// connects.
     private func attach(_ key: SessionKey) {
-        guard let client, watched.contains(key), detached[key] != .deleted else { return }
+        guard let client, let watch = follows[key]?.id, detached[key] != .deleted else { return }
         guard let pairing = machinePairings[key.machine] else { return }
-        Task {
-            guard currentPairing(pairing, machine: key.machine) else { return }
+        follows[key]?.attaching = Task {
+            guard follows[key]?.id == watch, currentPairing(pairing, machine: key.machine) else { return }
             do {
                 try await client.attach(machine: key.machine, session: key.id)
             } catch {
-                if currentPairing(pairing, machine: key.machine), watched.contains(key) {
+                if follows[key]?.id == watch, currentPairing(pairing, machine: key.machine) {
                     detached[key] = .failed(message: words(of: error))
                 }
-                return
             }
-            // The screen went while it attached.
-            if currentPairing(pairing, machine: key.machine), !watched.contains(key) { detach(key) }
         }
-    }
-
-    private func detach(_ key: SessionKey) {
-        guard let client else { return }
-        Task { try? await client.detach(machine: key.machine, session: key.id) }
     }
 
     // MARK: Background and foreground
@@ -737,6 +758,8 @@ final class Store {
         drafts = drafts.filter { $0.key.machine != machine }
         clearPushProblems(machine: machine)
         timelines = timelines.filter { $0.key.machine != machine }
+        closing = closing.filter { $0.key.machine != machine }
+        follows = follows.filter { $0.key.machine != machine }
         detached = detached.filter { $0.key.machine != machine }
         agents = agents.filter { $0.key.machine != machine }
         machinePairings[machine] = nil
@@ -867,21 +890,40 @@ final class Store {
 
     // MARK: Sessions
 
+    struct SessionWrite: Equatable {
+        let key: SessionKey
+        fileprivate let id: UUID?
+    }
+
+    func write(for key: SessionKey) -> SessionWrite? {
+        guard detached[key] == nil, client == nil || follows[key]?.writeID != nil else { return nil }
+        return SessionWrite(key: key, id: follows[key]?.writeID)
+    }
+
+    private func validate(_ action: SessionWrite) throws {
+        guard write(for: action.key) == action else { throw ClientError.NotAttached(session: action.key.id) }
+    }
+
     /// Sends `text` and its attachments to session `key`: a steer while
     /// its turn runs, else a prompt, which returns once its turn began. The
     /// client sends one again after a cut, until the daemon acks it, the
     /// machine fails, or the session leaves the stack.
-    func send(_ text: String, attachments: [OutgoingAttachment] = [], to key: SessionKey) async throws {
+    func send(_ text: String, attachments: [OutgoingAttachment] = [], to action: SessionWrite) async throws {
+        try validate(action)
+        let key = action.key
         guard let client else { return }
         if timelines[key]?.state.runningTurn != nil {
             try await client.steer(machine: key.machine, session: key.id, text: text, attachments: attachments)
         } else {
             try await client.prompt(machine: key.machine, session: key.id, text: text, attachments: attachments, key: PromptKey())
         }
+        try validate(action)
     }
 
     /// Stops session `key`'s running turn.
-    func stop(_ key: SessionKey) async throws {
+    func stop(_ action: SessionWrite) async throws {
+        try validate(action)
+        let key = action.key
         guard let client else { return }
         try await client.stop(machine: key.machine, session: key.id)
     }
@@ -892,12 +934,15 @@ final class Store {
     /// background waits for it; one a connection cuts off goes again, as
     /// the daemon treats answering one already closed as done. The
     /// mockups' request closes at once, as if the daemon took it.
-    func answer(_ key: SessionKey, input: UInt64, _ reply: InputReply) async throws {
+    func answer(_ action: SessionWrite, input: InputPrompt, _ reply: InputReply) async throws {
+        try validate(action)
+        let key = action.key
+        guard timelines[key]?.inputs.contains(input) == true else { throw ClientError.UnknownInput(input: input.id) }
         guard let client else {
-            timelines[key]?.inputs.removeAll { $0.id == input }
+            timelines[key]?.inputs.removeAll { $0 == input }
             return
         }
-        try await client.answer(machine: key.machine, session: key.id, input: input, reply: reply)
+        try await client.answer(machine: key.machine, session: key.id, input: input.id, reply: reply)
     }
 
     // MARK: Starting a session
@@ -950,6 +995,7 @@ final class Store {
         starting.insert(key)
         defer { starting.remove(key) }
         watched.insert(key)
+        follows[key] = Follow()
         var sent = false
         do {
             try Task.checkCancellation()

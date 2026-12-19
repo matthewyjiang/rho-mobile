@@ -93,8 +93,7 @@ struct SessionView: View {
     private var connected: Bool { machine?.state.isConnected ?? false }
     /// Why the session's runtime takes no attachments, once it has said.
     private var attachRefused: String? { store.attachmentsRefused(for: key) }
-    /// Whether the session was deleted while it showed: nothing goes to it.
-    private var deleted: Bool { store.detached[key] == .deleted }
+    private var writable: Bool { store.write(for: key) != nil }
 
     var body: some View {
         let title = row?.title ?? "Untitled"
@@ -230,7 +229,7 @@ struct SessionView: View {
         // keyboard and nothing could put the keyboard away for it.
         .safeAreaInset(edge: .bottom) {
             VStack {
-                if personWrites, let input = asking, !composing {
+                if writable, personWrites, let input = asking, !composing {
                     InputCard(key: key, input: input, state: card(input), headerHeight: height * CardLayout.headerHeightShare)
                     // A fresh card for each request: focus doesn't carry to
                     // the next.
@@ -399,7 +398,7 @@ struct SessionView: View {
     private var composerAction: ComposerAction {
         let running = timeline?.state.runningTurn != nil
         let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let open = connected && !deleted
+        let open = connected && writable
         let attaching = attachments.loading > 0
         let content = !text.isEmpty || !attachments.items.isEmpty
         let steerTakesThem = attachments.items.isEmpty || machine?.steersWithAttachments == true
@@ -541,6 +540,7 @@ struct SessionView: View {
     /// waiting to go again is given up once the screen leaves the stack
     /// (`Store.send`).
     private func send() {
+        guard let action = store.write(for: key) else { return }
         let sent = draft.text
         let sentAttachments = attachments.items
         let followingUp = if case .ended(continuable: true) = writer { true } else { false }
@@ -553,7 +553,7 @@ struct SessionView: View {
                 try await store.send(
                     sent.trimmingCharacters(in: .whitespacesAndNewlines),
                     attachments: sentAttachments.map(\.outgoing),
-                    to: key
+                    to: action
                 )
                 // Unless either was changed meanwhile.
                 if draft.text == sent {
@@ -576,10 +576,11 @@ struct SessionView: View {
     }
 
     private func stop() {
+        guard let action = store.write(for: key) else { return }
         draft.problem = nil
         Task {
             do {
-                try await store.stop(key)
+                try await store.stop(action)
             } catch {
                 draft.problem = store.words(of: error)
             }

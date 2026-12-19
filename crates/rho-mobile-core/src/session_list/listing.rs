@@ -267,9 +267,9 @@ pub struct InboxActivity {
     pub working: u32,
     /// Agents with an unseen result.
     pub done: u32,
-    /// Merged worker pull requests.
+    /// Merged linked pull requests.
     pub merged: u32,
-    /// Workers tracked for merge progress.
+    /// Distinct pull requests linked across active workstreams.
     pub total: u32,
 }
 
@@ -484,7 +484,7 @@ fn line(
             return None
         }
         Item::Lead(ix) => {
-            let summary = list.lead_summary(ix, |id| pr_state(pull_requests, id));
+            let summary = list.linked_lead_summary(ix, |id| pull_requests.get(id));
             let activity = InboxActivity {
                 waiting: count(summary.waiting),
                 only_request: summary
@@ -604,7 +604,7 @@ pub(super) fn stream_mark(
     stream: &Stream,
     pull_requests: &HashMap<SessionKey, SessionPullRequests>,
 ) -> Mark {
-    rollup_mark(list.rollup(stream, |key| pr_state(pull_requests, key)))
+    rollup_mark(list.linked_rollup(stream, |key| pull_requests.get(key)))
 }
 
 /// What `rollup` comes to on a row, as rho-ui's line reads it.
