@@ -42,12 +42,14 @@ struct RhoApp: App {
     /// Debug build's launch options say otherwise. `-mockup <name>` shows a
     /// mockup instead (scripts/shoot-mockups.sh), `-mockup all` the
     /// catalog; `-forget-machines YES` starts with nothing paired, as each
-    /// UI test does.
+    /// UI test does. `-forget-tokens YES` keeps the machines file and
+    /// drops their Keychain tokens, as a missing-token relaunch does.
     private static func openStore() -> Store? {
         #if DEBUG
         let defaults = UserDefaults.standard
         guard defaults.string(forKey: "mockup") == nil else { return nil }
         if defaults.bool(forKey: "forget-machines") { MachineBook.forgetAll() }
+        if defaults.bool(forKey: "forget-tokens") { MachineBook.forgetTokens() }
         #endif
         return Store.live()
     }

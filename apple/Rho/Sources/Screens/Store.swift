@@ -722,10 +722,14 @@ final class Store {
             // Leave the live link for `connect` to replace. The same
             // credential must keep its push registration; a different one
             // unregisters on that old connection. Forget is the path that
-            // unregisters through `retire`. Either replacement still ends
-            // the old pairing's queued events at `MachineRemoved`.
+            // unregisters through `retire`. A replacement ends the old
+            // pairing's queued events at `MachineRemoved`. A saved machine
+            // with no client link, as when its Keychain token is gone,
+            // has nothing to replace and no acknowledgement to wait for.
             dropMachineState(saved.id)
-            retiring[saved.id, default: 0] += 1
+            if client.machinePairing(id: saved.id) != nil {
+                retiring[saved.id, default: 0] += 1
+            }
             machines[index] = summary
         } else {
             machines.append(summary)

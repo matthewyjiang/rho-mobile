@@ -246,6 +246,12 @@ enum MachineBook {
         PushKeychain.deleteAll()
         try? FileManager.default.removeItem(at: file)
     }
+
+    /// Forgets every bridge token and keeps the machines file, so a launch
+    /// lists each saved machine with no token (`-forget-tokens YES`).
+    static func forgetTokens() {
+        try? TokenKeychain.deleteAll()
+    }
     #endif
 
     /// The machines in the file, or nil when there is none.
