@@ -145,8 +145,9 @@ pub enum ListState {
 pub enum DetachReason {
     /// It was deleted, as from rho's terminal UI.
     Deleted,
-    /// Attaching it again, after it fell behind or a reconnect, failed;
-    /// the next connection tries it once more.
+    /// A failed reattach is tried again on the next connection. If the
+    /// daemon ended the subscription for an unknown reason, following
+    /// stops until the caller explicitly attaches the session afresh.
     Failed {
         /// Why, in rho's words.
         message: String,
