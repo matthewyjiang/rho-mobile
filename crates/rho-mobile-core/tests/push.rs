@@ -498,6 +498,63 @@ async fn replace_phone(client: &Client, fake: &FakeMachine) {
     .await;
 }
 
+/// A reusable credential's first registration can commit before the reply
+/// is read. Re-pasting that credential must let the write finish, keep the
+/// confirmed ownership, and still leave a later opt-out able to clear it.
+/// The replacement must not unregister a shared token on its own.
+#[test]
+fn same_credential_replacement_completes_an_unanswered_registration() {
+    let fake = FakeMachine::start();
+    let machine = fake.machine("devbox".to_owned());
+    let reader = connected(&fake.machine("reader".to_owned()));
+    let phone = connected(&machine);
+    block_on(async {
+        let mut pending = std::pin::pin!(register(&phone, PushEnvironment::Production));
+        assert!(
+            futures::poll!(&mut pending).is_pending(),
+            "registration is in flight"
+        );
+        observe_registration(&reader, DESKTOP).await;
+        phone
+            .connect(&machine)
+            .expect("the same reusable credential connects again");
+        assert_eq!(
+            pending.await,
+            Ok(registered(DESKTOP, None)),
+            "the held reply still confirms the write"
+        );
+        within("the same device connects", async {
+            loop {
+                if let ClientEvent::Connection {
+                    state: ConnectionState::Connected,
+                    ..
+                } = phone.next_event().await
+                {
+                    break;
+                }
+            }
+        })
+        .await;
+        let listed = reader.devices("reader").await.expect("the device list");
+        assert!(
+            pushes(&listed).contains(&(DESKTOP, Some(PushEnvironment::Production))),
+            "the replacement kept the registration: {:?}",
+            pushes(&listed)
+        );
+        assert_eq!(
+            unregister(&phone).await,
+            Ok(true),
+            "confirmed ownership can still opt out"
+        );
+        let listed = reader.devices("reader").await.expect("the device list");
+        assert!(
+            pushes(&listed).contains(&(DESKTOP, None)),
+            "the later opt-out cleared the registration: {:?}",
+            pushes(&listed)
+        );
+    });
+}
+
 /// Replacing a connection with the same bridge device token is not
 /// re-pairing: its registration must survive, since unregistering the old
 /// connection's device would unregister the replacement's too.

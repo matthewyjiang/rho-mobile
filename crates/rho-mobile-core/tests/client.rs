@@ -4623,3 +4623,35 @@ fn a_replacement_does_not_inherit_a_queued_snapshot_or_its_readiness() {
         assert!(!list.rows.iter().any(|row| row.id == "private"));
     });
 }
+
+#[test]
+fn a_connect_replacement_ends_the_old_pairing_at_machine_removed() {
+    let old = Machine1::start(Script::default());
+    old.fake
+        .save_lead("private", Path::new("/leads/private"), "Old pairing", &[]);
+    let new = Machine1::start(Script::default());
+    let client = Client::new();
+    client.connect(&old.machine(TOKEN)).expect("old");
+    block_on(async {
+        until_fact("old rows queued", || {
+            client.sessions().rows.iter().any(|row| row.id == "private")
+        })
+        .await;
+        new.fake.hold(Answers::SessionLists);
+        client.connect(&new.machine(TOKEN)).expect("replacement");
+        until(&client, "replacement fence", |event| {
+            matches!(event, ClientEvent::MachineRemoved { .. }).then_some(())
+        })
+        .await;
+        until_fact("new snapshot held", || {
+            new.fake.waiting(Answers::SessionLists) > 0
+        })
+        .await;
+        assert_eq!(client.sessions().rows, []);
+        new.fake.release(Answers::SessionLists);
+        current_list(&client, "devbox").await;
+        let list = client.sessions();
+        assert!(list.rows.iter().any(|row| row.id == "s1"));
+        assert!(!list.rows.iter().any(|row| row.id == "private"));
+    });
+}

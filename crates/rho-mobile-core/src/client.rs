@@ -219,8 +219,9 @@ impl Client {
 
     /// Connects to `machine`, and keeps it connected: it is dialed again
     /// whenever its connection drops, until [`Self::remove`]. A machine
-    /// already of that ID is replaced. Its connection's state, and then its
-    /// sessions, come as events.
+    /// already of that ID is replaced, and [`ClientEvent::MachineRemoved`]
+    /// ends that ID's queued events before the replacement's. Its
+    /// connection's state, and then its sessions, come as events.
     ///
     /// # Errors
     ///
@@ -977,16 +978,24 @@ impl Client {
         let mut machines = lock(&self.inner.machines);
         // One step, so two connects of one ID can't both keep a machine.
         let replaced = machines.remove(id);
+        if replaced.is_some() {
+            // Same fence as [`Self::remove`]: queued events of the old
+            // pairing stay behind this acknowledgement, whether or not
+            // the replacement keeps the credential.
+            machines.events.send(ClientEvent::MachineRemoved {
+                machine: id.to_owned(),
+            });
+        }
         let mut push_writes = Arc::new(AsyncMutex::new(ownership));
-        let retirement = replaced.and_then(|link| {
-            if matches!(&link.target, DaemonTarget::Bridge(old) if old == &target) {
+        let retirement = replaced.map(|link| {
+            let same = matches!(&link.target, DaemonTarget::Bridge(old) if old == &target);
+            if same {
                 // A reconnect of the same device must not unregister it.
+                // The in-flight write still gets a bounded chance to
+                // finish, so a reusable credential can confirm ownership.
                 push_writes = Arc::clone(&link.push_writes);
-                link.retire();
-                None
-            } else {
-                Some(machines.retire_push(link))
             }
+            (machines.retire_push(link), same)
         });
         machines
             .retiring
@@ -1026,8 +1035,12 @@ impl Client {
             },
         );
         drop(machines);
-        if let Some((link, done)) = retirement {
-            link.retire_unregistering_push(&self.inner, done);
+        if let Some(((link, done), same)) = retirement {
+            if same {
+                link.retire_completing_push(&self.inner, done);
+            } else {
+                link.retire_unregistering_push(&self.inner, done);
+            }
         }
     }
 }
@@ -2106,6 +2119,30 @@ impl MachineLink {
         let daemon = self.state().daemon.take();
         if let Some(daemon) = daemon {
             daemon.close();
+        }
+    }
+
+    /// Ends a replaced machine's connection task, but keeps its connection
+    /// open only long enough for a push write already under way to finish.
+    /// The same credential must not unregister, and a reusable token must
+    /// not claim ownership the reply never confirmed. The wait uses the
+    /// first-connect transport budget: a stalled answer can't keep the old
+    /// link open, which closes either way.
+    fn retire_completing_push(self: &Arc<Self>, inner: &Inner, done: watch::Sender<()>) {
+        if let Some(task) = lock(&self.task).take() {
+            task.abort();
+        }
+        if let Some(daemon) = self.state().daemon.take() {
+            let link = Arc::clone(self);
+            let budget = lock(&inner.timing).first_connect;
+            inner.spawn(async move {
+                let complete = async {
+                    let _push_order = link.push_write_order().await;
+                };
+                let _ = tokio::time::timeout(budget, complete).await;
+                daemon.close();
+                drop(done);
+            });
         }
     }
 

@@ -25,7 +25,9 @@ pub enum ClientEvent {
         /// Where its connection is now.
         state: ConnectionState,
     },
-    /// End of the events queued before an explicit [`crate::Client::remove`].
+    /// End of the events queued before a machine ID was removed or replaced.
+    /// The app ignores that ID's earlier events until this acknowledgement,
+    /// including when a replacement reuses the ID.
     MachineRemoved {
         /// The machine, whose ID may be paired again.
         machine: String,

@@ -20,6 +20,11 @@ struct PushRecord: Codable, Hashable {
         fingerprint == Data(SHA256.hash(data: Data(token.utf8)))
     }
 
+    /// Whether this receipt still belongs to the same bridge credential.
+    func sameCredential(as other: PushRecord) -> Bool {
+        fingerprint == other.fingerprint
+    }
+
     var cleanupDue: Bool { receipt == .registered || (redeemed && receipt == .attempted) }
 }
 

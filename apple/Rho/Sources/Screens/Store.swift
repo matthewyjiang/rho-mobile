@@ -610,18 +610,24 @@ final class Store {
                 registered = false
                 _ = try await client.unregisterPush(machine: operation.machine, pairing: operation.pairing)
             }
-            if currentPairing(operation.pairing, machine: operation.machine),
-               let index = machines.firstIndex(where: { $0.id == operation.machine }) {
-                setPushProblem(.network, machine: operation.machine, problem: nil)
-                // A later choice write must carry this receipt even if the
-                // file refuses it now and the device goes offline.
-                record.receipt = registered ? .registered : .idle
-                machines[index].pushRecord = record
+            if let index = machines.firstIndex(where: { $0.id == operation.machine }),
+               machines[index].pushRecord.sameCredential(as: record) {
+                if currentPairing(operation.pairing, machine: operation.machine) {
+                    setPushProblem(.network, machine: operation.machine, problem: nil)
+                }
+                // Confirm ownership only for the credential that wrote.
+                // A replacement pairing of that same credential still
+                // needs the receipt after a bounded reply, including
+                // when the latest choice is already off.
+                machines[index].pushRecord.receipt = registered ? .registered : .idle
                 do {
-                    try MachineBook.recordRegistration(record, machine: operation.machine)
+                    try MachineBook.recordRegistration(machines[index].pushRecord, machine: operation.machine)
                     setPushProblem(.registrationReceipt, machine: operation.machine, problem: nil)
                 } catch {
                     setPushProblem(.registrationReceipt, machine: operation.machine, problem: words(of: error))
+                }
+                if !currentPairing(operation.pairing, machine: operation.machine) {
+                    reconcilePush(machine: operation.machine)
                 }
             }
         } catch {
@@ -695,8 +701,10 @@ final class Store {
             // Leave the live link for `connect` to replace. The same
             // credential must keep its push registration; a different one
             // unregisters on that old connection. Forget is the path that
-            // unregisters through `retire`.
+            // unregisters through `retire`. Either replacement still ends
+            // the old pairing's queued events at `MachineRemoved`.
             dropMachineState(saved.id)
+            retiring[saved.id, default: 0] += 1
             machines[index] = summary
         } else {
             machines.append(summary)
