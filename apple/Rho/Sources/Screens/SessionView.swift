@@ -258,7 +258,7 @@ struct SessionView: View {
             .overlay(alignment: .top) {
                 if !bottomVisible, !atBottom, timeline != nil {
                     Button("Jump to latest", systemImage: "arrow.down") {
-                        reading = nil
+                        // Keep an in-flight page's marker in case the reader scrolls back before it joins.
                         restoring = nil
                         atBottom = true
                         position.scrollTo(edge: .bottom)

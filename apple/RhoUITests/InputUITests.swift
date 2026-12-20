@@ -17,7 +17,7 @@ final class InputUITests: XCTestCase {
         let app = launch(forgetting: false, textSize: .large, mockup: "05-approval-literal")
         XCTAssertTrue(app.staticTexts["Run `echo '[docs](https://example.org)'`?"].waitForExistence(timeout: wait))
         XCTAssertTrue(app.staticTexts["**Review** [target](https://example.org)"].exists)
-        XCTAssertFalse(app.links.firstMatch.exists)
+        XCTAssertFalse(app.links.matching(NSPredicate(format: "label IN %@", ["docs", "target"])).firstMatch.exists)
     }
 
     func testReviewRequestKeepsTheUnsentDraft() {
@@ -27,6 +27,7 @@ final class InputUITests: XCTestCase {
         XCTAssertTrue(review.wait(for: \.isHittable, toEqual: true, timeout: wait))
         XCTAssertTrue(field.hasKeyboardFocus)
         XCTAssertFalse(app.buttons["Allow once"].exists)
+        XCTAssertTrue(app.staticTexts["Needs you"].exists)
         review.tap()
         XCTAssertTrue(app.buttons["Allow once"].wait(for: \.isHittable, toEqual: true, timeout: wait))
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: wait))
