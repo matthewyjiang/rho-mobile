@@ -439,7 +439,7 @@ extension Mockup {
         })),
         Mockup(id: "11-new-session-projects", seed: starting(with(newSession) { $0.pages = [.projects] })),
         Mockup(id: "11-new-session-browse", seed: starting(with(newSession) {
-            $0.pages = [.projects, .folder(nil), .folder("\(Fixtures.home)/Projects")]
+            $0.pages = [.projects, .folder("\(Fixtures.home)/Projects")]
         })),
         Mockup(id: "11-new-session-starting", seed: starting(with(newSession) {
             $0.prompt = fixFlake

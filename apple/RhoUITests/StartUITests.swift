@@ -42,6 +42,42 @@ final class StartUITests: XCTestCase {
         }
     }
 
+    func testBrowseReturnsToProjectsInOneBackAndChoosesTheContainingProject() {
+        let app = launch(forgetting: false, mockup: "11-new-session-projects")
+        let browse = app.buttons["Browse"]
+        XCTAssertTrue(browse.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        browse.tap()
+        app.buttons["Projects"].tap()
+        app.buttons["~"].tap()
+        app.buttons["Projects"].tap()
+        app.navigationBars["Projects"].buttons.firstMatch.tap()
+        XCTAssertTrue(browse.wait(for: \.isHittable, toEqual: true, timeout: wait))
+
+        browse.tap()
+        app.buttons["Projects"].tap()
+        app.buttons["website"].tap()
+        app.buttons["assets"].tap()
+        app.buttons["Choose"].tap()
+        XCTAssertTrue(app.navigationBars["New session"].waitForExistence(timeout: wait))
+        let project = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Project'")).firstMatch
+        XCTAssertTrue(project.label.contains("website") || (project.value as? String) == "website")
+    }
+
+    func testBrowseOutsideHomeAddsToALeadWithoutReplacingItsPicks() {
+        let app = launch(forgetting: false, mockup: "11-new-lead-projects")
+        app.buttons["Browse"].tap()
+        app.buttons["/Users"].tap()
+        app.buttons["/"].tap()
+        app.buttons["Volumes"].tap()
+        app.buttons["Add"].tap()
+        XCTAssertTrue(app.buttons["Browse"].waitForExistence(timeout: wait))
+        app.navigationBars["Projects"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["New lead"].waitForExistence(timeout: wait))
+        let projects = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Projects'")).firstMatch
+        let picks = "rho-ui, rho, Volumes"
+        XCTAssertTrue(projects.label.contains(picks) || (projects.value as? String) == picks)
+    }
+
     /// "+", New lead, its first prompt sent: a lead opens, in a folder of
     /// its own, and runs.
     func testANewLeadStarts() {
