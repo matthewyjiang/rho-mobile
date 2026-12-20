@@ -216,6 +216,7 @@ final class SessionUITests: XCTestCase {
         let jump = app.buttons["Jump to latest"]
         if afterScrollingBack {
             XCTAssertTrue(jump.wait(for: \.isHittable, toEqual: true, timeout: wait))
+            XCTAssertLessThanOrEqual(jump.frame.maxY, bar.frame.minY)
             jump.tap()
             waitUntilVisible(last)
             XCTAssertTrue(field.hasKeyboardFocus)

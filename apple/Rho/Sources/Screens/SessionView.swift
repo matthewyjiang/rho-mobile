@@ -267,7 +267,9 @@ struct SessionView: View {
                     .buttonStyle(.glass)
                     .buttonBorderShape(.circle)
                     .controlSize(.large)
-                    .alignmentGuide(.top) { $0[.bottom] }
+                    .fixedSize()
+                    .padding(.bottom, layout[Space.sibling])
+                    .frame(height: Space.joined.points, alignment: .bottom)
                 }
             }
             .padding([.horizontal, .bottom])

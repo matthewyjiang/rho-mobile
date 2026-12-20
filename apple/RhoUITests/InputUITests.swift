@@ -22,7 +22,7 @@ final class InputUITests: XCTestCase {
 
     func testReviewRequestKeepsTheUnsentDraft() {
         let app = launch(forgetting: false, textSize: .large, mockup: "05-approval-composing")
-        let field = app.textFields["Composer"]
+        let field = app.descendants(matching: .any)["Composer"]
         let review = app.buttons["Review request"]
         XCTAssertTrue(review.wait(for: \.isHittable, toEqual: true, timeout: wait))
         XCTAssertTrue(field.hasKeyboardFocus)
