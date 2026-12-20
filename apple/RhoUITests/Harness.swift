@@ -228,7 +228,7 @@ extension XCTestCase {
 
     /// Types `text` in the composer, once it shows.
     func compose(_ app: XCUIApplication, _ text: String) {
-        let composer = app.textFields["Composer"]
+        let composer = app.textViews["Composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: wait), "the composer")
         composer.tap()
         typeText(text, into: composer)

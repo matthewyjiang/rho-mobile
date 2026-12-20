@@ -42,7 +42,7 @@ final class SubagentUITests: XCTestCase {
             XCTAssertFalse(app.staticTexts["Which file?"].exists, "an observed run's question takes no answer here")
 
             fake.finishSubagent(parent: "s1")
-            let composer = app.textFields["Composer"]
+            let composer = app.textViews["Composer"]
             XCTAssertTrue(composer.waitForExistence(timeout: wait), "the composer returns: \(app.debugDescription)")
             XCTAssertEqual(composer.label, "Message worker", "the follow-up hint")
             XCTAssertTrue(app.buttons["Send"].exists, "it takes a follow-up")

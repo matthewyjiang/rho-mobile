@@ -45,10 +45,7 @@ struct Composer: View {
             attachmentStrip
             HStack(alignment: .bottom, spacing: layout[Space.joined]) {
                 attachMenu
-                WrappingField(
-                    hint: hint, text: $text, lines: 1 ... 6, focus: focus, identifier: "Composer", wrapsHint: false
-                )
-                    .padding(.vertical, layout[Space.part])
+                PromptEditor(hint: hint, text: $text, focus: focus)
                     .frame(maxWidth: .infinity, minHeight: end, alignment: .leading)
                     .contentShape(.rect)
                     .onTapGesture { focus.wrappedValue = true }
@@ -57,12 +54,8 @@ struct Composer: View {
                     ProgressView()
                         .frame(width: end, height: end)
                         .accessibilityLabel(label)
-                case let .send(control):
-                    button("Send", control: control, symbol: "arrow.up.circle.fill", tint: .accentColor)
-                case let .steer(control):
-                    button("Steer", control: control, symbol: "arrowshape.turn.up.right.circle.fill", tint: .rhoWarning)
-                case let .stop(control):
-                    button("Stop", control: control, symbol: "stop.circle.fill", tint: .rhoDanger)
+                case .send, .steer, .stop:
+                    GlyphButton(action: action, glyph: glyph, end: end)
                 }
             }
         }
@@ -98,15 +91,6 @@ struct Composer: View {
     /// The end corner concentric with the control inside it.
     private var cornerRadius: CGFloat { end * ComposerLayout.endCornerRatio }
 
-    /// The trailing control, filling the end it is concentric with.
-    private func button(_ title: String, control: Action, symbol: String, tint: Color) -> some View {
-        GlyphButton(
-            title: title, symbol: symbol, tint: tint, glyph: glyph,
-            target: CGSize(width: end, height: end), action: control.run
-        )
-        .disabled(!control.enabled)
-    }
-
     private var attachMenu: some View {
         Menu {
             Button("Photos", systemImage: "photo.on.rectangle") { attachments.pickingPhotos = true }
@@ -119,7 +103,7 @@ struct Composer: View {
                 .labelStyle(.iconOnly)
                 .font(.body.weight(.regular))
                 .imageScale(.medium)
-                .foregroundStyle(attachRefused == nil && !attachDisabled ? Color(uiColor: .tertiaryLabel) : Color(uiColor: .systemGray3))
+                .foregroundStyle(attachRefused == nil && !attachDisabled ? Color.primary : Color(uiColor: .systemGray3))
                 // The secondary leading control fills the same end square
                 // as the action: its glyph is then centred on the corner's
                 // centre, inset alike from the leading edge and the bottom.
@@ -162,36 +146,48 @@ enum ComposerAction {
     case steer(Composer.Action)
     case stop(Composer.Action)
     case busy(String)
+
+    fileprivate var button: (title: String, symbol: String, tint: Color, control: Composer.Action)? {
+        switch self {
+        case let .send(control): ("Send", "arrow.up.circle.fill", .accentColor, control)
+        case let .steer(control): ("Steer", "arrowshape.turn.up.right.circle.fill", .rhoWarning, control)
+        case let .stop(control): ("Stop", "stop.circle.fill", .rhoDanger, control)
+        case .busy: nil
+        }
+    }
 }
 
 /// One attachment above the field, with a remove control of the platform's
-/// minimum hit area. The picture itself has no action.
+/// minimum hit area, separate from the picture preview.
 private struct AttachmentChip: View {
     let attachment: PendingAttachment
     let side: CGFloat
     let remove: @MainActor () -> Void
     @ScaledLayout(relativeTo: .title) private var layout
 
+    @State private var thumbnail: CGImage?
+    @State private var viewing = false
+
     var body: some View {
-        content
-            .frame(minHeight: side)
-            .background(.fill.secondary, in: .rect(cornerRadius: Radius.content.points))
-            .clipShape(.rect(cornerRadius: Radius.content.points))
+        HStack(spacing: layout[Space.joined]) {
+            content
+            removeButton
+        }
+        .background(.fill.secondary, in: .rect(cornerRadius: Radius.content.points))
+        .clipShape(.rect(cornerRadius: Radius.content.points))
     }
 
-    private func removeButton(alignment: Alignment) -> some View {
+    private var removeButton: some View {
         Button(action: remove) {
             removeMark
                 .padding(layout[ComposerLayout.attachmentRemoveInset])
-                .frame(width: Control.hitArea.points, height: Control.hitArea.points, alignment: alignment)
+                .frame(width: Control.hitArea.points, height: Control.hitArea.points)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Remove \(attachment.name)")
     }
 
-    /// The remove affordance. Its size is fixed while its hit area is the
-    /// control's, so it does not cover more of the picture as text grows.
     private var removeMark: some View {
         Image(systemName: "xmark.circle.fill")
             .font(.system(size: layout[ComposerLayout.attachmentRemoveGlyph]))
@@ -200,25 +196,40 @@ private struct AttachmentChip: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let preview = attachment.preview, let image = UIImage(data: preview) {
-            ZStack(alignment: .topTrailing) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: side, height: side)
-                    .clipped()
-                removeButton(alignment: .topTrailing)
+        if let data = attachment.preview {
+            Group {
+                if let thumbnail {
+                    Button { viewing = true } label: {
+                        Image(decorative: thumbnail, scale: 1)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: side, height: side)
+                            .clipped()
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Preview \(attachment.name)")
+                    .fullScreenCover(isPresented: $viewing) {
+                        PictureViewer(name: attachment.name, preview: thumbnail, data: data)
+                    }
+                } else {
+                    Image(systemName: "photo")
+                        .frame(width: side, height: side)
+                }
+            }
+            .task {
+                guard thumbnail == nil else { return }
+                thumbnail = await Task.detached(priority: .userInitiated) {
+                    Pictures.decode(data, fitting: Pictures.thumbnailPixels)?.image
+                }.value
             }
         } else {
-            HStack(spacing: layout[Space.joined]) {
-                Label(attachment.name, systemImage: "doc.text")
-                    .font(.caption)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                removeButton(alignment: .center)
-            }
-            .padding(.leading, layout[Space.paneInset])
-            .frame(maxWidth: layout[ComposerLayout.attachmentFileWidth], alignment: .leading)
+            Label(attachment.name, systemImage: "doc.text")
+                .font(.caption)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.leading, layout[Space.paneInset])
+                .frame(maxWidth: layout[ComposerLayout.attachmentFileWidth], alignment: .leading)
         }
     }
 }
@@ -266,26 +277,25 @@ private struct CameraPicker: UIViewControllerRepresentable {
 /// A composer's round button: a filled circle `glyph` across, centred in
 /// its `target`. Gray while it can't be pressed.
 private struct GlyphButton: View {
-    let title: String
-    /// A filled circle's symbol, such as `arrow.up.circle.fill`.
-    let symbol: String
-    let tint: Color
+    let action: ComposerAction
     let glyph: CGFloat
-    let target: CGSize
-    let action: @MainActor () -> Void
-    @Environment(\.isEnabled) private var enabled
-
+    let end: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        Button(action: action) {
-            // The target is the label's: the frame inside it.
-            Label(title, systemImage: symbol)
-                .labelStyle(.iconOnly)
-                .font(.system(size: glyph))
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(.white, enabled ? tint : Color(uiColor: .systemGray3))
-                .frame(width: target.width, height: target.height)
-                .contentShape(.rect)
+        if let button = action.button {
+            Button(action: button.control.run) {
+                Label(button.title, systemImage: button.symbol)
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: glyph))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, button.control.enabled ? button.tint : Color(uiColor: .systemGray3))
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                    .animation(reduceMotion ? nil : .snappy, value: button.symbol)
+                    .frame(width: end, height: end)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .disabled(!button.control.enabled)
         }
-        .buttonStyle(.plain)
     }
 }

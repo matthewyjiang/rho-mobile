@@ -53,7 +53,7 @@ final class InputUITests: XCTestCase {
             XCTAssertTrue(reason.waitForExistence(timeout: wait), "Deny opens the reason: \(app.debugDescription)")
             typeText("too risky", into: reason)
 
-            app.textFields["Composer"].tap()
+            app.textViews["Composer"].tap()
             XCTAssertTrue(reason.waitForNonExistence(timeout: wait), "the composer's keyboard hides the card")
             // Dragged from the transcript down past the keyboard.
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))

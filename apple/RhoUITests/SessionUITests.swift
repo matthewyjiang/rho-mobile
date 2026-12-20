@@ -94,7 +94,7 @@ final class SessionUITests: XCTestCase {
 
     func testHistoryKeepsTheOpenTurnWhenEarlierMessagesArrive() {
         let app = launch(forgetting: false, textSize: .large, mockup: "04-session-history")
-        let field = app.textFields["Composer"]
+        let field = app.textViews["Composer"]
         func reply(_ run: Int) -> XCUIElement {
             app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Run \(run) passed.")).firstMatch
         }
@@ -159,7 +159,7 @@ final class SessionUITests: XCTestCase {
     private func checkComposerFocus(afterScrollingBack: Bool) {
         let app = launch(forgetting: false, textSize: .large, mockup: "04-session-long")
         let bar = composerBar(app)
-        let field = app.textFields["Composer"]
+        let field = app.textViews["Composer"]
         let keyboard = app.keyboards.firstMatch
         let nav = app.navigationBars.firstMatch
         func paragraph(_ number: Int) -> XCUIElement {
@@ -319,7 +319,7 @@ final class SessionUITests: XCTestCase {
             withFakeMachine { fake in
                 let app = follow(fake, textSize: size)
                 let bar = composerBar(app)
-                let field = app.textFields["Composer"]
+                let field = app.textViews["Composer"]
                 let opening = "flaky"
                 compose(app, opening)
                 var sendButton = onlyAction("Send", in: bar, "\(size)")
