@@ -120,7 +120,7 @@ struct TranscriptView: View {
                             .font(.subheadline)
                             .padding(.horizontal, layout[TranscriptLayout.promptHorizontalInset])
                             .padding(.vertical, layout[TranscriptLayout.promptVerticalInset])
-                            .background(.fill.secondary, in: .rect(cornerRadius: Radius.promptBubble.points))
+                            .background(Color.rhoAccent.opacity(0.12), in: .rect(cornerRadius: Radius.promptBubble.points))
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)

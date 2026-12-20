@@ -31,12 +31,13 @@ enum Fold: Hashable {
 /// What opens or folds something in a transcript, by tapping its line: a
 /// touch target, however short the line.
 struct FoldButton<Label: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var open: Bool
     @ViewBuilder let label: Label
 
     var body: some View {
         Button {
-            withAnimation(.snappy) { open.toggle() }
+            withAnimation(reduceMotion ? nil : .smooth) { open.toggle() }
         } label: {
             label
                 .frame(minHeight: Control.hitArea.points)

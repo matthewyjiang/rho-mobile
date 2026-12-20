@@ -91,6 +91,9 @@ struct QuestionsForm: View {
 
     private func row(_ question: QuestionPrompt, _ choice: QuestionOption) -> some View {
         let on = picked[question.id, default: []].contains(choice.value)
+        let symbol = question.multiple
+            ? (on ? "checkmark.square.fill" : "square")
+            : (on ? "largecircle.fill.circle" : "circle")
         return Button {
             var set = question.multiple ? picked[question.id, default: []] : []
             if on { set.remove(choice.value) } else { set.insert(choice.value) }
@@ -102,10 +105,8 @@ struct QuestionsForm: View {
                 HStack(alignment: .firstTextBaseline, spacing: layout[Space.group]) {
                     Text(choice.label)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "checkmark")
-                        .fontWeight(.semibold)
-                        .foregroundStyle(sending ? Color.secondary : Color.rhoAccent)
-                        .opacity(on ? 1 : 0)
+                    Image(systemName: symbol)
+                        .foregroundStyle(on && !sending ? Color.rhoAccent : Color.secondary)
                         .accessibilityHidden(true)
                 }
                 if let description = choice.description {
@@ -120,6 +121,7 @@ struct QuestionsForm: View {
         // Rows read as labels, not tinted buttons: primary text, secondary
         // details, which the system still greys while the form is disabled.
         .tint(.primary)
+        .accessibilityValue(question.multiple ? "Multiple choice" : "Single choice")
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
