@@ -115,6 +115,53 @@ final class PairingUITests: XCTestCase {
         }
     }
 
+    /// A saved machine whose Keychain token is gone stays listed. Pairing
+    /// that address again has no live link to replace, so it must connect
+    /// without waiting for a removal acknowledgement.
+    func testAMissingTokenRePairConnects() {
+        withFakeMachine { fake in
+            let app = launch(forgetting: true)
+            pair(app, fake.pairingCode(name: "devbox"))
+            openMachine(app, "devbox")
+            expectConnected(app)
+
+            app.terminate()
+            XCTAssertTrue(app.wait(for: .notRunning, timeout: wait), "the running app terminated")
+            app.launchArguments = ["-forget-tokens", "YES"]
+            app.launch()
+            openMachine(app, "devbox")
+            XCTAssertTrue(
+                app.staticTexts["Status, No token for this machine. Pair again."].waitForExistence(timeout: wait),
+                "the machine stays listed without its token"
+            )
+
+            app.navigationBars.buttons.firstMatch.tap()
+            pairAgain(app, fake.pairingCode(name: "devbox"))
+            let row = app.staticTexts["devbox"]
+            XCTAssertTrue(row.waitForExistence(timeout: wait), "the machine is listed again")
+            row.tap()
+            expectConnected(app)
+        }
+    }
+
+    /// Pairs again from the Machines list, where a machine is already
+    /// paired and the toolbar's Pair button replaces the empty state's.
+    private func pairAgain(_ app: XCUIApplication, _ pairing: String) {
+        let open = app.buttons["Pair"]
+        XCTAssertTrue(open.waitForExistence(timeout: wait), "the Machines list")
+        open.tap()
+        let field = app.textFields["Pairing code"]
+        XCTAssertTrue(field.waitForExistence(timeout: wait), "the pairing sheet")
+        UIPasteboard.general.string = pairing
+        let paste = app.buttons["Paste"]
+        XCTAssertTrue(paste.wait(for: \.isHittable, toEqual: true, timeout: wait), "the paste control")
+        paste.tap()
+        let pair = app.buttons["pair-submit"]
+        XCTAssertTrue(pair.wait(for: \.isEnabled, toEqual: true, timeout: wait), "the pasted string")
+        pair.tap()
+        pairingClosed(app)
+    }
+
     /// An expired code says so, and the sheet stays up.
     func testAnExpiredCodeSaysSo() {
         withFakeMachine { fake in

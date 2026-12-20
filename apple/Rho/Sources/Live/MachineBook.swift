@@ -1,9 +1,35 @@
+import CryptoKit
 import Foundation
 import OSLog
 import RhoMobileCore
 
+/// Bound to the token, not the reusable machine ID. A crash can leave a
+/// replacement token in Keychain before the machines file has caught up.
+struct PushRecord: Codable, Hashable {
+    enum Receipt: String, Codable { case idle, attempted, registered }
+    private let fingerprint: Data?
+    let redeemed: Bool
+    var receipt: Receipt = .idle
+
+    init(token: String? = nil, redeemed: Bool = false) {
+        fingerprint = token.map { Data(SHA256.hash(data: Data($0.utf8))) }
+        self.redeemed = redeemed
+    }
+
+    func matches(_ token: String) -> Bool {
+        fingerprint == Data(SHA256.hash(data: Data(token.utf8)))
+    }
+
+    /// Whether this receipt still belongs to the same bridge credential.
+    func sameCredential(as other: PushRecord) -> Bool {
+        fingerprint == other.fingerprint
+    }
+
+    var cleanupDue: Bool { receipt == .registered || (redeemed && receipt == .attempted) }
+}
+
 /// A paired machine as the app keeps it: everything but its token, which
-/// the Keychain keeps under `id` (`TokenKeychain`).
+/// the Keychain keeps under `tokenAccount` (`TokenKeychain`).
 struct SavedMachine: Codable, Hashable {
     /// The core's `Machine.id`, which the app made when it paired.
     let id: String
@@ -11,6 +37,34 @@ struct SavedMachine: Codable, Hashable {
     var label: String
     /// Its bridge's address.
     var address: String
+    /// Whether this device registers for its push notifications.
+    var pushOn: Bool = false
+
+    var pushRecord = PushRecord()
+    var alternateToken = false
+    var tokenAccount: String { alternateToken ? id + ".alternate" : id }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, label, address, pushOn, pushRecord, alternateToken
+    }
+
+    init(id: String, label: String, address: String, pushOn: Bool = false) {
+        self.id = id
+        self.label = label
+        self.address = address
+        self.pushOn = pushOn
+    }
+
+    /// A file from before push has no `pushOn`; it reads as off.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        label = try container.decode(String.self, forKey: .label)
+        address = try container.decode(String.self, forKey: .address)
+        pushOn = try container.decodeIfPresent(Bool.self, forKey: .pushOn) ?? false
+        alternateToken = try container.decodeIfPresent(Bool.self, forKey: .alternateToken) ?? false
+        pushRecord = try container.decodeIfPresent(PushRecord.self, forKey: .pushRecord) ?? PushRecord()
+    }
 }
 
 /// The machines the app has paired, in the order it paired them: each one's
@@ -49,8 +103,11 @@ enum MachineBook {
         }
         return machines.map { machine in
             do throws(KeychainFailure) {
-                guard let token = try TokenKeychain.token(for: machine.id) else { return (machine, .refused(.noToken)) }
-                return (machine, .kept(token))
+                guard let token = try TokenKeychain.token(for: machine.tokenAccount) else { return (machine, .refused(.noToken)) }
+                try? PushKeychain.recover(for: machine.id, alternate: machine.alternateToken)
+                var saved = machine
+                if !saved.pushRecord.matches(token) { saved.pushRecord = PushRecord(token: token) }
+                return (saved, .kept(token))
             } catch {
                 return (machine, .refused(.keychain(error.keychainError)))
             }
@@ -69,6 +126,7 @@ enum MachineBook {
         } catch {
             log.error("forgetting old tokens failed: \(String(describing: error), privacy: .public)")
         }
+        PushKeychain.deleteAll()
     }
 
     /// A kept machine's token, or why the app has none for it.
@@ -77,35 +135,70 @@ enum MachineBook {
         case refused(BridgeRefusal)
     }
 
+    static func recordRegistration(_ record: PushRecord, machine id: String) throws {
+        var machines = try read() ?? []
+        guard let index = machines.firstIndex(where: { $0.id == id }) else { throw CocoaError(.fileNoSuchFile) }
+        guard machines[index].pushRecord != record else { return }
+        machines[index].pushRecord = record
+        try write(machines)
+    }
+
     /// Keeps the machine `paired` names, with its token. One paired before
     /// at the same address keeps its ID and place, and takes the new name
     /// and token.
-    static func keep(_ paired: PairedMachine) throws -> SavedMachine {
+    static func keep(_ paired: PairedMachine, registration: (String) -> PushRecord?) throws -> SavedMachine {
         // A file that doesn't read isn't written over.
         var machines = try read() ?? []
         let index = machines.firstIndex { $0.address == paired.address }
-        let machine = SavedMachine(id: index.map { machines[$0].id } ?? UUID().uuidString, label: paired.name, address: paired.address)
-        // One that doesn't read is as good as none.
-        let before = try? TokenKeychain.token(for: machine.id)
-        try TokenKeychain.save(paired.token, for: machine.id)
+        let id = index.map { machines[$0].id } ?? UUID().uuidString
+        // An on choice is inherited only with the key it registered. One
+        // revoked, or deleted while its off write failed, is no durable
+        // opt-in: making a fresh key here would opt the machine back in.
+        if let index { try PushKeychain.recover(for: id, alternate: machines[index].alternateToken) }
+        let pushOn: Bool
+        if index.map({ machines[$0].pushOn }) == true {
+            pushOn = try PushKeychain.hasKey(for: id)
+        } else {
+            pushOn = false
+        }
+        var machine = SavedMachine(
+            id: id,
+            label: paired.name,
+            address: paired.address,
+            pushOn: pushOn
+        )
+        let previous = index.map { machines[$0] }
+        let before = try previous.flatMap { try TokenKeychain.token(for: $0.tokenAccount) }
+        machine.pushRecord = PushRecord(token: paired.token, redeemed: paired.redeemed)
+        if let previous, before == paired.token {
+            machine.alternateToken = previous.alternateToken
+            let existing = registration(id) ?? previous.pushRecord
+            if existing.matches(paired.token) { machine.pushRecord = existing }
+        } else if let previous {
+            // Stage a replacement without overwriting the committed credential.
+            machine.alternateToken = !previous.alternateToken
+        }
         if let index {
             machines[index] = machine
         } else {
             machines.append(machine)
         }
-        do {
+        if before == paired.token {
             try write(machines)
-        } catch {
-            // No token under a new ID, which nothing would reuse; a known
-            // machine's token before, if it had one that read, else the
-            // new one, for the same address.
-            if index == nil {
-                try? TokenKeychain.delete(machine.id)
-            } else if let before {
-                try? TokenKeychain.save(before, for: machine.id)
+            return machine
+        }
+        try TokenKeychain.save(paired.token, for: machine.tokenAccount)
+        do {
+            if let previous {
+                try PushKeychain.rotate(for: id, alternate: previous.alternateToken) { try write(machines) }
+            } else {
+                try write(machines)
             }
+        } catch {
+            try? TokenKeychain.delete(machine.tokenAccount)
             throw error
         }
+        if let previous { try? TokenKeychain.delete(previous.tokenAccount) }
         return machine
     }
 
@@ -117,11 +210,32 @@ enum MachineBook {
         } catch {
             log.error("forgetting a machine failed: \(String(describing: error), privacy: .public)")
         }
-        do {
-            try TokenKeychain.delete(id)
-        } catch {
-            log.error("forgetting a machine's token failed: \(String(describing: error), privacy: .public)")
+        for account in [id, id + ".alternate"] {
+            do {
+                try TokenKeychain.delete(account)
+            } catch {
+                log.error("forgetting a machine's token failed: \(String(describing: error), privacy: .public)")
+            }
         }
+        do {
+            try PushKeychain.delete(id)
+        } catch {
+            log.error("forgetting a machine's push key failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// Keeps `machine`'s notification choice with it.
+    static func setPush(_ on: Bool, record: PushRecord, machine id: String) throws {
+        #if DEBUG && targetEnvironment(simulator)
+        if UserDefaults.standard.bool(forKey: "fail-push-persistence") {
+            throw SimulatedPersistenceFailure.simulated
+        }
+        #endif
+        var machines = try read() ?? []
+        guard let index = machines.firstIndex(where: { $0.id == id }) else { throw CocoaError(.fileNoSuchFile) }
+        machines[index].pushOn = on
+        machines[index].pushRecord = record
+        try write(machines)
     }
 
     #if DEBUG
@@ -129,7 +243,14 @@ enum MachineBook {
     /// with none (`-forget-machines YES`).
     static func forgetAll() {
         try? TokenKeychain.deleteAll()
+        PushKeychain.deleteAll()
         try? FileManager.default.removeItem(at: file)
+    }
+
+    /// Forgets every bridge token and keeps the machines file, so a launch
+    /// lists each saved machine with no token (`-forget-tokens YES`).
+    static func forgetTokens() {
+        try? TokenKeychain.deleteAll()
     }
     #endif
 
@@ -156,3 +277,11 @@ enum MachineBook {
         try JSONEncoder().encode(machines).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+private struct SimulatedPersistenceFailure: LocalizedError {
+    static let simulated = SimulatedPersistenceFailure()
+
+    var errorDescription: String? { "simulated persistence failure" }
+}
+#endif
