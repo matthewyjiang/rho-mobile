@@ -76,13 +76,15 @@ impl Client {
             .is_ok_and(|daemon| daemon.info().sends_push())
     }
 
-    /// Registers the device the app runs on for `machine`'s push
-    /// notifications: to push service token `token` (APNs: the device
-    /// token's hex), in `environment`, sealed to `key`, the device's X25519
-    /// public key, 32 bytes in unpadded base64url. Registering again
-    /// replaces the device's registration; another device that held the
-    /// same token loses it ([`PushRegistration::moved_from`]). A suspend
-    /// waits for it to be answered.
+    /// Registers the device the app runs on for pairing `pairing` of
+    /// `machine`'s push notifications: to push service token `token`
+    /// (APNs: the device token's hex), in `environment`, sealed to `key`,
+    /// the device's X25519 public key, 32 bytes in unpadded base64url.
+    /// Registering again replaces the device's registration; another
+    /// device that held the same token loses it
+    /// ([`PushRegistration::moved_from`]). A suspend waits for it to be
+    /// answered. A pairing removed or replaced meanwhile reads as unknown
+    /// rather than registering its replacement.
     ///
     /// # Errors
     ///
@@ -94,27 +96,51 @@ impl Client {
     pub async fn register_push(
         &self,
         machine: &str,
+        pairing: u64,
         token: &str,
         environment: PushEnvironment,
         key: &str,
     ) -> Result<PushRegistration, ClientError> {
-        let (daemon, _write) = self.daemon_for_write(machine)?;
+        let (link, daemon, _write) = self.daemon_for_pairing_write(machine, pairing)?;
         let registration = DevicePushRegisterParams::new(token, environment.into(), key);
-        Ok(PushRegistration::of(
-            daemon.register_push(&registration).await?,
-        ))
+        let mut ownership = link.push_write_order().await;
+        if self.machine_pairing(machine) != Some(pairing) {
+            return Err(ClientError::UnknownMachine {
+                machine: machine.to_owned(),
+            });
+        }
+        if ownership.redeemed {
+            ownership.cleanup_due = true;
+        }
+        let registered = daemon.register_push(&registration).await?;
+        ownership.cleanup_due = true;
+        Ok(PushRegistration::of(registered))
     }
 
-    /// Stops `machine`'s push notifications to the device the app runs on.
-    /// Returns whether it was registered: `false` is no error, so an
-    /// unregister may be sent again. A suspend waits for it to be
-    /// answered.
+    /// Stops pairing `pairing` of `machine`'s push notifications to the
+    /// device the app runs on. Without a registration attempt by this
+    /// installation (confirmed for a shared token), no request is sent.
+    /// Returns whether it was registered: `false`
+    /// is no error, so an unregister may be sent again. A suspend waits
+    /// for it to be answered. A pairing removed or replaced meanwhile
+    /// reads as unknown rather than unregistering its replacement.
     ///
     /// # Errors
     ///
     /// As [`Self::register_push`], bar a refused token, environment or key.
-    pub async fn unregister_push(&self, machine: &str) -> Result<bool, ClientError> {
-        let (daemon, _write) = self.daemon_for_write(machine)?;
-        Ok(daemon.unregister_push().await?)
+    pub async fn unregister_push(&self, machine: &str, pairing: u64) -> Result<bool, ClientError> {
+        let (link, daemon, _write) = self.daemon_for_pairing_write(machine, pairing)?;
+        let mut ownership = link.push_write_order().await;
+        if self.machine_pairing(machine) != Some(pairing) {
+            return Err(ClientError::UnknownMachine {
+                machine: machine.to_owned(),
+            });
+        }
+        if !ownership.cleanup_due {
+            return Ok(false);
+        }
+        let removed = daemon.unregister_push().await?;
+        ownership.cleanup_due = false;
+        Ok(removed)
     }
 }

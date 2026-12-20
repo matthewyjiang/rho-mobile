@@ -44,23 +44,22 @@ scripts/contact-sheet.py <sheet.png> <shot.png> ...   # lay shots side by side (
 
 ## TestFlight
 
-Every push to `main` goes to TestFlight (`.github/workflows/testflight.yml`), after any upload still in flight (a push waiting behind one gives way to a newer push), as does a run by hand on any branch (Actions, TestFlight, Run workflow). The runner builds the core and archives the app, and Xcode signs it in the cloud with an App Store Connect API key and uploads it; no certificate or profile is kept anywhere. The build number is the workflow's run number and attempt (`12.1`), and the build's What to Test is its commit's subject. Every build goes to internal testers; the external group gets one only when asked (below). A pull request that touches the app archives it unsigned, checks what App Store validation looks for (`scripts/check-archive.sh`, including the privacy manifest against the APIs the binary calls), and uploads nothing.
+Pull requests archive unsigned, without signing secrets or a deployment environment. On the upstream repository, once enabled, every protected `main` push and default manual `main` run uploads for internal testers. The run number and attempt give the build number (`12.1`). The commit subject gives What to Test. No other branch can upload.
 
-It needs four repository secrets (Settings, Secrets and variables, Actions); until they're set, a push skips the upload with a notice:
+**Owner setup:** enforce reviewed changes to `main`, including workflows, without bypass. GitHub's `ref_protected` flag alone only indicates that a rule applies. Restrict the `ios-signing` environment to the `main` branch only (no PR refs, tags, other branches or extra deployment approval). Use disposable hosted runners. Both archive and tester jobs use this environment. Set the following secrets there only, never at repository or organization scope:
 
-| Secret | Value |
+| Secret | Existing material |
 | --- | --- |
-| `ASC_KEY_ID` | The API key's Key ID |
-| `ASC_ISSUER_ID` | The Issuer ID above the keys list |
-| `ASC_KEY_P8` | The downloaded `AuthKey_<id>.p8`: its text, or its base64 |
-| `DEVELOPMENT_TEAM` | The team ID, in Membership details on developer.apple.com |
+| `IOS_ASC_KEY_ID`, `IOS_ASC_ISSUER_ID`, `IOS_ASC_KEY_P8` | App Store Connect team key with cloud signing and tester access; `.p8` text or base64 |
+| `IOS_DEVELOPMENT_TEAM` | Team ID matching both App ID prefixes |
+| `IOS_DEVELOPMENT_P12_BASE64`, `IOS_DEVELOPMENT_P12_PASSWORD` | Single-line base64 of a reusable Apple Development identity with private key, and its password |
+| `IOS_APP_PROFILE_BASE64`, `IOS_NSE_PROFILE_BASE64` | Single-line base64 of Xcode-managed iOS development profiles for `com.matthewyjiang.rho` and `.notifications` respectively |
 
-Once, by hand:
+Both profiles must cover that identity, a registered device and each target's default and shared Keychain groups. The app needs push. Confirm matching distribution provisioning. Xcode archives Release offline with development APS, then exports one App Store IPA with automatic cloud signing. Provisioning updates are allowed only at export. Both bundles must pass signature, profile, ID and group checks, and the app must have production APS. Only then does [Xcode's `altool`](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/) upload that same IPA with the team API key. The runner needs `altool` with `--api-key`, `--api-issuer` and `--wait`. Manual `main` runs with both `upload` and `testers` off validate without uploading. No signing files are published.
 
-1. In Certificates, Identifiers & Profiles, check that Identifiers lists `com.matthewyjiang.rho`, and register it (an explicit App ID) if not.
-2. In App Store Connect, add the app (Apps, +, New App): iOS, a name of your choosing (the App Store's names are unique; the home screen still says rho), English (U.S.), the bundle ID above, any SKU.
-3. In Users and Access, Integrations, App Store Connect API, generate a team key with Admin access, which cloud signing needs, and download its `.p8` (only once). Set the secrets, e.g. `gh secret set ASC_KEY_P8 < AuthKey_<id>.p8`.
-4. In the app's TestFlight tab, fill in Test Information, then add testers. People on the team: an internal group with automatic distribution gets every build. Anyone else: make an external group (invite by email or turn on its public link) and set the repository variable `TESTFLIGHT_GROUP` to its name (`gh variable set TESTFLIGHT_GROUP --body <name>`).
+**Cutover:** before merging, confirm these protections, stage the environment and set repository variable `IOS_SIGNING_ENABLED=true`. Coordinate a trusted-writers-only window: drain existing releases, remove the old repository or organization `ASC_*` and `DEVELOPMENT_TEAM` secrets immediately before merging, and allow no other main pushes in between. Until removed, same-repository workflows could read those old secrets. The merge push runs the first protected upload; a failed check stops delivery. To halt releases, unset the variable, stop pending runs and disable environment access. Check App Store Connect before retrying an interrupted delivery. Restore only a reviewed protected workflow, never broad secrets or unchecked uploads.
+
+In the app's TestFlight tab, fill in Test Information, then add testers. People on the team: an internal group with automatic distribution gets every build. Anyone else: make an external group (invite by email or turn on its public link) and set the repository variable `TESTFLIGHT_GROUP` to its name (`gh variable set TESTFLIGHT_GROUP --body <name>`).
 
 The external group gets a build when you ask for one, with a run by hand:
 
@@ -69,11 +68,5 @@ gh workflow run testflight.yml -f testers=true   # the latest main, to the group
 ```
 
 After that first one, `main` also sends it the first build of each new version: bump `MARKETING_VERSION` in `apple/project.yml` (and regenerate the project). A build for the group is added to it and sent to beta review, which takes about a day for a version's first build and is usually immediate after that. Its What to Test lists the commits since the last build the group got, which a `testflight/<version>-<build>` tag on `main` marks.
-
-To prove a branch's signing without spending a TestFlight build, as a new target, bundle ID or entitlement needs, run it by hand with `upload` off. It archives and signs in the cloud as an upload does, making any profile the build needs, but exports the `.ipa` instead of uploading it, so it uploads no build and hands nothing to testers. The run's summary lists each bundle it signed (the app and its extensions): the bundle ID and versions, the signing certificate and the entitlements, with the team ID shown as `TEAM`. It proves the signing, not everything App Store Connect checks on upload.
-
-```bash
-gh workflow run testflight.yml --ref <branch> -f upload=false
-```
 
 [AGENTS.md](AGENTS.md) has the rules for changes.

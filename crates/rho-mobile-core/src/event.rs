@@ -19,10 +19,15 @@ pub enum ClientEvent {
     Connection {
         /// The machine, as [`crate::Machine::id`] named it.
         machine: String,
+        /// Which pairing of the machine this connection serves: a stale
+        /// event can't pass for a replacement pairing of the same ID.
+        pairing: u64,
         /// Where its connection is now.
         state: ConnectionState,
     },
-    /// End of the events queued before an explicit [`crate::Client::remove`].
+    /// End of the events queued before a machine ID was removed or replaced.
+    /// The app ignores that ID's earlier events until this acknowledgement,
+    /// including when a replacement reuses the ID.
     MachineRemoved {
         /// The machine, whose ID may be paired again.
         machine: String,
