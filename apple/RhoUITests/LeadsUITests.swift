@@ -98,6 +98,14 @@ final class LeadsUITests: XCTestCase {
             pairingClosed(app)
             headerShowsUnderSearch(app)
             keep(app, "leads-paired")
+            let search = app.searchFields.firstMatch
+            let phone = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Ship the phone'")).firstMatch
+            XCTAssertTrue(phone.exists)
+            search.tap()
+            search.typeText("coordinating")
+            XCTAssertTrue(phone.waitForNonExistence(timeout: wait))
+            let match = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Coordinating the next'")).firstMatch
+            XCTAssertTrue(match.exists)
             relaunch(app)
             headerShowsUnderSearch(app)
             keep(app, "leads-relaunched")

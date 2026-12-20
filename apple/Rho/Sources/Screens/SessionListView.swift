@@ -21,6 +21,8 @@ struct SessionListView: View {
                 PairFirst(pairing: $pairing)
             } else {
                 VStack(spacing: Space.joined.points) {
+                    InboxSearch(query: $query)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let filter, let machine = store.machine(filter) {
                         Button { self.filter = nil } label: {
                             HStack {
@@ -36,9 +38,8 @@ struct SessionListView: View {
                         .accessibilityLabel("Clear machine filter: \(machine.label)")
                         .padding(.horizontal)
                     }
-                    list.overlay { empty }
+                    list.overlay { empty }.scrollDismissesKeyboard(.immediately)
                 }
-                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -263,6 +264,42 @@ struct SessionListView: View {
                         .foregroundStyle(Color.rhoBlue)
                 }
             }
+        }
+    }
+}
+
+/// Adding `.searchable` after first pairing puts it at the bottom, even with
+/// `.navigationBarDrawer`. Keep the system search bar in the Inbox itself.
+private struct InboxSearch: UIViewRepresentable {
+    @Binding var query: String
+
+    func makeUIView(context: Context) -> UISearchBar {
+        let bar = UISearchBar()
+        bar.searchBarStyle = .minimal
+        bar.placeholder = "Search"
+        bar.enablesReturnKeyAutomatically = false
+        bar.autocorrectionType = .no
+        bar.delegate = context.coordinator
+        return bar
+    }
+
+    func updateUIView(_ bar: UISearchBar, context: Context) {
+        if bar.text != query { bar.text = query }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(query: $query) }
+
+    final class Coordinator: NSObject, UISearchBarDelegate {
+        @Binding var query: String
+
+        init(query: Binding<String>) { _query = query }
+
+        func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
+            query = searchText
+        }
+
+        func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+            searchBar.resignFirstResponder()
         }
     }
 }
