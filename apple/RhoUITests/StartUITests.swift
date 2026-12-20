@@ -57,7 +57,10 @@ final class StartUITests: XCTestCase {
         app.buttons["Projects"].tap()
         app.buttons["website"].tap()
         app.buttons["assets"].tap()
-        app.buttons["Choose"].tap()
+        XCTAssertTrue(app.navigationBars["assets"].waitForExistence(timeout: wait))
+        let choose = app.buttons["Choose"]
+        XCTAssertTrue(choose.wait(for: \.isEnabled, toEqual: true, timeout: wait))
+        choose.tap()
         XCTAssertTrue(app.navigationBars["New session"].waitForExistence(timeout: wait))
         let project = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Project'")).firstMatch
         XCTAssertTrue(project.label.contains("website") || (project.value as? String) == "website")
