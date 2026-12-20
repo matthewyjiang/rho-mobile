@@ -20,19 +20,33 @@ struct SessionListView: View {
             if store.machines.isEmpty {
                 PairFirst(pairing: $pairing)
             } else {
-                list
-                    .overlay { empty }
+                VStack(spacing: Space.joined.points) {
+                    if let filter, let machine = store.machine(filter) {
+                        Button { self.filter = nil } label: {
+                            HStack {
+                                Image(systemName: "desktopcomputer")
+                                Text(machine.label)
+                                Spacer()
+                                Image(systemName: "xmark.circle.fill")
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .frame(minHeight: Control.hitArea.points)
+                            .contentShape(.rect)
+                        }
+                        .accessibilityLabel("Clear machine filter: \(machine.label)")
+                        .padding(.horizontal)
+                    }
+                    list.overlay { empty }
+                }
+                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
             }
         }
-        // Under the toolbar, not floating over the list's last rows. On the
-        // screen from the start, even with nothing to search: added once the
-        // first machine paired, it went to the foot of the screen instead.
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: query, initial: true) { store.search(query) }
         .onChange(of: filter, initial: true) { store.filter(machine: filter) }
         // The filter is the list's to keep: a machine removed lets it go.
         .onChange(of: store.machines.map(\.id)) { _, ids in
+            if ids.isEmpty { query = "" }
             if let filter, !ids.contains(filter) { self.filter = nil }
         }
         .toolbar { toolbar }
@@ -67,9 +81,10 @@ struct SessionListView: View {
             if !problems.isEmpty {
                 Section {
                     ForEach(problems, id: \.machine) { problem in
-                        problem.line
-                            .fixedSize(horizontal: false, vertical: true)
-                            .listRowSeparator(.hidden)
+                        NavigationLink(value: Route.machine(problem.machine)) {
+                            problem.line.fixedSize(horizontal: false, vertical: true)
+                        }
+                        .listRowSeparator(.hidden)
                     }
                 }
             }
@@ -77,7 +92,10 @@ struct SessionListView: View {
             let listing = store.list
             ForEach(listing.sections, id: \.id) { section in
                 Section {
-                    ForEach(section.lines, id: \.id) { line($0.item, in: listing) }
+                    ForEach(section.lines, id: \.id) { entry in
+                        line(entry.item, in: listing)
+                            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    }
                 } header: {
                     if let header = section.header {
                         self.header(header, of: section.id)
@@ -152,7 +170,7 @@ struct SessionListView: View {
                 } label: {
                     let urgent = detail.kind == .needsYou
                     HStack(alignment: .firstTextBaseline) {
-                        Label(detail.text, systemImage: detail.kind.symbol)
+                        StatusLabel(detail.text, systemImage: detail.kind.symbol)
                             .fontWeight(urgent ? .semibold : .regular)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: Space.joined.points)
@@ -161,7 +179,7 @@ struct SessionListView: View {
                             .accessibilityHidden(true)
                     }
                     .font(.subheadline)
-                    .foregroundStyle(urgent ? Color.inboxAttention : detail.kind.color)
+                    .foregroundStyle(detail.kind.color)
                     .multilineTextAlignment(.leading)
                     .frame(minHeight: Control.hitArea.points)
                     .contentShape(.rect)
@@ -263,12 +281,16 @@ struct MachineStateLine: View {
 
     var body: some View {
         HStack(spacing: layout[Row.glyphText]) {
-            if failed {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(Color.rhoDanger)
-            } else {
-                ProgressView()
+            Group {
+                if failed {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Color.rhoDanger)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
             }
+            .frame(width: layout[Row.iconColumn])
+            .accessibilityHidden(true)
             Text("\(Text(label).fontWeight(.medium))  \(Text(line ?? "").foregroundStyle(.secondary))")
         }
         .font(.subheadline)

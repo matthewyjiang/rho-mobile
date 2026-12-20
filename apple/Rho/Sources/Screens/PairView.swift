@@ -15,6 +15,12 @@ struct PairView: View {
     /// Whether a code is being paired.
     @State private var pairing: Bool
 
+    @State private var scannerFailed = false
+
+    private var canScan: Bool {
+        DataScannerViewController.isSupported && DataScannerViewController.isAvailable && !scannerFailed
+    }
+
     /// What the sheet opens with.
     struct Start: Identifiable {
         let id = UUID()
@@ -32,11 +38,16 @@ struct PairView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    Scanner { pair($0) }
-                        .aspectRatio(PairLayout.scannerAspectRatio, contentMode: .fit)
-                        .clipShape(.rect(cornerRadius: Radius.card.points))
-                        .listRowInsets(EdgeInsets())
+                if canScan {
+                    Section {
+                        CameraScanner(found: pair, unavailable: { scannerFailed = true })
+                            .aspectRatio(PairLayout.scannerAspectRatio, contentMode: .fit)
+                            .clipShape(.rect(cornerRadius: Radius.card.points))
+                            .listRowInsets(EdgeInsets())
+                    }
+                } else {
+                    Label("Camera unavailable", systemImage: "camera.fill.badge.ellipsis")
+                        .foregroundStyle(.secondary)
                 }
                 Section {
                     HStack {
@@ -49,7 +60,8 @@ struct PairView: View {
                             .truncationMode(.middle)
                             .onSubmit { pair(code) }
                         PasteButton(payloadType: String.self) { strings in
-                            code = strings.first ?? ""
+                            code = strings.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                            problem = nil
                         }
                         .labelStyle(.iconOnly)
                         .buttonBorderShape(.circle)
@@ -74,7 +86,7 @@ struct PairView: View {
                     } else {
                         Button("Pair", systemImage: "checkmark") { pair(code) }
                             .accessibilityIdentifier("pair-submit")
-                            .disabled(code.isEmpty)
+                            .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
             }
@@ -84,6 +96,7 @@ struct PairView: View {
     /// Pairs `text`, typed, pasted or scanned: the sheet closes once the
     /// machine is kept, or says why it isn't.
     private func pair(_ text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !pairing, !text.isEmpty else { return }
         code = text
         problem = nil
@@ -92,6 +105,7 @@ struct PairView: View {
             defer { pairing = false }
             do throws(PairProblem) {
                 try await store.pair(text, deviceName: UIDevice.current.name)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
                 dismiss()
             } catch {
                 problem = error
@@ -147,29 +161,9 @@ extension PairFailure {
     }
 }
 
-/// The camera, reading QR codes, where the device has one; a frame where
-/// it hasn't, as in the Simulator.
-private struct Scanner: View {
-    let found: (String) -> Void
-    @ScaledLayout private var layout
-
-    var body: some View {
-        if DataScannerViewController.isSupported {
-            CameraScanner(found: found)
-        } else {
-            ZStack {
-                Rectangle().fill(.black)
-                Image(systemName: "viewfinder")
-                    .font(.system(size: layout[PairLayout.scannerGlyph], weight: .ultraLight))
-                    .foregroundStyle(.white.opacity(0.8))
-            }
-            .accessibilityLabel("Camera")
-        }
-    }
-}
-
 private struct CameraScanner: UIViewControllerRepresentable {
     let found: (String) -> Void
+    let unavailable: () -> Void
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let scanner = DataScannerViewController(
@@ -182,18 +176,30 @@ private struct CameraScanner: UIViewControllerRepresentable {
 
     func updateUIViewController(_ scanner: DataScannerViewController, context _: Context) {
         // It starts once on screen; it can't before.
-        if !scanner.isScanning { try? scanner.startScanning() }
+        guard !scanner.isScanning else { return }
+        do { try scanner.startScanning() } catch {
+            Task { @MainActor in unavailable() }
+        }
     }
 
     static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator _: Coordinator) {
         scanner.stopScanning()
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(found: found) }
+    func makeCoordinator() -> Coordinator { Coordinator(found: found, unavailable: unavailable) }
 
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
         let found: (String) -> Void
-        init(found: @escaping (String) -> Void) { self.found = found }
+        let unavailable: () -> Void
+
+        init(found: @escaping (String) -> Void, unavailable: @escaping () -> Void) {
+            self.found = found
+            self.unavailable = unavailable
+        }
+
+        func dataScanner(_: DataScannerViewController, becameUnavailableWithError _: DataScannerViewController.ScanningUnavailable) {
+            unavailable()
+        }
 
         func dataScanner(_: DataScannerViewController, didAdd items: [RecognizedItem], allItems _: [RecognizedItem]) {
             for case let .barcode(code) in items {

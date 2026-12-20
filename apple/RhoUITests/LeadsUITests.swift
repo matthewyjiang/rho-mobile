@@ -8,6 +8,18 @@ final class LeadsUITests: XCTestCase {
         executionTimeAllowance = 180
     }
 
+    func testClearMachineFilterWithNoSessions() {
+        let app = launch(forgetting: false, mockup: "03-list-empty")
+        app.buttons["Machine"].tap()
+        app.buttons["workstation"].tap()
+        let clear = app.buttons["Clear machine filter: workstation"]
+        XCTAssertTrue(clear.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        XCTAssertTrue(app.staticTexts["No sessions on workstation"].exists)
+        clear.tap()
+        XCTAssertTrue(app.staticTexts["No sessions"].waitForExistence(timeout: wait))
+        XCTAssertFalse(clear.exists)
+    }
+
     func testPairedRelaunchWaitsForTheFirstList() {
         withFakeMachine { fake in
             fake.saveLead(id: "first", title: "First launch")
@@ -24,7 +36,7 @@ final class LeadsUITests: XCTestCase {
             defer { fake.releaseSessionLists() }
             relaunch(app)
             eventually("the first snapshot is held") { fake.sessionListsWaiting() }
-            let loading = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Loading sessions'")).firstMatch
+            let loading = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Loading sessions'")).firstMatch
             XCTAssertTrue(loading.waitForExistence(timeout: wait))
             XCTAssertFalse(app.staticTexts["No sessions"].exists)
             XCTAssertFalse(row("Saved while away").exists)

@@ -85,21 +85,30 @@ struct MachineView: View {
     @Environment(Store.self) private var store
     @ScaledLayout private var layout
     @State private var removing = false
+    @State private var pairing: PairView.Start?
 
     var body: some View {
         if let machine = store.machine(id) {
             Form {
                 Section {
-                    LabeledContent("Address", value: machine.address)
-                        #if DEBUG && targetEnvironment(simulator)
+                    LabeledContent("Address") {
+                        Text(machine.address).textSelection(.enabled)
+                    }
+                    #if DEBUG && targetEnvironment(simulator)
                         .accessibilityIdentifier(machine.pushRecord.receipt == .registered && store.pushProblem(for: id) == nil
                             ? "push-recorded" : "machine-address")
-                        #endif
+                    #endif
                     LabeledContent("Status") {
                         HStack(spacing: layout[Space.compact]) {
                             StateDot(state: machine.state)
                             Text(machine.state.line ?? "Connected")
                         }
+                    }
+                    switch machine.state {
+                    case .failed(.refused(.token)), .failed(.refused(.noToken)):
+                        Button("Pair again") { pairing = PairView.Start() }
+                            .frame(minHeight: Control.hitArea.points)
+                    default: EmptyView()
                     }
                 }
                 if machine.canPush || machine.pushOn {
@@ -132,6 +141,7 @@ struct MachineView: View {
                         }
                 }
             }
+            .sheet(item: $pairing) { PairView(start: $0) }
             .navigationTitle(machine.label)
             .navigationBarTitleDisplayMode(.inline)
             .task { await store.refreshNotificationPermission() }

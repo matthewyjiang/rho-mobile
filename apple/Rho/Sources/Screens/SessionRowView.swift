@@ -71,13 +71,28 @@ struct SessionRowView: View {
 
     private var status: some View {
         let urgent = row.status?.kind == .needsYou
-        return RowStatus(row: row, clock: clock, markColor: urgent ? .inboxAttention : nil)
+        return RowStatus(row: row, clock: clock)
             .fontWeight(urgent ? .semibold : nil)
     }
 }
 
-extension Color {
-    static let inboxAttention = Color(light: 0x924909, dark: 0xFFBB73)
+/// Inline, without a List label's reserved icon column.
+struct StatusLabel: View {
+    let text: String
+    let systemImage: String
+    @ScaledLayout private var layout
+
+    init(_ text: String, systemImage: String) {
+        self.text = text
+        self.systemImage = systemImage
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: layout[Space.part]) {
+            Image(systemName: systemImage).accessibilityHidden(true)
+            Text(text)
+        }
+    }
 }
 
 /// A session on one line in Agents. Its
@@ -121,7 +136,6 @@ struct LineRowView: View {
 struct RowStatus: View {
     let row: ListRow
     let clock: Date?
-    var markColor: Color? = nil
     @ScaledLayout private var layout
 
     var body: some View {
@@ -132,13 +146,12 @@ struct RowStatus: View {
                     .accessibilityLabel("Pinned")
             }
             if let status = row.status {
-                MarkLabel(mark: status, color: markColor)
+                MarkLabel(mark: status)
             } else {
                 TimelineView(.everyMinute) { context in
                     let now = Int64((clock ?? context.date).timeIntervalSince1970)
                     if let wakes = row.wakes, wakes > now {
-                        Label(shortSpan(wakes - now), systemImage: "alarm")
-                            .labelStyle(.titleAndIcon)
+                        StatusLabel(shortSpan(wakes - now), systemImage: "alarm")
                             .foregroundStyle(Color.rhoBlue)
                             .accessibilityLabel("Wakes in \(shortSpan(wakes - now))")
                     } else {
@@ -156,7 +169,6 @@ struct RowStatus: View {
 /// before it, muted, as rho-ui draws a rollup.
 struct MarkLabel: View {
     let mark: Mark
-    var color: Color? = nil
     @ScaledLayout private var layout
 
     var body: some View {
@@ -167,9 +179,8 @@ struct MarkLabel: View {
                 Text("·")
                     .foregroundStyle(.secondary)
             }
-            Label(mark.word, systemImage: mark.kind.symbol)
-                .labelStyle(.titleAndIcon)
-                .foregroundStyle(color ?? mark.kind.color)
+            StatusLabel(mark.word, systemImage: mark.kind.symbol)
+                .foregroundStyle(mark.kind.color)
         }
     }
 }
@@ -316,7 +327,7 @@ struct InboxHeader<Title: View>: View {
     @ViewBuilder private var tally: some View {
         if waiting > 0 {
             Text(waiting == 1 ? "1 needs you" : "\(waiting) need you")
-                .foregroundStyle(Color.inboxAttention)
+                .foregroundStyle(Color.rhoWarning)
         }
         if done > 0 { Text("\(done) done").foregroundStyle(.secondary) }
     }
@@ -354,7 +365,7 @@ extension MarkKind {
         case .working, .asking: .rhoBlue
         case .done, .ciPassed, .open: .rhoSuccess
         case .failed, .ciFailing, .closed: .rhoDanger
-        case .merged: .purple
+        case .merged: .rhoMerged
         case .waiting, .queued, .watching, .finished, .stopped, .ciRunning, .draft, .idle: .secondary
         }
     }

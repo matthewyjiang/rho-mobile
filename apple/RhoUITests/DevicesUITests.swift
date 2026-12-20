@@ -27,6 +27,9 @@ final class DevicesUITests: XCTestCase {
         let string = app.staticTexts["Pairing string"]
         XCTAssertTrue(string.waitForExistence(timeout: wait), "a pairing string: \(app.debugDescription)")
         XCTAssertTrue(app.images["QR code"].exists, "and its QR code")
+        app.buttons["Copy"].tap()
+        XCTAssertTrue(app.buttons["Copied"].waitForExistence(timeout: wait))
+        XCTAssertTrue(app.buttons["Copy"].waitForExistence(timeout: wait))
         let pairing = string.label
         XCTAssertTrue(pairing.hasPrefix("rho_pair_2_"), "a one-time code's string")
         let ipad = try await RhoMobileCore.pair(paste: pairing, deviceName: "Test iPad", clientId: "test-ipad")
