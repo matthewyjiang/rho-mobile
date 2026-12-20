@@ -30,7 +30,7 @@ final class SessionDraft {
 struct SessionView: View {
     let key: SessionKey
     @Environment(Store.self) private var store
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable private var draft: SessionDraft
     private var attachments: ComposerAttachments { draft.attachments }
     @FocusState private var composing: Bool
@@ -90,6 +90,7 @@ struct SessionView: View {
     private var machine: MachineSummary? { store.machine(key.machine) }
     /// The request the card shows: the first waiting on a person.
     private var asking: InputPrompt? { timeline?.inputs.first(where: \.forPerson) }
+    private var activeRequest: InputPrompt? { writable && personWrites ? asking : nil }
     private var connected: Bool { machine?.state.isConnected ?? false }
     /// Why the session's runtime takes no attachments, once it has said.
     private var attachRefused: String? { store.attachmentsRefused(for: key) }
@@ -106,6 +107,7 @@ struct SessionView: View {
                     if timeline.earlier != nil { historyButton }
                     TranscriptView(
                         timeline: timeline, machine: key.machine, folds: transcriptFolds, clock: store.clock,
+                        showingInput: activeRequest != nil && !composing,
                         marker: TranscriptMarker(
                             target: marker(in: timeline), page: timeline.earlier,
                             retained: restoring?.entry, restoration: restoring?.key, measure: measure
@@ -221,7 +223,9 @@ struct SessionView: View {
                     .accessibilityHidden(subtitle.isEmpty)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal)
+                    .padding(.vertical, layout[Space.part])
                     .background(.bar)
+                    .overlay(alignment: .bottom) { Divider() }
             }
         }
         // Not `safeAreaBar`: in a `safeAreaBar` (iOS 26.5), a field the
@@ -229,11 +233,19 @@ struct SessionView: View {
         // keyboard and nothing could put the keyboard away for it.
         .safeAreaInset(edge: .bottom) {
             VStack {
-                if writable, personWrites, let input = asking, !composing {
-                    InputCard(key: key, input: input, state: card(input), headerHeight: height * CardLayout.headerHeightShare)
-                    // A fresh card for each request: focus doesn't carry to
-                    // the next.
-                    .id(input)
+                if let input = activeRequest {
+                    if composing {
+                        Button("Review request", systemImage: "exclamationmark.circle") { composing = false }
+                            .buttonStyle(.glass)
+                            .controlSize(.large)
+                    } else {
+                        InputCard(key: key, input: input, state: card(input), headerHeight: height * CardLayout.headerHeightShare)
+                            .id(input)
+                            .transition(AnyTransition.asymmetric(
+                                insertion: reduceMotion ? .identity : .opacity.animation(.smooth),
+                                removal: .identity
+                            ))
+                    }
                 }
                 if let problem = draft.problem {
                     ProblemLabel(problem)
@@ -242,6 +254,21 @@ struct SessionView: View {
                         .glassEffect(.regular, in: .rect(cornerRadius: Radius.card.points))
                 }
                 composerArea
+            }
+            .overlay(alignment: .top) {
+                if !bottomVisible, !atBottom, timeline != nil {
+                    Button("Jump to latest", systemImage: "arrow.down") {
+                        reading = nil
+                        restoring = nil
+                        atBottom = true
+                        position.scrollTo(edge: .bottom)
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
+                    .alignmentGuide(.top) { $0[.bottom] }
+                }
             }
             .padding([.horizontal, .bottom])
             .padding(.top, layout[Space.paneInset])
@@ -285,23 +312,6 @@ struct SessionView: View {
                             store.move(key, to: step)
                         }
                     }
-                }
-            }
-            let others = store.needsYou(except: key)
-            if others > 0 {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        HStack(spacing: layout[Space.part]) {
-                            Image(systemName: "exclamationmark.circle.fill")
-                            Text("\(others)").monospacedDigit()
-                        }
-                        .foregroundStyle(Color.rhoWarning)
-                        .font(.subheadline.weight(.semibold))
-                        .imageScale(.small)
-                    }
-                    .accessibilityLabel("\(others) other sessions need you")
                 }
             }
         }

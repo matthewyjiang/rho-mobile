@@ -35,6 +35,7 @@ struct TranscriptView: View {
     /// The time a running turn counts to, when the clock stands still, as
     /// in the mockups; nil follows the real one.
     let clock: Date?
+    let showingInput: Bool
     let marker: TranscriptMarker
     @ScaledLayout private var layout
 
@@ -45,7 +46,7 @@ struct TranscriptView: View {
         if let running = timeline.state.runningTurn, running.index == nil {
             WorkingHeader(turn: running, clock: clock)
         }
-        TurnLine(state: timeline.state)
+        TurnLine(state: timeline.state, showingInput: showingInput)
     }
 
     private struct TurnPosition: Identifiable {
@@ -308,9 +309,12 @@ extension NoticeLine {
 /// waits on you. A running turn's header says it runs.
 private struct TurnLine: View {
     let state: TurnState
+    let showingInput: Bool
 
     var body: some View {
         switch state {
+        case .needsYou where showingInput:
+            EmptyView()
         case .needsYou:
             Label("Needs you", systemImage: "exclamationmark.circle")
                 .font(.subheadline)

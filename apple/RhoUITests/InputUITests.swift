@@ -20,6 +20,20 @@ final class InputUITests: XCTestCase {
         XCTAssertFalse(app.links.firstMatch.exists)
     }
 
+    func testReviewRequestKeepsTheUnsentDraft() {
+        let app = launch(forgetting: false, textSize: .large, mockup: "05-approval-composing")
+        let field = app.textFields["Composer"]
+        let review = app.buttons["Review request"]
+        XCTAssertTrue(review.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        XCTAssertTrue(field.hasKeyboardFocus)
+        XCTAssertFalse(app.buttons["Allow once"].exists)
+        review.tap()
+        XCTAssertTrue(app.buttons["Allow once"].wait(for: \.isHittable, toEqual: true, timeout: wait))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: wait))
+        XCTAssertEqual(field.value as? String, "Try the reconnect test")
+        XCTAssertFalse(app.staticTexts["Needs you"].exists)
+    }
+
     /// Every prompt asks to run `ls`: allowed once, then denied with a
     /// reason typed from Deny.
     func testAnApprovalIsAllowedOnceThenDeniedWithAReason() {

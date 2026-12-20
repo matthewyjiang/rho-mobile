@@ -204,6 +204,14 @@ final class SessionUITests: XCTestCase {
         waitUntilVisible(target)
         XCTAssertTrue(field.hasKeyboardFocus && keyboard.frame.intersects(app.frame))
         XCTAssertLessThanOrEqual(bar.frame.maxY, keyboard.frame.minY)
+        let jump = app.buttons["Jump to latest"]
+        if afterScrollingBack {
+            XCTAssertTrue(jump.wait(for: \.isHittable, toEqual: true, timeout: wait))
+            jump.tap()
+            waitUntilVisible(last)
+            XCTAssertTrue(field.hasKeyboardFocus)
+        }
+        XCTAssertTrue(jump.waitForNonExistence(timeout: wait))
     }
 
     func testLongSenderMessageFoldsAboveItsAttachments() {
