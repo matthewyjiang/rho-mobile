@@ -33,11 +33,13 @@ struct PromptEditor: View {
     private let lines = 6
 
     private var sizingText: String {
-        let breaks = lines - 1
-        if text.utf8.lazy.filter({ $0 == 10 }).prefix(breaks).count == breaks {
-            return String(repeating: "\n", count: breaks)
+        // Even at one glyph per point across a 440 pt iPhone, this sample
+        // fills the viewport. Only the hidden ruler uses it, never the editor.
+        let sample = text.prefix(lines * 440)
+        if sample.lazy.filter(\.isNewline).prefix(lines - 1).count == lines - 1 {
+            return String(repeating: "\n", count: lines - 1)
         }
-        return text.isEmpty ? " " : text
+        return text.isEmpty ? " " : String(sample)
     }
 
     var body: some View {

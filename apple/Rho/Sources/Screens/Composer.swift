@@ -165,8 +165,10 @@ private struct AttachmentChip: View {
     let remove: @MainActor () -> Void
     @ScaledLayout(relativeTo: .title) private var layout
 
+    @Environment(\.displayScale) private var displayScale
     @State private var thumbnail: CGImage?
     @State private var viewing = false
+    @State private var visible = false
 
     var body: some View {
         HStack(spacing: layout[Space.joined]) {
@@ -175,6 +177,18 @@ private struct AttachmentChip: View {
         }
         .background(.fill.secondary, in: .rect(cornerRadius: Radius.content.points))
         .clipShape(.rect(cornerRadius: Radius.content.points))
+        .onScrollVisibilityChange(threshold: 0.01) { visible = $0 }
+        .task(id: visible || viewing ? pixels : nil) {
+            guard let data = attachment.preview else { return }
+            guard visible || viewing else {
+                thumbnail = nil
+                return
+            }
+            let image = await Task.detached(priority: .userInitiated) { [pixels] in
+                Pictures.decode(data, fitting: pixels)?.image
+            }.value
+            if !Task.isCancelled { thumbnail = image }
+        }
     }
 
     private var removeButton: some View {
@@ -195,34 +209,28 @@ private struct AttachmentChip: View {
             .foregroundStyle(.white, Color(uiColor: .systemGray))
     }
 
+    private var pixels: Int { Int((side * displayScale).rounded(.up)) }
+
     @ViewBuilder private var content: some View {
-        if let data = attachment.preview {
-            Group {
-                if let thumbnail {
-                    Button { viewing = true } label: {
-                        Image(decorative: thumbnail, scale: 1)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: side, height: side)
-                            .clipped()
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Preview \(attachment.name)")
-                    .fullScreenCover(isPresented: $viewing) {
-                        PictureViewer(name: attachment.name, preview: thumbnail, data: data)
-                    }
-                } else {
-                    Image(systemName: "photo")
-                        .frame(width: side, height: side)
-                }
+        if let data = attachment.preview, let thumbnail {
+            Button { viewing = true } label: {
+                Image(decorative: thumbnail, scale: displayScale)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: side, height: side)
+                    .contentShape(.rect)
             }
-            .task {
-                guard thumbnail == nil else { return }
-                thumbnail = await Task.detached(priority: .userInitiated) {
-                    Pictures.decode(data, fitting: Pictures.thumbnailPixels)?.image
-                }.value
+            .buttonStyle(.plain)
+            .accessibilityLabel("Preview \(attachment.name)")
+            .fullScreenCover(isPresented: $viewing) {
+                PictureViewer(name: attachment.name, preview: thumbnail, data: data)
             }
+        } else if attachment.preview != nil {
+            Text(attachment.name)
+                .font(.caption)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(width: side, height: side)
         } else {
             Label(attachment.name, systemImage: "doc.text")
                 .font(.caption)
@@ -274,13 +282,13 @@ private struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 
-/// A composer's round button: a filled circle `glyph` across, centred in
-/// its `target`. Gray while it can't be pressed.
+/// A single button so the symbol can change without replacing the hit target.
 private struct GlyphButton: View {
     let action: ComposerAction
     let glyph: CGFloat
     let end: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         if let button = action.button {
             Button(action: button.control.run) {
