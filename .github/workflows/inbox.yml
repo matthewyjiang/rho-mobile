@@ -1,0 +1,117 @@
+name: Inbox comparisons
+on:
+  push:
+    branches: [evidence/inbox-a5de03720]
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: >-
+      github.repository == 'matthewyjiang/rho-mobile' && github.actor == github.repository_owner &&
+      github.event.created && github.run_attempt == 1
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      CARGO_BUILD_JOBS: 8
+      JOBS: 8
+      BEFORE: d8d233d8b33444dc8dd0a3adaef8e561050246a6
+      AFTER: a5de037203d4f545fed566b0b7bee9724e60727d
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BEFORE }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify pins and source scope
+        run: |
+          [[ $(git rev-parse HEAD) == "$BEFORE" ]]
+          git diff --exit-code "$BEFORE" "$AFTER" -- . ':!apple/Rho/Sources' ':!apple/RhoUITests' ':!crates/rho-mobile-core/src/pairing.rs' ':!crates/rho-mobile-core/src/lib.rs'
+          git worktree add --detach "$RUNNER_TEMP/candidate" "$AFTER"
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
+        with:
+          install_args: rust
+          cache: false
+      - name: Key the test-support package
+        id: package
+        if: github.event_name != 'schedule'
+        shell: bash
+        run: |
+          {
+            git ls-files -sz -- . ':!apple'
+            echo "$RUNNER_ARCH $ImageOS $ImageVersion $DEVELOPER_DIR"
+            printf '%s\0' "${RUSTFLAGS-}" "${CARGO_ENCODED_RUSTFLAGS-}" "${CFLAGS-}" "${CXXFLAGS-}"
+            rustc -vV
+            cargo -V
+            xcodebuild -version
+            for sdk in iphoneos iphonesimulator macosx; do
+              xcrun --sdk "$sdk" --show-sdk-build-version
+            done
+          } > "$RUNNER_TEMP/package-inputs"
+          digest=$(shasum -a 256 "$RUNNER_TEMP/package-inputs")
+          echo "key=test-support-${digest%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v5
+        id: restore
+        if: steps.package.outputs.key != ''
+        with:
+          key: ${{ steps.package.outputs.key }}
+          path: &test-package |
+            apple/RhoMobileCore/RhoMobileCore.xcframework
+            apple/RhoMobileCore/Sources/RhoMobileCore/RhoMobileCore.swift
+      - name: Check both slices and their Swift bindings
+        id: bindings
+        working-directory: apple/RhoMobileCore
+        env:
+          EXACT: ${{ steps.restore.outputs.cache-hit }}
+        run: |
+          framework=RhoMobileCore.xcframework
+          swift=Sources/RhoMobileCore/RhoMobileCore.swift
+          complete() {
+            [[ -s "$swift" && -s "$framework/Info.plist" ]] || return 1
+            for slice in ios-arm64 ios-arm64-simulator; do
+              [[ -s "$framework/$slice/librho_mobile_core.a" &&
+                 -s "$framework/$slice/Headers/module.modulemap" ]] || return 1
+              for header in "$framework/$slice/Headers/"*.h; do
+                [[ -s "$header" ]] || return 1
+              done
+            done
+          }
+          if [[ "$EXACT" == true ]] && complete; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            rm -rf "$framework" "$swift"
+          fi
+      - name: Build the XCFramework, with the test hooks
+        if: steps.bindings.outputs.ready != 'true'
+        run: ./scripts/build-xcframework.sh --test-support
+      - name: Capture iPhone 17 before and after
+        run: |
+          set -eu
+          for version in before after; do
+            if [[ $version == after ]]; then
+              cd "$RUNNER_TEMP/candidate"
+              [[ $(git rev-parse HEAD) == "$AFTER" ]]
+              ./scripts/build-xcframework.sh --test-support
+            fi
+            out="$RUNNER_TEMP/shots/$version"
+            ids='03-list 03-list-filtered 03-list-offline 03-list-no-machines 10-agents-lead 02-machine-refused 01-pair-empty 07-pair-device'
+            sed 's/== "$prefix"\*/== "$prefix"/' scripts/shoot-mockups.sh > scripts/exact.sh
+            sed -i '' '/^names=/i\
+            xcrun simctl launch "$udid" "$bundle" -mockup 03-list >/dev/null\
+            sleep 93
+            ' scripts/exact.sh
+            SETTLE=5 bash scripts/exact.sh "$out" $ids
+            for id in $ids; do
+              for variant in light dark light-ax dark-ax; do test -s "$out/$id-$variant.png"; done
+            done
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: inbox-${{ env.AFTER }}
+          path: ${{ runner.temp }}/shots/**/*.png
+          if-no-files-found: error
+          retention-days: 1
