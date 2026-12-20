@@ -121,25 +121,7 @@ final class PairingUITests: XCTestCase {
     /// without waiting for a removal acknowledgement.
     func testAMissingTokenRePairConnects() {
         withFakeMachine { fake in
-            let app = launch(forgetting: true)
-            pair(app, fake.pairingCode(name: "devbox"))
-            openMachine(app, "devbox")
-            expectConnected(app)
-
-            app.terminate()
-            XCTAssertTrue(app.wait(for: .notRunning, timeout: wait), "the running app terminated")
-            app.launchArguments = ["-forget-tokens", "YES"]
-            app.launch()
-            let warning = app.buttons.matching(NSPredicate(format: "label CONTAINS 'No token for this machine'")).firstMatch
-            XCTAssertTrue(warning.waitForExistence(timeout: wait))
-            warning.tap()
-            XCTAssertTrue(app.navigationBars["devbox"].waitForExistence(timeout: wait))
-            XCTAssertTrue(
-                app.staticTexts["Status, No token for this machine. Pair again."].waitForExistence(timeout: wait),
-                "the machine stays listed without its token"
-            )
-
-            app.buttons["Pair again"].tap()
+            let app = openRecovery(fake)
             submit(app, fake.pairingCode(name: "devbox"))
             pairingClosed(app)
             expectConnected(app)
@@ -148,12 +130,13 @@ final class PairingUITests: XCTestCase {
     }
 
     func testRecoveryRejectsAnotherBridgeBeforeRedemption() async throws {
+        let target = FakeMachine.start()
         let other = FakeMachine.start()
-        let code = other.pairingCode(name: "nas")
-        let app = launch(forgetting: false, mockup: "02-machine-refused")
-        app.buttons["Pair again"].tap()
+        let code = other.pairingCode(name: "devbox")
+        let app = openRecovery(target)
         submit(app, code)
         XCTAssertTrue(app.staticTexts["Use a pairing code for this machine."].waitForExistence(timeout: wait))
+        XCTAssertEqual(target.paired().count, 1)
         XCTAssertTrue(other.paired().isEmpty)
         _ = try await RhoMobileCore.pair(paste: code, deviceName: "Test phone", clientId: "test-phone")
         XCTAssertEqual(other.paired().map(\.name), ["Test phone"])
@@ -172,6 +155,29 @@ final class PairingUITests: XCTestCase {
         UIPasteboard.general.string = "   \n "
         paste.tap()
         XCTAssertTrue(submit.wait(for: \.isEnabled, toEqual: false, timeout: wait))
+    }
+
+    private func openRecovery(_ fake: FakeMachine) -> XCUIApplication {
+        let app = launch(forgetting: true)
+        pair(app, fake.pairingCode(name: "devbox"))
+        openMachine(app, "devbox")
+        expectConnected(app)
+
+        app.terminate()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: wait), "the running app terminated")
+        app.launchArguments = ["-forget-tokens", "YES"]
+        app.launch()
+        let warning = app.buttons.matching(NSPredicate(format: "label CONTAINS 'No token for this machine'")).firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: wait))
+        warning.tap()
+        XCTAssertTrue(app.navigationBars["devbox"].waitForExistence(timeout: wait))
+        XCTAssertTrue(
+            app.staticTexts["Status, No token for this machine. Pair again."].waitForExistence(timeout: wait),
+            "the machine stays listed without its token"
+        )
+
+        app.buttons["Pair again"].tap()
+        return app
     }
 
     private func submit(_ app: XCUIApplication, _ pairing: String) {

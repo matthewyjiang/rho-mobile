@@ -102,9 +102,16 @@ struct PairView: View {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !pairing, !text.isEmpty else { return }
         // Reject a different bridge before spending its code or replacing its pairing.
-        if let expectedAddress, (try? pairingAddress(paste: text)) != expectedAddress {
-            problem = .refused(.Failed(message: "Use a pairing code for this machine."))
-            return
+        if let expectedAddress {
+            do {
+                guard try pairingAddress(paste: text) == expectedAddress else {
+                    problem = .refused(.Failed(message: "Use a pairing code for this machine."))
+                    return
+                }
+            } catch {
+                problem = .refused(error as? PairFailure ?? .NotPairing)
+                return
+            }
         }
         code = text
         problem = nil
