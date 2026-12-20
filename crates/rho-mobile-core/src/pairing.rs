@@ -105,6 +105,21 @@ impl From<PairError> for PairFailure {
     }
 }
 
+/// The same address [`pair`] would keep, without redeeming a code.
+///
+/// # Errors
+///
+/// A malformed pairing string or a token without a bridge address.
+#[uniffi::export]
+pub fn pairing_address(paste: &str) -> Result<String, PairFailure> {
+    match BridgePaste::read(paste.trim())? {
+        BridgePaste::Pairing { address, .. } | BridgePaste::Code { address, .. } => {
+            Ok(address.to_string())
+        }
+        BridgePaste::Token(_) => Err(PairFailure::TokenAlone),
+    }
+}
+
 /// Only code redemption requires access to the installation identity.
 #[uniffi::export]
 #[must_use]

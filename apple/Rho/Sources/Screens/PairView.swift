@@ -9,6 +9,7 @@ import VisionKit
 struct PairView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(Store.self) private var store
+    private let expectedAddress: String?
     @State private var code: String
     /// Why the last code kept no machine.
     @State private var problem: PairProblem?
@@ -24,12 +25,14 @@ struct PairView: View {
     /// What the sheet opens with.
     struct Start: Identifiable {
         let id = UUID()
+        var expectedAddress: String?
         var code = ""
         var problem: PairProblem?
         var pairing = false
     }
 
     init(start: Start = Start()) {
+        expectedAddress = start.expectedAddress
         _code = State(initialValue: start.code)
         _problem = State(initialValue: start.problem)
         _pairing = State(initialValue: start.pairing)
@@ -98,6 +101,11 @@ struct PairView: View {
     private func pair(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !pairing, !text.isEmpty else { return }
+        // Reject a different bridge before spending its code or replacing its pairing.
+        if let expectedAddress, (try? pairingAddress(paste: text)) != expectedAddress {
+            problem = .refused(.Failed(message: "Use a pairing code for this machine."))
+            return
+        }
         code = text
         problem = nil
         pairing = true

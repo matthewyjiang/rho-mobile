@@ -106,8 +106,10 @@ struct MachineView: View {
                     }
                     switch machine.state {
                     case .failed(.refused(.token)), .failed(.refused(.noToken)):
-                        Button("Pair again") { pairing = PairView.Start() }
-                            .frame(minHeight: Control.hitArea.points)
+                        Button("Pair again") {
+                            pairing = PairView.Start(expectedAddress: machine.address)
+                        }
+                        .frame(minHeight: Control.hitArea.points)
                     default: EmptyView()
                     }
                 }

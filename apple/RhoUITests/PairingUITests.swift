@@ -141,20 +141,37 @@ final class PairingUITests: XCTestCase {
 
             app.buttons["Pair again"].tap()
             submit(app, fake.pairingCode(name: "devbox"))
+            pairingClosed(app)
             expectConnected(app)
             XCTAssertFalse(app.buttons["Pair again"].exists)
         }
+    }
+
+    func testRecoveryRejectsAnotherBridgeBeforeRedemption() async throws {
+        let other = FakeMachine.start()
+        let code = other.pairingCode(name: "nas")
+        let app = launch(forgetting: false, mockup: "02-machine-refused")
+        app.buttons["Pair again"].tap()
+        submit(app, code)
+        XCTAssertTrue(app.staticTexts["Use a pairing code for this machine."].waitForExistence(timeout: wait))
+        XCTAssertTrue(other.paired().isEmpty)
+        _ = try await RhoMobileCore.pair(paste: code, deviceName: "Test phone", clientId: "test-phone")
+        XCTAssertEqual(other.paired().map(\.name), ["Test phone"])
     }
 
     func testCameraUnavailableAndBlankPaste() {
         let app = launch(forgetting: true)
         app.buttons["Pair a machine"].tap()
         XCTAssertTrue(app.staticTexts["Camera unavailable"].waitForExistence(timeout: wait))
-        UIPasteboard.general.string = "   \n "
         let paste = app.buttons["Paste"]
+        let submit = app.buttons["pair-submit"]
+        UIPasteboard.general.string = "example"
         XCTAssertTrue(paste.wait(for: \.isHittable, toEqual: true, timeout: wait))
         paste.tap()
-        XCTAssertFalse(app.buttons["pair-submit"].isEnabled)
+        XCTAssertTrue(submit.wait(for: \.isEnabled, toEqual: true, timeout: wait))
+        UIPasteboard.general.string = "   \n "
+        paste.tap()
+        XCTAssertTrue(submit.wait(for: \.isEnabled, toEqual: false, timeout: wait))
     }
 
     private func submit(_ app: XCUIApplication, _ pairing: String) {
@@ -167,7 +184,6 @@ final class PairingUITests: XCTestCase {
         let pair = app.buttons["pair-submit"]
         XCTAssertTrue(pair.wait(for: \.isEnabled, toEqual: true, timeout: wait), "the pasted string")
         pair.tap()
-        pairingClosed(app)
     }
 
     /// An expired code says so, and the sheet stays up.
