@@ -1,0 +1,135 @@
+name: Composer evidence
+on:
+  push:
+    branches: [evidence/composer-135c6834a]
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: github.repository == 'matthewyjiang/rho-mobile' && github.actor == github.repository_owner && github.event.created && github.run_attempt == 1
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      CARGO_BUILD_JOBS: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 135c6834de520d69904cc4d3d2d4efeb9366a910
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
+        with:
+          install_args: rust
+          cache: false
+      - run: |
+          [[ $(git rev-parse HEAD) == 135c6834de520d69904cc4d3d2d4efeb9366a910 ]]
+          scripts/build-xcframework.sh --test-support
+      - run: |
+          cd apple/Rho/Sources/Screens
+          sed -i '' '/accessibilityIdentifier("Composer bar")/a\
+                  .task { if ProcessInfo.processInfo.arguments.contains("-bench") { await benchmark() } }
+          ' Composer.swift
+          sed -i '' '/guard thumbnail == nil else/a\
+                          if ProcessInfo.processInfo.arguments.contains("-preview") { viewing = true }
+          ' Composer.swift
+          cat >> Composer.swift <<'SWIFT'
+          extension Composer {
+              @MainActor func benchmark() async {
+                  func editors(_ v: UIView) -> [UITextView] {
+                      if let e = v as? UITextView { return [e] }
+                      return v.subviews.flatMap { editors($0) }
+                  }
+                  let file = URL.documentsDirectory.appending(path: "stats")
+                  var log = "appeared \(ProcessInfo.processInfo.systemUptime)\n"
+                  func record(_ s: String) {
+                      log += s + "\n"
+                      try? log.write(to: file, atomically: true, encoding: .utf8)
+                  }
+                  try? await Task.sleep(for: .seconds(2))
+                  focus.wrappedValue = true
+                  try? await Task.sleep(for: .seconds(1))
+                  let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
+                  let fields = windows.flatMap { editors($0) }.filter { $0.isEditable }
+                  guard let e = fields.first(where: { $0.isFirstResponder }) ?? fields.first else { record("missing"); return }
+                  e.becomeFirstResponder()
+                  record("editor \(type(of: e)) \(fields.count)")
+                  func step(_ key: String, _ change: () -> Void) async {
+                      let t = CACurrentMediaTime()
+                      change()
+                      let sync = CACurrentMediaTime() - t
+                      try? await Task.sleep(for: .milliseconds(20))
+                      e.window?.layoutIfNeeded()
+                      let ms = (CACurrentMediaTime() - t) * 1000
+                      record("\(key) \(Int(sync * 1000)) \(Int(ms)) \(e.text.utf8.count) \(text.utf8.count) \(Int(e.bounds.height))")
+                      try? await Task.sleep(for: .milliseconds(180))
+                  }
+                  for n in [1, 120, 120, 120] {
+                      let prompt = (1...n).map { i in """
+                      ## Phase \(i) — latency 🔎
+                      Review the following table and explain how to reproduce the results in the app. café → 東京.
+                      | widget | before | after |
+                      |---|---:|---:|
+                      | Selection | 125 ms | 12 ms |
+                      ```swift
+                      let values = (1...100).map { $0 * 2 }
+                      ```
+                      """ }.joined(separator: "\n\n")
+                      UIPasteboard.general.string = prompt
+                      e.selectedRange = NSRange(location: 0, length: e.text.utf16.count)
+                      await step("paste") { e.paste(nil) }
+                      try? await Task.sleep(for: .seconds(1))
+                      if e.text != prompt { await step("insert") { e.insertText(prompt) } }
+                      await step("append") { e.insertText("x") }
+                      await step("cursor") { e.selectedRange = NSRange(location: 10, length: 0) }
+                      await step("middle") { e.insertText("y") }
+                      await step("delete") { e.deleteBackward() }
+                      await step("trim100") { for _ in 0..<100 { _ = e.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
+                      e.selectedRange = NSRange(location: 0, length: e.text.utf16.count)
+                      await step("clear") { e.deleteBackward() }
+                  }
+                  record("done")
+              }
+          }
+          SWIFT
+          cd ../../../..
+          derived=$RUNNER_TEMP/DD
+          xcodebuild build-for-testing -jobs 8 ARCHS=arm64 -project apple/Rho.xcodeproj -scheme Rho -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived" -onlyUsePackageVersionsFromResolvedFile | xcbeautify
+          app=$derived/Build/Products/Debug-iphonesimulator/rho.app
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+          device=$(xcrun simctl create Composer 'iPhone 17' com.apple.CoreSimulator.SimRuntime.iOS-26-5)
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$app"
+          xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 --dataNetwork wifi
+          out=$RUNNER_TEMP/shots
+          mkdir "$out"
+          xcrun simctl launch "$device" "$bundle" -mockup 04-session-done
+          sleep 45
+          for id in 11-new-session 04-session-done 04-session-long 04-session-streaming; do
+            data=$(xcrun simctl get_app_container "$device" "$bundle" data)
+            stats=$data/Documents/stats
+            : > "$stats"
+            xcrun simctl launch --terminate-running-process "$device" "$bundle" -mockup "$id" -bench
+            sleep 22
+            if ! grep -q done "$stats"; then sleep 45; fi
+            echo "$id"; cat "$stats"; cp "$stats" "$out/$id.txt"
+          done
+          for style in light dark ax; do
+            if [[ $style == ax ]]; then xcrun simctl ui "$device" content_size accessibility-large; else xcrun simctl ui "$device" appearance "$style"; fi
+            for id in 04-session-attachments 04-session-lines 04-session-steer 11-new-session; do
+              xcrun simctl launch --terminate-running-process "$device" "$bundle" -mockup "$id"
+              sleep 4
+              xcrun simctl io "$device" screenshot "$out/$style-$id.png"
+            done
+          done
+          xcrun simctl launch --terminate-running-process "$device" "$bundle" -mockup 04-session-attachments -preview
+          sleep 5
+          xcrun simctl io "$device" screenshot "$out/preview.png"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: composer-135c6834de520d69904cc4d3d2d4efeb9366a910
+          path: ${{ runner.temp }}/shots
+          retention-days: 2
