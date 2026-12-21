@@ -1,0 +1,27 @@
+# Evidence only. Synthetic certificates and profiles; no secrets, no Apple account.
+name: Synthetic profile selection
+on:
+  push:
+    branches: [evidence/mac-bootstrap-xcode]
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: >-
+      github.repository == 'matthewyjiang/rho-mobile' && github.actor == github.repository_owner &&
+      github.run_attempt == 1
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-26, xcode: /Applications/Xcode_26.6.app/Contents/Developer }
+          - { runner: xcode-27, xcode: /Applications/Xcode_27.app/Contents/Developer }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: ${{ matrix.xcode }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 probe.py
