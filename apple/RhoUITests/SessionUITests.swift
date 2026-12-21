@@ -33,6 +33,15 @@ final class SessionUITests: XCTestCase {
         }
     }
 
+    func testLongPromptOpensAtItsLastParagraph() {
+        for size in [UIContentSizeCategory.large, .accessibilityLarge] {
+            let app = launch(forgetting: false, textSize: size, mockup: "04-session-paste")
+            let last = app.staticTexts["Compare all 120 phases."]
+            XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: wait))
+            XCTAssertTrue(app.staticTexts["Phase 1 — latency 🔎"].exists)
+        }
+    }
+
     func testHistoryJoinsARealPageAtTheReadingPosition() {
         let fake = FakeMachine.startHistory()
         fake.holdHistory()

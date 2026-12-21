@@ -13,6 +13,7 @@ struct Markdown: View {
     /// The message it is, whose images it shows; nil for text that shows
     /// none, as a request's.
     var entry: UInt32?
+    var isPrompt = false
     @Environment(\.pictureSource) private var source
     /// Whether any of it has shown in the transcript's scroll view. The
     /// transcript isn't lazy (`SessionView`), so the loader is: a message
@@ -47,7 +48,12 @@ struct Markdown: View {
             // its session's unread ones are asked for again.
             .id("\(inView)-\(source.map { $0.pictures.retries[$0.session] ?? 0 } ?? 0)")
             .onScrollVisibilityChange(threshold: 0.01) { visible in
-                if visible { inView = true }
+                guard visible, !inView else { return }
+                // A sent prompt is complete. Without an image opener there's
+                // nothing to load, and changing identity lays it all out again.
+                // Replies can still stream in their first image after appearing.
+                if isPrompt && !text.utf8.contains("![".utf8) { return }
+                inView = true
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(entry == nil ? "" : "Message")

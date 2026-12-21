@@ -85,6 +85,21 @@ enum Fixtures {
         took: [39]
     )
 
+    static let tallyPaste = timeline([
+        user((1 ... 120).map { n in
+            """
+            ## Phase \(n) — latency 🔎
+            Review the following table and explain how to reproduce the results in the app. café → 東京.
+            | widget | before | after |
+            |---|---:|---:|
+            | Selection | 125 ms | 12 ms |
+            ```swift
+            let values = (1...100).map { $0 * 2 }
+            ```
+            """
+        }.joined(separator: "\n\n") + "\n\nCompare all 120 phases."),
+    ], state: .running, since: 1)
+
     /// How long the tally turns worked, by the daemon's times.
     static let tallyTook: [TimeInterval?] = [8.4, 39]
 
