@@ -23,7 +23,11 @@ struct Markdown: View {
     @State private var inView = false
 
     var body: some View {
-        let loading = entry == nil || inView ? source : nil
+        // Rebuilding a long prompt on first sight lays it out twice. Keep
+        // its identity unless it can have an image to load. Visibility still
+        // latches in case a rewind replaces the text at this entry.
+        let loadPictures = inView && (!isPrompt || text.utf8.contains("![".utf8))
+        let loading = entry == nil || loadPictures ? source : nil
         StructuredText(text, parser: MessageParser())
             .textual.structuredTextStyle(RhoMarkdownStyle())
             .textual.textSelection(.enabled)
@@ -46,14 +50,9 @@ struct Markdown: View {
             })
             // Its pictures load once it first shows, and read again once
             // its session's unread ones are asked for again.
-            .id("\(inView)-\(source.map { $0.pictures.retries[$0.session] ?? 0 } ?? 0)")
+            .id("\(loadPictures)-\(source.map { $0.pictures.retries[$0.session] ?? 0 } ?? 0)")
             .onScrollVisibilityChange(threshold: 0.01) { visible in
-                guard visible, !inView else { return }
-                // A sent prompt is complete. Without an image opener there's
-                // nothing to load, and changing identity lays it all out again.
-                // Replies can still stream in their first image after appearing.
-                if isPrompt && !text.utf8.contains("![".utf8) { return }
-                inView = true
+                if visible { inView = true }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(entry == nil ? "" : "Message")

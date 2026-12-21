@@ -39,6 +39,16 @@ final class SessionUITests: XCTestCase {
             let last = app.staticTexts["Compare all 120 phases."]
             XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: wait))
             XCTAssertTrue(app.staticTexts["Phase 1 — latency 🔎"].exists)
+            let working = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label BEGINSWITH 'Working for'")
+            ).firstMatch
+            let bar = composerBar(app)
+            var previous = CGRect.null
+            eventually("the running header settles below the prompt and above the composer") {
+                let frame = working.frame
+                defer { previous = frame }
+                return frame == previous && !frame.isEmpty && frame.minY >= last.frame.maxY && frame.maxY <= bar.frame.minY
+            }
         }
     }
 
