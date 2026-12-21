@@ -4,66 +4,107 @@ The TestFlight workflow (`.github/workflows/testflight.yml`) builds the app and 
 
 | Run | Result |
 | --- | --- |
-| Pull request | An unsigned archive, with no signing secrets or deployment environment |
-| Push to protected `main` | An upload for internal testers |
+| Pull request matching the workflow paths | An unsigned archive, with no signing secrets or deployment environment |
+| Push to protected `main` | An upload for internal testers; external delivery is also possible if configured |
 | Manual run on `main` | An upload for internal testers, and for the external group with `testers` on |
 | Manual run on `main` with `upload` and `testers` both off | A signed and checked export, with no upload |
 
 Uploads happen only on the upstream repository, only from `main`, and only while the repository variable `IOS_SIGNING_ENABLED` is `true`. The run number and attempt give the build number, such as `12.1`. The commit subject gives What to Test.
 
-## Set up signing
+## Set up internal signing on a Mac
 
-1. Enforce reviewed changes to `main`, including workflows, without bypass. GitHub's `ref_protected` flag alone only indicates that a rule applies.
-2. Restrict the `ios-signing` environment to the `main` branch: no pull request refs, tags, other branches, or extra deployment approval. The archive and tester jobs both use this environment.
-3. Use disposable hosted runners. The archive runner needs an `altool` with `--api-key`, `--api-issuer`, and `--wait`.
-4. Set these secrets in the `ios-signing` environment only, never at repository or organization scope:
+If the workflow is already on `main` but disabled, no setup merge is needed. Freeze `main` and drain runs before import. Keep signing off through import and maintain the freeze through signed export verification without upload.
 
-   | Secret | Value |
-   | --- | --- |
-   | `IOS_ASC_KEY_ID`, `IOS_ASC_ISSUER_ID`, `IOS_ASC_KEY_P8` | App Store Connect team key with cloud signing and tester access; `.p8` text or base64 |
-   | `IOS_DEVELOPMENT_TEAM` | Team ID matching both App ID prefixes |
-   | `IOS_DEVELOPMENT_P12_BASE64`, `IOS_DEVELOPMENT_P12_PASSWORD` | Single-line base64 of a reusable Apple Development identity with private key, and its password |
-   | `IOS_APP_PROFILE_BASE64`, `IOS_NSE_PROFILE_BASE64` | Single-line base64 of Xcode-managed iOS development profiles for `com.matthewyjiang.rho` and `com.matthewyjiang.rho.notifications` respectively |
+### Now: local only
 
-5. Check that both profiles cover that identity, a registered device, and each target's default and shared Keychain groups. The app's profile needs push.
-6. Confirm that matching distribution provisioning exists.
+Use a private Mac, not an agent or recorded terminal. Keep credentials out of chat, screenshots, command lines, shell history and logs. In Finder, create a private, unsynced `RhoSigning` folder in your home folder, outside any checkout. Use copies, not links. Keep encrypted backups separately.
 
-## Turn on uploads
+1. **Team key.** Copy the App Store Connect **team** API key there as `team.p8` (not an APNs key). Match its Key ID and Issuer ID in Users and Access → Integrations. Confirm existing cloud signing, upload and tester access, and distribution provisioning for both targets.
+2. **Profile pair.** Use one current, automatically signed Xcode **device development** build from the trusted project. In Products, reveal `rho.app` in Finder and copy it into `RhoSigning`. Not a simulator build or distribution export. The block below takes each `embedded.mobileprovision` from its own bundle, not the newest file in Xcode's cache.
+3. **Identity.** Check the build's CodeSign details for both targets. In Keychain Access → My Certificates, expand the matching valid **Apple Development** certificate (compare fingerprint, not just name). Its private key must appear underneath. Export only that identity with its key as `development.p12` in the same folder. Save a strong, unique, nonempty single-line export password in a password manager.
 
-Before you merge the protected workflow, confirm the protections above, stage the environment, and set `IOS_SIGNING_ENABLED` to `true`. Then coordinate a window in which only trusted writers have access:
+In Xcode → Signing & Capabilities, inspect the matching managed profiles. Both must be current, include that certificate and a registered device, and allow debugging (`get-task-allow`). Team ID must equal both App ID prefixes. Check these suffixes after `TEAM_ID.`:
 
-1. Drain existing releases.
-2. Immediately before merging, remove the old repository or organization `ASC_*` and `DEVELOPMENT_TEAM` secrets. Until you remove them, workflows in the same repository could read them.
-3. Merge, and allow no other `main` pushes in between.
+| Bundle | App ID and default Keychain group | Additional requirement |
+| --- | --- | --- |
+| Rho | `com.matthewyjiang.rho` | `aps-environment = development` |
+| RhoNotifications | `com.matthewyjiang.rho.notifications` | Same team and identity |
 
-The merge push runs the first protected upload. A failed check stops delivery.
+Both must also allow `TEAM_ID.com.matthewyjiang.rho.shared` (a `TEAM_ID.*` Keychain allowance covers both groups). If anything is missing or ambiguous, stop. Obtain a matching device build and exportable identity through the team's normal Xcode provisioning process before continuing.
+
+**Stop here until cutover is authorized.** Nothing needs to go to GitHub yet.
+
+### Later: before writing any secret
+
+- Confirm enforced, non-bypassable review for all `main` changes, including workflows. `ref_protected` alone isn't proof. Review every workflow that can access `ios-signing`. Require disposable hosted runners (including `altool` with `--api-key`, `--api-issuer` and `--wait` on the Mac) and an existing `ios-signing` environment restricted to the `main` branch only (no tags, PR refs, other branches or per-run approvals).
+- With `IOS_SIGNING_ENABLED` unset, freeze pushes and merges to `main`, dispatches and reruns. Drain pending work. Confirm no legacy `ASC_*` or `DEVELOPMENT_TEAM` secrets remain accessible at repository or organization scope. Never put the new secrets there either.
+- Confirm `TESTFLIGHT_GROUP` is unset at all scopes: existing `testflight/*` tags can trigger external delivery even on push. Keep `testers` off. Check Test Information and the automatic **internal** group in App Store Connect.
+
+### Import into `ios-signing` only
+
+Use a clean local Terminal with tracing and debugging off, Python 3 and trusted GitHub CLI already authenticated to github.com with the intended account. Review the block first. Type each value only at its hidden prompt. Enter `IMPORT` at the final prompt **only** after the checks above; anything else cancels. This checks file presence and [Actions secret size](https://docs.github.com/en/actions/reference/limits), not credential validity.
+
+```bash
+python3 -I -W error - <<'PY'
+import base64, getpass, os, subprocess, sys
+from pathlib import Path
+
+root = Path.home() / 'RhoSigning'
+app = root / 'rho.app'
+nse = app / 'PlugIns/RhoNotifications.appex'
+scope = ['-R', 'matthewyjiang/rho-mobile', '--env', 'ios-signing']
+
+def encoded(path):
+    if not path.is_file() or path.is_symlink():
+        sys.exit('Expected a regular file: ' + path.name)
+    return base64.b64encode(path.read_bytes())
+
+try:
+    values = {
+        'IOS_ASC_KEY_P8': encoded(root / 'team.p8'),
+        'IOS_DEVELOPMENT_P12_BASE64': encoded(root / 'development.p12'),
+        'IOS_APP_PROFILE_BASE64': encoded(app / 'embedded.mobileprovision'),
+        'IOS_NSE_PROFILE_BASE64': encoded(nse / 'embedded.mobileprovision'),
+    }
+    for name in ('IOS_ASC_KEY_ID', 'IOS_ASC_ISSUER_ID', 'IOS_DEVELOPMENT_TEAM',
+                 'IOS_DEVELOPMENT_P12_PASSWORD'):
+        values[name] = getpass.getpass(name + ': ').encode()
+    for name, data in values.items():
+        if not data.strip() or len(data) > 48 * 1024:
+            sys.exit(f'{name}: {len(data)} bytes; need nonblank, at most 48 KiB')
+    if getpass.getpass('Overwrite ios-signing? Type IMPORT: ') != 'IMPORT':
+        sys.exit('Cancelled')
+    os.environ.pop('GH_DEBUG', None)
+    os.environ['GH_HOST'] = 'github.com'
+    for name, data in values.items():
+        with subprocess.Popen(['gh', 'secret', 'set', name, *scope], stdin=subprocess.PIPE,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gh:
+            gh.stdin.write(data)
+            gh.stdin.close()
+            if gh.wait():
+                sys.exit('Stopped at ' + name)
+except (Exception, KeyboardInterrupt):
+    sys.exit('Stopped; check local inputs and environment secret names')
+PY
+```
+
+Confirm all eight names above (not values):
+
+```bash
+gh secret list -R matthewyjiang/rho-mobile --env ios-signing --json name --jq '.[].name'
+```
+
+Writes aren't atomic. On error, interruption or doubt, keep signing off and the freeze in place. Check access and inputs privately, then repeat the entire import after rechecking protections. Existing names don't prove the values are correct.
+
+### Verify before any upload
+
+Only with separate authorization, under the freeze, enable `IOS_SIGNING_ENABLED=true` as a repository variable. Allow only a manual TestFlight run on the reviewed `main` SHA with **`upload=false` and `testers=false`**. Upload defaults **on**. This signs and exports; it can update provisioning. Require successful development archive and distribution IPA checks for both targets, development then production APS for the app, and no upload or tester handoff.
+
+Until delivery is approved, return to disabled (variable unset) before lifting the freeze. Once enabled for delivery, even a docs merge attempts upload. On trouble, halt new work, contain environment access and check for in-flight runs and existing builds in App Store Connect before retrying. Export alone proves neither upload nor availability.
 
 ## Stop uploads
 
 Unset `IOS_SIGNING_ENABLED`, stop pending runs, and disable access to the environment. Check App Store Connect before you retry an interrupted delivery. Restore only a reviewed protected workflow, never broad secrets or unchecked uploads.
-
-## Add testers
-
-In the app's TestFlight tab, fill in Test Information, then add testers:
-
-- **People on the team:** an internal group with automatic distribution gets every build.
-- **Anyone else:** make an external group, and invite people by email or turn on its public link. Then set the repository variable `TESTFLIGHT_GROUP` to the group's name:
-
-  ```bash
-  gh variable set TESTFLIGHT_GROUP --body <name>
-  ```
-
-## Send a build to the external group
-
-Send the first build by hand. The same command sends the latest `main` at any later time:
-
-```bash
-gh workflow run testflight.yml -f testers=true
-```
-
-After that first build, `main` also sends the group the first build of each new version. To start a version, bump `MARKETING_VERSION` in `apple/project.yml` and regenerate the project.
-
-Each build for the group goes to beta review. Review takes about a day for a version's first build and is usually immediate after that. The build's What to Test lists the commits since the last build the group got, which a `testflight/<version>-<build>` tag on `main` marks.
 
 ## How a build is signed
 
