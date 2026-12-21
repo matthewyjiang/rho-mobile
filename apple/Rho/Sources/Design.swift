@@ -319,10 +319,6 @@ enum ProjectLayout {
 enum PairLayout {
     /// The scanner's square shape: the camera preview is as tall as it is wide.
     static let scannerAspectRatio: CGFloat = 1
-    /// The scanner placeholder's glyph, large enough to read as the camera
-    /// frame it stands for. Fixed because it is a stand-in for the camera's
-    /// own frame, not a length of text.
-    static let scannerGlyph = LayoutLength(160, scalesWithText: false)
     /// The QR card's greatest width: a fixed scanning target rather than a
     /// text length, so larger type doesn't push it off the sheet.
     static let qrMaxWidth = LayoutLength(280, scalesWithText: false)
@@ -477,7 +473,8 @@ struct InboxMark: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: Self.gear.points, height: Self.gear.points)
-                .foregroundStyle(.primary)
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(Color.primary)
                 .background(.background, in: Circle())
         }
         .accessibilityHidden(true)

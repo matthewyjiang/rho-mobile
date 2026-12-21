@@ -6,10 +6,11 @@ import SwiftUI
 extension Color {
     /// The desktop's selection and active-row blue, the app's tint.
     static let rhoAccent = Color(light: 0x4A6FD0, dark: 0x6B8FE0)
-    /// The desktop's warning color, for what needs you and for Steer.
-    static let rhoWarning = Color(light: 0xA8700F, dark: 0xDDA552)
-    static let rhoSuccess = Color(light: 0x2B8659, dark: 0x5CB88A)
-    static let rhoDanger = Color(light: 0xCC4436, dark: 0xEC6B5E)
+    /// Status colors keep small text legible on plain and grouped rows.
+    static let rhoWarning = Color(light: 0x924909, dark: 0xFFBB73)
+    static let rhoSuccess = Color(light: 0x226F48, dark: 0x5CB88A)
+    static let rhoDanger = Color(light: 0xB4362A, dark: 0xFF8276)
+    static let rhoMerged = Color(light: 0x8041B0, dark: 0xD49AFF)
     /// What the desktop marks work under way with.
     static let rhoBlue = Color(light: 0x3D63C8, dark: 0x7D9DE4)
 

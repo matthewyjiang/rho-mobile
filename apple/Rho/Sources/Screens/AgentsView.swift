@@ -27,7 +27,10 @@ struct AgentsView: View {
                 ForEach(agents.parts, id: \.part) { part in
                     Section {
                         if part.part != .finished || finishedOpen {
-                            ForEach(part.lines, id: \.id) { line($0.item, in: agents) }
+                            ForEach(part.lines, id: \.id) { entry in
+                                line(entry.item, in: agents)
+                                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                            }
                         }
                     } header: {
                         header(part)
