@@ -13,6 +13,28 @@ final class InputUITests: XCTestCase {
         executionTimeAllowance = 300
     }
 
+    func testApprovalDisplaysLiteralCommandAndDescription() {
+        let app = launch(forgetting: false, textSize: .large, mockup: "05-approval-literal")
+        XCTAssertTrue(app.staticTexts["Run `echo '[docs](https://example.org)'`?"].waitForExistence(timeout: wait))
+        XCTAssertTrue(app.staticTexts["**Review** [target](https://example.org)"].exists)
+        XCTAssertFalse(app.links.matching(NSPredicate(format: "label IN %@", ["docs", "target"])).firstMatch.exists)
+    }
+
+    func testReviewRequestKeepsTheUnsentDraft() {
+        let app = launch(forgetting: false, textSize: .large, mockup: "05-approval-composing")
+        let field = app.descendants(matching: .any)["Composer"]
+        let review = app.buttons["Review request"]
+        XCTAssertTrue(review.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        XCTAssertTrue(field.hasKeyboardFocus)
+        XCTAssertFalse(app.buttons["Allow once"].exists)
+        XCTAssertTrue(app.staticTexts["Needs you"].exists)
+        review.tap()
+        XCTAssertTrue(app.buttons["Allow once"].wait(for: \.isHittable, toEqual: true, timeout: wait))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: wait))
+        XCTAssertEqual(field.value as? String, "Try the reconnect test")
+        XCTAssertFalse(app.staticTexts["Needs you"].exists)
+    }
+
     /// Every prompt asks to run `ls`: allowed once, then denied with a
     /// reason typed from Deny.
     func testAnApprovalIsAllowedOnceThenDeniedWithAReason() {
@@ -81,11 +103,14 @@ final class InputUITests: XCTestCase {
             let send = sheet.buttons["Send"]
             XCTAssertFalse(send.isEnabled, "the language is required")
             let rust = choice(app, "Rust")
+            XCTAssertEqual(rust.value as? String, "Single choice")
             rust.tap()
             XCTAssertTrue(rust.isSelected)
             choice(app, "Go").tap()
             XCTAssertFalse(rust.isSelected, "Go replaces Rust")
-            choice(app, "Clippy").tap()
+            let clippy = choice(app, "Clippy")
+            XCTAssertEqual(clippy.value as? String, "Multiple choice")
+            clippy.tap()
             XCTAssertTrue(choice(app, "Tests").isSelected, "Clippy keeps the suggested Tests selection")
             XCTAssertTrue(send.isEnabled, "every required question answered")
             send.tap()

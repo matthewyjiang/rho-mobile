@@ -303,6 +303,13 @@ struct Mockup: Identifiable {
 
     static let approval = [
         Mockup(id: "05-approval", path: [flaky]),
+        Mockup(id: "05-approval-composing", path: [flaky], seed: Seed(draft: "Try the reconnect test", focusComposer: true)),
+        Mockup(id: "05-approval-literal", path: [flaky]) { store in
+            var input = Fixtures.approval
+            input.title = "Run `echo '[docs](https://example.org)'`?"
+            input.description = "**Review** [target](https://example.org)"
+            store.timelines[Fixtures.flaky]?.inputs = [input]
+        },
         Mockup(id: "05-approval-deny-reason", path: [flaky], seed: Seed(cards: [Fixtures.approval: denyReason])),
         Mockup(id: "05-approval-failed", path: [flaky], seed: Seed(cards: [
             Fixtures.approval: CardState(problem: "devbox isn't connected"),

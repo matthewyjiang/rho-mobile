@@ -52,6 +52,15 @@ final class SessionUITests: XCTestCase {
             if anchor.frame.minY <= y { break }
         }
         eventually("one history page requested") { fake.historyWaiting() }
+        let jump = app.buttons["Jump to latest"]
+        XCTAssertTrue(jump.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        jump.tap()
+        XCTAssertTrue(question(59).wait(for: \.isHittable, toEqual: true, timeout: wait))
+        while !anchor.isHittable {
+            let y = anchor.frame.minY
+            app.scrollViews.firstMatch.swipeDown(velocity: .fast)
+            if anchor.frame.minY <= y { break }
+        }
         XCTAssertTrue(anchor.isHittable)
         let y = anchor.frame.minY
         fake.releaseHistory()
@@ -204,6 +213,15 @@ final class SessionUITests: XCTestCase {
         waitUntilVisible(target)
         XCTAssertTrue(field.hasKeyboardFocus && keyboard.frame.intersects(app.frame))
         XCTAssertLessThanOrEqual(bar.frame.maxY, keyboard.frame.minY)
+        let jump = app.buttons["Jump to latest"]
+        if afterScrollingBack {
+            XCTAssertTrue(jump.wait(for: \.isHittable, toEqual: true, timeout: wait))
+            XCTAssertLessThanOrEqual(jump.frame.maxY, bar.frame.minY)
+            jump.tap()
+            waitUntilVisible(last)
+            XCTAssertTrue(field.hasKeyboardFocus)
+        }
+        XCTAssertTrue(jump.waitForNonExistence(timeout: wait))
     }
 
     func testLongSenderMessageFoldsAboveItsAttachments() {
