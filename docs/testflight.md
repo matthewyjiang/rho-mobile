@@ -105,7 +105,7 @@ If verification fails or is uncertain, keep the freeze and stop uploads. On succ
 
 ## Stop uploads
 
-Unset `IOS_SIGNING_ENABLED`, stop pending runs, and disable access to the environment. Check App Store Connect before you retry an interrupted delivery. Restore only a reviewed protected workflow, never broad secrets or unchecked uploads.
+Unset `IOS_SIGNING_ENABLED`, stop pending runs, and disable access to the environment. Cancel or drain active runs, then check existing builds in App Store Connect before retrying an interrupted delivery. Restore only a reviewed protected workflow, never broad secrets or unchecked uploads.
 
 ## How a build is signed
 
