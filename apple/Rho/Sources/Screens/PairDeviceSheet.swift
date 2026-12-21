@@ -101,7 +101,7 @@ struct PairDeviceSheet: View {
                 // The code is a secret until redeemed: keep it off other
                 // devices, and gone once it expires.
                 UIPasteboard.general.setItems(
-                    [[UTType.plainText.identifier: code.pairing]],
+                    [[UTType.utf8PlainText.identifier: code.pairing]],
                     options: [
                         .localOnly: true,
                         .expirationDate: Date(timeIntervalSince1970: TimeInterval(code.expiresAt)),

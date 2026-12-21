@@ -48,6 +48,7 @@ final class DevicesUITests: XCTestCase {
         // Verify Copy through the app's Paste control, after the code has been spent.
         let sheet = launch(forgetting: false, mockup: "01-pair-empty")
         let paste = sheet.buttons["Paste"]
+        XCTAssertTrue(paste.wait(for: \.isEnabled, toEqual: true, timeout: wait))
         XCTAssertTrue(paste.wait(for: \.isHittable, toEqual: true, timeout: wait))
         paste.tap()
         let field = sheet.textFields["Pairing code"]
