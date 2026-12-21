@@ -25,3 +25,5 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 probe.py
+      - if: always()
+        run: python3 isolation.py
