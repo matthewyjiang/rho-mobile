@@ -117,7 +117,7 @@ struct TranscriptView: View {
                 VStack(alignment: .trailing, spacing: layout[Space.compact]) {
                     PictureTiles(images: images, label: "Attached image", alignment: .trailing)
                     if !text.isEmpty {
-                        Markdown(text: text, entry: entry)
+                        Markdown(text: text, entry: entry, isPrompt: true)
                             .font(.subheadline)
                             .padding(.horizontal, layout[TranscriptLayout.promptHorizontalInset])
                             .padding(.vertical, layout[TranscriptLayout.promptVerticalInset])
