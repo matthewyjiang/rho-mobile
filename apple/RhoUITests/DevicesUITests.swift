@@ -27,8 +27,10 @@ final class DevicesUITests: XCTestCase {
         let string = app.staticTexts["Pairing string"]
         XCTAssertTrue(string.waitForExistence(timeout: wait), "a pairing string: \(app.debugDescription)")
         XCTAssertTrue(app.images["QR code"].exists, "and its QR code")
+        // XCTest can return from tap after the temporary “Copied” label is gone.
+        let before = UIPasteboard.general.changeCount
         app.buttons["Copy"].tap()
-        XCTAssertTrue(app.buttons["Copied"].waitForExistence(timeout: wait))
+        eventually("Copy wrote to the pasteboard") { UIPasteboard.general.changeCount != before }
         XCTAssertTrue(app.buttons["Copy"].waitForExistence(timeout: wait))
         let pairing = string.label
         XCTAssertTrue(pairing.hasPrefix("rho_pair_2_"), "a one-time code's string")
