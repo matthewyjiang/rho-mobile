@@ -1,0 +1,8 @@
+    ✔ testReviewRequestKeepsTheUnsentDraft (22.620 seconds)
+    ✔ testAPromptStreamsItsReplyWithItsToolCallFolded (38.850 seconds)
+    ✔ testComposerFocusKeepsTheLatestParagraphAboveTheKeyboard (16.613 seconds)
+    ✔ testComposerFocusKeepsTheParagraphBeingRead (23.474 seconds)
+    ✔ testHistoryJoinsARealPageAtTheReadingPosition (49.653 seconds)
+    ✔ testLongSenderMessageFoldsAboveItsAttachments (12.086 seconds)
+Executed 6 tests, with 0 failures (0 unexpected) in 163.295 (163.301) seconds
+Executed 6 tests, with 0 failures (0 unexpected) in 163.295 (163.302) seconds
