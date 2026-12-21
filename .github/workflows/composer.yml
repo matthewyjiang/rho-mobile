@@ -1,0 +1,163 @@
+name: Transcript and keyboard integration
+on:
+  push:
+    branches: [evidence/composer-20f0c08f-transcript]
+permissions:
+  contents: read
+jobs:
+  capture:
+    if: github.repository == 'matthewyjiang/rho-mobile' && github.actor == github.repository_owner && github.event.created && github.run_attempt == 1
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      CARGO_BUILD_JOBS: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 20f0c08fd791dfad995d52e776aa8d6d6b970ae3
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
+        with:
+          install_args: rust
+          cache: false
+      - run: |
+          [[ $(git rev-parse HEAD) == 20f0c08fd791dfad995d52e776aa8d6d6b970ae3 ]]
+          scripts/build-xcframework.sh --test-support
+      - name: Combine pinned sources in this checkout only
+        run: |
+          base=d8d233d8b33444dc8dd0a3adaef8e561050246a6
+          sessions=2f7e51878841361d771448e9d1906370eb8fedea
+          [[ $(git merge-base HEAD "$sessions") == "$base" ]]
+          git diff "$base" "$sessions" -- apple | git apply --check
+          git diff "$base" "$sessions" -- apple | git apply
+          git diff --stat
+          device=$(xcrun simctl create Transcript 'iPhone 17' com.apple.CoreSimulator.SimRuntime.iOS-26-5)
+          echo "device=$device" >> "$GITHUB_ENV"
+          echo "derived=$RUNNER_TEMP/DD" >> "$GITHUB_ENV"
+          echo "out=$RUNNER_TEMP/proof" >> "$GITHUB_ENV"
+          mkdir "$RUNNER_TEMP/proof"
+          xcrun simctl bootstatus "$device" -b
+      - name: Build and run the uninstrumented integration
+        run: |
+          xcodebuild build-for-testing -jobs 8 ARCHS=arm64 -project apple/Rho.xcodeproj -scheme Rho -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$derived" -onlyUsePackageVersionsFromResolvedFile | xcbeautify
+          app=$derived/Build/Products/Debug-iphonesimulator/rho.app
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+          echo "bundle=$bundle" >> "$GITHUB_ENV"
+          xcrun simctl install "$device" "$app"
+          xcrun simctl launch "$device" "$bundle"
+          xcrun simctl spawn "$device" defaults write "$bundle.uitests.xctrunner" XCUIApplicationStateTimeout -float 180
+          xcodebuild test-without-building -jobs 8 -project apple/Rho.xcodeproj -scheme Rho -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$derived" -parallel-testing-enabled NO -test-timeouts-enabled YES \
+            -only-testing:RhoUITests/SessionUITests/testHistoryJoinsARealPageAtTheReadingPosition \
+            -only-testing:RhoUITests/SessionUITests/testComposerFocusKeepsTheLatestParagraphAboveTheKeyboard \
+            -only-testing:RhoUITests/SessionUITests/testComposerFocusKeepsTheParagraphBeingRead \
+            -only-testing:RhoUITests/InputUITests/testReviewRequestKeepsTheUnsentDraft \
+            -only-testing:RhoUITests/SessionUITests/testAPromptStreamsItsReplyWithItsToolCallFolded \
+            -only-testing:RhoUITests/SessionUITests/testLongSenderMessageFoldsAboveItsAttachments | xcbeautify | tee "$RUNNER_TEMP/tests.log"
+          grep -E 'test(HistoryJoins|ComposerFocus|ReviewRequest|APromptStreams|LongSender)|Executed 6 tests' "$RUNNER_TEMP/tests.log" > "$out/tests.txt"
+          grep 'Executed 6 tests, with 0 failures' "$out/tests.txt"
+      - name: In-memory timeline to scroll geometry
+        if: always() && !cancelled() && env.bundle
+        run: |
+          file=apple/Rho/Sources/Screens/SessionView.swift
+          sed -i '' '/\.scrollPosition(\$position)/a\
+                  .task { if ProcessInfo.processInfo.arguments.contains("-probe") { await probe() } }
+          ' "$file"
+          cat >> "$file" <<'SWIFT'
+          #if DEBUG
+          extension SessionView {
+              @MainActor private func probe() async {
+                  func scrollers(_ v: UIView) -> [UIScrollView] {
+                      let nested = v.subviews.flatMap { scrollers($0) }
+                      if let s = v as? UIScrollView, !(s is UITextView) { return [s] + nested }
+                      return nested
+                  }
+                  let file = URL.documentsDirectory.appending(path: "trace")
+                  var lines = "trial phase checkpoint_ms settled_y height bottom_gap\n"
+                  func record(_ line: String) {
+                      lines += line + "\n"
+                      try? lines.write(to: file, atomically: true, encoding: .utf8)
+                  }
+                  try? await Task.sleep(for: .seconds(2))
+                  let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
+                  guard let s = windows.flatMap({ scrollers($0) }).max(by: { $0.contentSize.height < $1.contentSize.height }) else { record("missing"); return }
+                  let prompt = (1...120).map { i in """
+                      ## Phase \(i) — latency 🔎
+                      Review the following table and explain how to reproduce the results in the app. café → 東京.
+                      | widget | before | after |
+                      |---|---:|---:|
+                      | Selection | 125 ms | 12 ms |
+                      ```swift
+                      let values = (1...100).map { $0 * 2 }
+                      ```
+                      """ }.joined(separator: "\n\n")
+                  record("bytes \(prompt.utf8.count) size \(s.traitCollection.preferredContentSizeCategory.rawValue) class \(type(of:s))")
+                  for trial in 1...3 {
+                      func measure(_ name: String, _ change: () -> Void) async {
+                          let start = CACurrentMediaTime()
+                          change()
+                          try? await Task.sleep(for: .milliseconds(20))
+                          s.window?.layoutIfNeeded()
+                          let ms = Int((CACurrentMediaTime() - start) * 1000)
+                          try? await Task.sleep(for: .milliseconds(400))
+                          let y = s.contentOffset.y + s.adjustedContentInset.top
+                          let gap = s.contentSize.height + s.adjustedContentInset.bottom - s.bounds.height - s.contentOffset.y
+                          record("\(trial) \(name) \(ms) \(Int(y)) \(Int(s.contentSize.height)) \(Int(gap.rounded()))")
+                      }
+                      atBottom = true
+                      await measure("detach") { store.timelines[key] = nil }
+                      let rows = (1...60).flatMap { i in [Fixtures.user("Check run \(i), trial \(trial)."), Fixtures.agent("Run \(i) passed. The tie at the cut-off keeps the first word in alphabetical order.\n\n**Result**: tested `tally --top 5` for the sample.")] }
+                      let opened = Fixtures.timeline(rows, state: .idle)
+                      await measure("open120") { store.timelines[key] = opened }
+                      atBottom = false
+                      let middle = s.contentSize.height / 2
+                      await measure("scrollMiddle") { position.scrollTo(y: middle) }
+                      await measure("scrollEarlier") { position.scrollTo(y: middle - 500) }
+                      atBottom = true
+                      await measure("bottom") { position.scrollTo(edge: .bottom) }
+                      let sent = rows + [Fixtures.user(prompt)]
+                      let showing = Fixtures.timeline(sent, state: .running, since: 1)
+                      await measure("postSend") { store.timelines[key] = showing }
+                      var reply = ""
+                      for n in 1...6 {
+                          if n == 4 {
+                              atBottom = false
+                              await measure("read") { position.scrollTo(y: middle) }
+                          }
+                          reply += "**Part \(n)** — passed for `tally`. The resulting words appear in alphabetical order, including the tie at the cut-off.\n\n"
+                          let next = Fixtures.timeline(sent + [Fixtures.agent(reply)], state: .running, since: 1)
+                          await measure("stream\(n)") { store.timelines[key] = next }
+                      }
+                      atBottom = true
+                      await measure("latest") { position.scrollTo(edge: .bottom) }
+                  }
+                  record("done")
+              }
+          }
+          #endif
+          SWIFT
+          xcodebuild build -jobs 8 ARCHS=arm64 -project apple/Rho.xcodeproj -scheme Rho -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$derived" -onlyUsePackageVersionsFromResolvedFile | xcbeautify
+          xcrun simctl install "$device" "$derived/Build/Products/Debug-iphonesimulator/rho.app"
+          for size in large accessibility-large; do
+            xcrun simctl ui "$device" content_size "$size"
+            data=$(xcrun simctl get_app_container "$device" "$bundle" data)
+            trace=$data/Documents/trace
+            : > "$trace"
+            xcrun simctl launch --terminate-running-process "$device" "$bundle" -mockup 04-session-long -probe
+            sleep 65
+            if ! grep -q done "$trace"; then sleep 80; fi
+            cp "$trace" "$out/$size.txt"
+            cat "$trace"
+            xcrun simctl io "$device" screenshot "$out/$size.png"
+          done
+          grep -q done "$out/large.txt" && grep -q done "$out/accessibility-large.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: transcript-20f0c08fd791dfad995d52e776aa8d6d6b970ae3
+          path: ${{ runner.temp }}/proof
+          retention-days: 3
