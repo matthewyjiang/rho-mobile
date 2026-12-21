@@ -102,6 +102,9 @@ final class AttachmentUITests: XCTestCase {
     }
 
     func testPastedAttachmentsCanBeRemovedAndSent() {
+        // On iOS 27 CI, pairing and opening took 152 s and Send came at
+        // 178 s. Leave a minute for the message, tile and image checks.
+        executionTimeAllowance = 240
         withFakeMachine { fake in
             let app = follow(fake)
             let image = pastedImage()
