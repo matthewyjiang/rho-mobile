@@ -42,20 +42,37 @@ extension Fixtures {
         home: home
     )
 
+    static let homeFolder = Folders(path: home, project: Project(path: home, name: "matt", git: false, used: nil), subfolders: [
+        Subfolder(name: "Documents", path: "\(home)/Documents", git: false),
+        Subfolder(name: "dotfiles", path: "\(home)/dotfiles", git: true),
+        Subfolder(name: "Downloads", path: "\(home)/Downloads", git: false),
+        Subfolder(name: "Projects", path: "\(home)/Projects", git: false),
+        Subfolder(name: "src", path: "\(home)/src", git: false),
+    ])
+
+    static let website = project("website", ago: nil)
+
     /// The machine's folders by path, "" for its home.
     static let folders: [String: Folders] = [
-        "": Folders(path: home, project: Project(path: home, name: "matt", git: false, used: nil), subfolders: [
-            Subfolder(name: "Documents", path: "\(home)/Documents", git: false),
-            Subfolder(name: "dotfiles", path: "\(home)/dotfiles", git: true),
-            Subfolder(name: "Downloads", path: "\(home)/Downloads", git: false),
-            Subfolder(name: "Projects", path: "\(home)/Projects", git: false),
-            Subfolder(name: "src", path: "\(home)/src", git: false),
+        "/": Folders(path: "/", project: Project(path: "/", name: "/", git: false, used: nil), subfolders: [
+            Subfolder(name: "Users", path: "/Users", git: false),
+            Subfolder(name: "Volumes", path: "/Volumes", git: false),
         ]),
+        "/Users": Folders(path: "/Users", project: Project(path: "/Users", name: "Users", git: false, used: nil), subfolders: [
+            Subfolder(name: "matt", path: home, git: false),
+        ]),
+        "/Volumes": Folders(path: "/Volumes", project: Project(path: "/Volumes", name: "Volumes", git: false, used: nil), subfolders: []),
+        "": homeFolder,
+        home: homeFolder,
+        website.path: Folders(path: website.path, project: website, subfolders: [
+            Subfolder(name: "assets", path: "\(website.path)/assets", git: false),
+        ]),
+        "\(website.path)/assets": Folders(path: "\(website.path)/assets", project: website, subfolders: []),
         "\(home)/Projects": Folders(path: "\(home)/Projects", project: Project(path: "\(home)/Projects", name: "Projects", git: false, used: nil), subfolders: [
             Subfolder(name: "rho", path: "\(home)/Projects/rho", git: true),
             Subfolder(name: "rho-mobile", path: "\(home)/Projects/rho-mobile", git: true),
             Subfolder(name: "rho-ui", path: "\(home)/Projects/rho-ui", git: true),
-            Subfolder(name: "website", path: "\(home)/Projects/website", git: true),
+            Subfolder(name: "website", path: website.path, git: true),
         ]),
     ]
 }

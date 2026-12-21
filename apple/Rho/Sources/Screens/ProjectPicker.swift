@@ -28,6 +28,13 @@ struct ProjectsView: View {
     var body: some View {
         let shown = projects.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
         List {
+            if home != nil, query.isEmpty {
+                Section {
+                    NavigationLink(value: StartPage.folder(nil)) {
+                        Label("Browse", systemImage: "folder")
+                    }
+                }
+            }
             let recent = shown.filter { $0.used != nil }
             let others = shown.filter { $0.used == nil }
             if !recent.isEmpty {
@@ -36,15 +43,9 @@ struct ProjectsView: View {
             if !others.isEmpty {
                 Section("Projects") { ForEach(others, id: \.path, content: row) }
             }
-            if home != nil, query.isEmpty {
-                Section {
-                    NavigationLink(value: StartPage.folder(nil)) {
-                        Label("Browse", systemImage: "folder")
-                    }
-                }
-            }
         }
-        .searchable(text: $query)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always))
+        .navigationBarTitleDisplayMode(.inline)
         .overlay {
             if shown.isEmpty, !query.isEmpty { ContentUnavailableView.search(text: query) }
         }
@@ -88,7 +89,9 @@ struct ProjectsView: View {
                     .accessibilityHidden(true)
             }
             .frame(minHeight: Control.hitArea.points)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .accessibilityAddTraits(checked ? .isSelected : [])
     }
 }
@@ -104,51 +107,65 @@ struct FolderView: View {
     let kind: Kind
     let choose: (Project) -> Void
     @Environment(Store.self) private var store
+    @State private var destination: String?
     @State private var folders: Folders?
     @State private var problem: String?
+
+    private var currentPath: String? { folders?.path ?? destination ?? path ?? home }
 
     var body: some View {
         List {
             if let problem {
                 ProblemLabel(problem)
             }
-            // Up from the folder, as rho-ui's `..`: a project may be
-            // outside the home.
-            if let at = folders?.path, at != "/" {
+            if folders != nil || problem != nil, let at = currentPath, at != "/" {
                 let parent = (at as NSString).deletingLastPathComponent
-                NavigationLink(value: StartPage.folder(parent)) {
+                Button { open(parent) } label: {
                     Label(shortPath(parent, home: home), systemImage: "arrow.turn.left.up")
                 }
             }
             ForEach(folders?.subfolders ?? [], id: \.path) { folder in
-                NavigationLink(value: StartPage.folder(folder.path)) {
+                Button { open(folder.path) } label: {
                     Label(folder.name, systemImage: folder.git ? "arrow.triangle.branch" : "folder")
+                        .foregroundStyle(Color.primary)
                 }
             }
         }
+        .id(destination)
         .overlay {
             if folders == nil, problem == nil { ProgressView() }
         }
         .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button(kind == .lead ? "Add" : "Choose", systemImage: "checkmark") {
+                Button(kind == .lead ? "Add" : "Choose") {
                     if let folders { choose(folders.project) }
                 }
                 .disabled(folders == nil)
             }
         }
-        .task {
+        .task(id: destination) {
             do {
-                folders = try await store.folders(on: machine, at: path)
+                let read = try await store.folders(on: machine, at: destination ?? path)
+                guard !Task.isCancelled else { return }
+                folders = read
             } catch {
+                guard !Task.isCancelled else { return }
                 problem = store.words(of: error)
             }
         }
     }
 
+    private func open(_ path: String) {
+        guard path != destination else { return }
+        folders = nil
+        problem = nil
+        destination = path
+    }
+
     private var title: String {
-        guard let path = folders?.path ?? path else { return "~" }
+        guard let path = currentPath else { return "~" }
         return path == home ? "~" : (path as NSString).lastPathComponent
     }
 }
