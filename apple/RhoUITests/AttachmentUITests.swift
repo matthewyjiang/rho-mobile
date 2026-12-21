@@ -22,7 +22,7 @@ final class AttachmentUITests: XCTestCase {
             withFakeMachine { fake in
                 let app = follow(fake, textSize: size)
                 let bar = composerBar(app)
-                let field = app.textFields["Composer"]
+                let field = app.textViews["Composer"]
                 XCTAssertTrue(field.waitForExistence(timeout: wait))
                 XCTAssertEqual(field.label, "Ask Rho to do something")
                 assertConcentric(bar.buttons["Send"], in: bar, "\(size): empty Send")
@@ -54,6 +54,16 @@ final class AttachmentUITests: XCTestCase {
 
                 let remove = app.buttons["Remove Pasted image"]
                 XCTAssertTrue(remove.isHittable, "\(size): the remove control is reachable while editing")
+                let preview = app.buttons["Preview Pasted image"]
+                XCTAssertTrue(preview.waitForExistence(timeout: wait))
+                XCTAssertFalse(preview.frame.intersects(remove.frame))
+                preview.tap()
+                let picture = app.descendants(matching: .any)["Full screen picture"]
+                XCTAssertTrue(picture.waitForExistence(timeout: wait))
+                keep(app, "pending-image-\(size.rawValue)")
+                app.buttons["Close"].tap()
+                XCTAssertTrue(picture.waitForNonExistence(timeout: wait))
+                XCTAssertEqual(field.value as? String, "x")
                 remove.tap()
                 XCTAssertTrue(remove.waitForNonExistence(timeout: wait), "\(size): the attachment is removed")
                 assertConcentric(attach, in: bar, "\(size): Attach after removal", edge: .leading)

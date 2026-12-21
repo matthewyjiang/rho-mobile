@@ -190,6 +190,10 @@ enum Pill {
 /// token model: the button's circle sits `cornerInset` from the field's
 /// rounded end, so the circle and the field end are concentric.
 enum ComposerLayout {
+    /// Match the scrolling text view’s default line fragment padding and
+    /// vertical text container inset in the sizing text and placeholder.
+    static let linePadding = LayoutLength(5, scalesWithText: false)
+    static let textInset = LayoutLength(8, scalesWithText: false)
     /// The action's filled circle, scaled relative to `.title` independently
     /// of the composer's body text.
     static let buttonGlyph = LayoutLength(30)
@@ -201,8 +205,8 @@ enum ComposerLayout {
     /// The composer's end corner as a share of its end square: half makes
     /// the end a semicircle concentric with the circular button inside it.
     static let endCornerRatio: CGFloat = 0.5
-    /// Physical minimum for a thumbnail or file chip. Chips grow with the
-    /// end controls and can expand to fit their text and touch targets.
+    /// Physical minimum for a thumbnail. Pictures grow with the
+    /// end controls; file chips fit their text and remove target.
     static let attachmentHeight = LayoutLength(64, scalesWithText: false)
     /// A file attachment chip's widest width: enough for its icon and a
     /// useful part of the file's name before the row scrolls sideways.
