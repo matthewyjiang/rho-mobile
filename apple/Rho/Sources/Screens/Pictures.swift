@@ -495,8 +495,26 @@ struct PictureProblem: View {
 /// to pan, Close to go back. It shows the transcript's decode at once, and
 /// the larger one once it is in.
 struct PictureViewer: View {
-    let viewing: Viewing
-    let pictures: Pictures
+    private let name: String
+    private let initial: CGImage?
+    private let load: @MainActor () async -> CGImage?
+
+    init(viewing: Viewing, pictures: Pictures) {
+        name = viewing.name
+        initial = pictures.cached(viewing.key)?.image
+        load = { await pictures.full(viewing.key) }
+    }
+
+    init(name: String, preview: CGImage, data: Data) {
+        self.name = name
+        initial = preview
+        load = {
+            await Task.detached(priority: .userInitiated) {
+                Pictures.decode(data, fitting: Pictures.fullPixels)?.image
+            }.value
+        }
+    }
+
     @Environment(\.dismiss) private var dismiss
     @State private var full: CGImage?
 
@@ -504,18 +522,18 @@ struct PictureViewer: View {
         NavigationStack {
             ZStack {
                 Color.black.ignoresSafeArea()
-                if let image = full ?? pictures.cached(viewing.key)?.image {
+                if let image = full ?? initial {
                     ZoomableImage(image: image)
                         .ignoresSafeArea()
                         .accessibilityElement()
-                        .accessibilityLabel(viewing.name)
+                        .accessibilityLabel(name)
                         .accessibilityAddTraits(.isImage)
                         .accessibilityIdentifier("Full screen picture")
                 } else {
                     ProgressView()
                 }
             }
-            .navigationTitle(viewing.name)
+            .navigationTitle(name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
@@ -525,7 +543,7 @@ struct PictureViewer: View {
             }
         }
         .environment(\.colorScheme, .dark)
-        .task { full = await pictures.full(viewing.key) }
+        .task { full = await load() }
     }
 }
 

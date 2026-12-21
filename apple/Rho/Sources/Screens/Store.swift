@@ -312,12 +312,6 @@ final class Store {
         client?.attachmentsRefused(machine: key.machine, session: key.id)
     }
 
-    /// How many sessions need you, leaving out `except`: what the back
-    /// button counts.
-    func needsYou(except: SessionKey? = nil) -> Int {
-        list.rows.count { $0.status?.kind == .needsYou && $0.key != except }
-    }
-
     /// The time now, as the screens show it.
     var now: Date { clock ?? .now }
 

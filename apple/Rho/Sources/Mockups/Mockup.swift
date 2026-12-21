@@ -208,6 +208,7 @@ struct Mockup: Identifiable {
         Mockup(id: "04-session-keyboard", path: [tally], seed: Seed(draft: jsonFlag, focusComposer: true), change: done),
         // Long enough to cross the navigation bar: at its newest rows,
         // scrolled up, and each with the keyboard up.
+        Mockup(id: "04-session-paste", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.tallyPaste },
         Mockup(id: "04-session-long", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.tallyLong },
         Mockup(id: "04-session-long-scrolled", path: [tally], seed: Seed(transcriptY: 420)) {
             $0.timelines[Fixtures.tally] = Fixtures.tallyLong
@@ -303,6 +304,13 @@ struct Mockup: Identifiable {
 
     static let approval = [
         Mockup(id: "05-approval", path: [flaky]),
+        Mockup(id: "05-approval-composing", path: [flaky], seed: Seed(draft: "Try the reconnect test", focusComposer: true)),
+        Mockup(id: "05-approval-literal", path: [flaky]) { store in
+            var input = Fixtures.approval
+            input.title = "Run `echo '[docs](https://example.org)'`?"
+            input.description = "**Review** [target](https://example.org)"
+            store.timelines[Fixtures.flaky]?.inputs = [input]
+        },
         Mockup(id: "05-approval-deny-reason", path: [flaky], seed: Seed(cards: [Fixtures.approval: denyReason])),
         Mockup(id: "05-approval-failed", path: [flaky], seed: Seed(cards: [
             Fixtures.approval: CardState(problem: "devbox isn't connected"),
@@ -439,7 +447,7 @@ extension Mockup {
         })),
         Mockup(id: "11-new-session-projects", seed: starting(with(newSession) { $0.pages = [.projects] })),
         Mockup(id: "11-new-session-browse", seed: starting(with(newSession) {
-            $0.pages = [.projects, .folder(nil), .folder("\(Fixtures.home)/Projects")]
+            $0.pages = [.projects, .folder("\(Fixtures.home)/Projects")]
         })),
         Mockup(id: "11-new-session-starting", seed: starting(with(newSession) {
             $0.prompt = fixFlake
