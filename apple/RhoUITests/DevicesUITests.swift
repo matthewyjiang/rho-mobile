@@ -27,10 +27,7 @@ final class DevicesUITests: XCTestCase {
         let string = app.staticTexts["Pairing string"]
         XCTAssertTrue(string.waitForExistence(timeout: wait), "a pairing string: \(app.debugDescription)")
         XCTAssertTrue(app.images["QR code"].exists, "and its QR code")
-        // XCTest can return from tap after the temporary “Copied” label is gone.
-        let before = UIPasteboard.general.changeCount
         app.buttons["Copy"].tap()
-        eventually("Copy wrote to the pasteboard") { UIPasteboard.general.changeCount != before }
         XCTAssertTrue(app.buttons["Copy"].waitForExistence(timeout: wait))
         let pairing = string.label
         XCTAssertTrue(pairing.hasPrefix("rho_pair_2_"), "a one-time code's string")
@@ -47,6 +44,14 @@ final class DevicesUITests: XCTestCase {
         confirm.tap()
         XCTAssertTrue(row.waitForNonExistence(timeout: wait), "the device is gone: \(app.debugDescription)")
         XCTAssertTrue(app.staticTexts["This device"].exists, "this one stays")
+
+        // Verify Copy through the app's Paste control, after the code has been spent.
+        let sheet = launch(forgetting: false, mockup: "01-pair-empty")
+        let paste = sheet.buttons["Paste"]
+        XCTAssertTrue(paste.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        paste.tap()
+        let field = sheet.textFields["Pairing code"]
+        eventually("Paste supplies the copied pairing string") { field.value as? String == pairing }
     }
 
     /// Revoking this device, confirmed, removes the machine here too.
