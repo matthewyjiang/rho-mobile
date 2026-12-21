@@ -36,9 +36,10 @@ Both must also allow `TEAM_ID.com.matthewyjiang.rho.shared` (a `TEAM_ID.*` Keych
 
 ### Later: before writing any secret
 
-- Confirm enforced, non-bypassable review for all `main` changes, including workflows. `ref_protected` alone isn't proof. Review every workflow that can access `ios-signing`. Require disposable hosted runners (including `altool` with `--api-key`, `--api-issuer` and `--wait` on the Mac) and an existing `ios-signing` environment restricted to the `main` branch only (no tags, PR refs, other branches or per-run approvals).
-- With `IOS_SIGNING_ENABLED` unset, freeze pushes and merges to `main`, dispatches and reruns. Drain pending work. Confirm no legacy `ASC_*` or `DEVELOPMENT_TEAM` secrets remain accessible at repository or organization scope. Never put the new secrets there either.
-- Confirm `TESTFLIGHT_GROUP` is unset at all scopes: existing `testflight/*` tags can trigger external delivery even on push. Keep `testers` off. Check Test Information and the automatic **internal** group in App Store Connect.
+1. Confirm `main` is protected (the workflow requires `ref_protected`) and only the maintainer can write. Restrict `ios-signing` to the **branch** `main` only: no tags, PR refs or other branches. There is no second reviewer or deployment approval. Accept that compromise of the sole writer's GitHub account could ship builds.
+2. With `IOS_SIGNING_ENABLED` unset, freeze pushes and merges to `main`, dispatches and reruns. Drain queued and active runs. Inspect every workflow that can access the environment. Use disposable hosted runners with `altool` supporting `--api-key`, `--api-issuer` and `--wait` on the Mac.
+3. Verify no current workflow reads the old secrets `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` or `DEVELOPMENT_TEAM`. Check secret references, not just shell variable names. Only with explicit owner authorization, remove those four repository secrets before import. Stop if any remain accessible through organization scope. Never store the replacements at either scope.
+4. Confirm `TESTFLIGHT_GROUP` is unset at all scopes: existing `testflight/*` tags can trigger external delivery even on push. Keep `testers` off. Check Test Information and the automatic **internal** group in App Store Connect.
 
 ### Import into `ios-signing` only
 
@@ -98,9 +99,9 @@ Writes aren't atomic. On error, interruption or doubt, keep signing off and the 
 
 ### Verify before any upload
 
-Only with separate authorization, under the freeze, enable `IOS_SIGNING_ENABLED=true` as a repository variable. Allow only a manual TestFlight run on the reviewed `main` SHA with **`upload=false` and `testers=false`**. Upload defaults **on**. This signs and exports; it can update provisioning. Require successful development archive and distribution IPA checks for both targets, development then production APS for the app, and no upload or tester handoff.
+After confirming all eight names, with owner authorization and the freeze still in place, set `IOS_SIGNING_ENABLED=true` as a repository variable. Allow only a manual TestFlight run on the reviewed `main` SHA with **`upload=false` and `testers=false`**. Upload defaults **on**. This signs and exports; it can update provisioning. Require successful development archive and distribution IPA checks for both targets, development then production APS for the app, and no upload or tester handoff.
 
-Until delivery is approved, return to disabled (variable unset) before lifting the freeze. Once enabled for delivery, even a docs merge attempts upload. On trouble, halt new work, contain environment access and check for in-flight runs and existing builds in App Store Connect before retrying. Export alone proves neither upload nor availability.
+If verification fails or is uncertain, keep the freeze and stop uploads. On success, reconfirm internal-only distribution, leave `IOS_SIGNING_ENABLED=true` and lift the freeze. Every subsequent protected `main` push, even a docs merge, attempts an upload. Check processing and internal availability in App Store Connect; export alone proves neither.
 
 ## Stop uploads
 
