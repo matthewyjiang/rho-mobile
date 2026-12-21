@@ -7,13 +7,14 @@ repository.workspace = true
 publish.workspace = true
 rust-version.workspace = true
 
-# The app's Rust core: one `Client` over rho-ui-core, for the iOS app now
-# and the Android app later, bound to Swift through UniFFI.
+# The apps' Rust core: one `Client` over rho-ui-core, bound to Swift and
+# Kotlin through UniFFI.
 [features]
 # Hooks for tests, never in a build the app ships: a bridge target with a
 # quick heartbeat, shorter redial timings, and `FakeMachine`, rho-ui-core's
 # fake daemon behind its fake bridge, for the app's XCTest
-# (`scripts/build-xcframework.sh --test-support`).
+# (`scripts/build-xcframework.sh --test-support`) and instrumented tests
+# (`scripts/build-android.sh --test-support`).
 test-support = ["rho-ui-core/test-support", "dep:tempfile"]
 
 [dependencies]
@@ -31,6 +32,12 @@ tokio = { version = "1.36", features = ["macros", "rt-multi-thread", "sync", "ti
 # daemon makes its home with.
 tempfile = { version = "3", optional = true }
 uniffi.workspace = true
+
+# Hands the app's JVM and Context to the OS certificate check behind
+# `wss://` (`android.rs`): the versions rho-ui-core's TLS builds.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.22", default-features = false }
+rustls-platform-verifier = "0.7"
 
 [dev-dependencies]
 # A `wss://` server with a self-signed certificate (`tests/client.rs`):

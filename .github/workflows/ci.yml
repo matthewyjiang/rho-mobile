@@ -63,6 +63,69 @@ jobs:
       - run: cargo build --locked -p rho-mobile-core --target aarch64-apple-ios
       - run: cargo build --locked -p rho-mobile-core --target aarch64-apple-ios-sim
 
+  # The Android app as an APK to install, on the run's page, and the Kotlin
+  # bindings end to end: the app on an emulator, where the real Client
+  # pairs with rho-ui-core's fake daemon and bridge in the app's process.
+  android:
+    name: Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: rust
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install the NDK scripts/build-android.sh names
+        run: |
+          ndk=$(sed -n 's/^ndk_version=//p' scripts/build-android.sh)
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" > /dev/null
+          bin="$ANDROID_HOME/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "CC_aarch64_linux_android=$bin/aarch64-linux-android31-clang" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$bin/llvm-ar" >> "$GITHUB_ENV"
+      - run: cargo clippy --locked -p rho-mobile-core --target aarch64-linux-android -- -D warnings
+      - name: Build the APK, for phones and emulators
+        run: |
+          scripts/build-android.sh
+          android/gradlew -p android :app:assembleRelease
+          mv android/app/build/outputs/apk/release/app-release.apk rho.apk
+      - name: Keep the APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: rho.apk
+          path: rho.apk
+          archive: false
+      - name: Build the core for the emulator, with the test hooks
+        run: ABIS=x86_64 scripts/build-android.sh --test-support
+      # The runner's user can't open /dev/kvm, which the emulator needs.
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # Gradle downloads the emulator's image, boots it and stops it.
+      - name: Instrumented tests on the emulator
+        run: |
+          android/gradlew -p android :app:emulatorDebugAndroidTest \
+            -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect
+      - name: Keep the test results
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-tests-${{ github.run_attempt }}
+          path: |
+            android/app/build/reports/androidTests
+            android/app/build/outputs/androidTest-results
+          retention-days: 14
+
   # The Swift bindings end to end: the XCFramework with the test hooks, the
   # app's XCTest in the Simulator, where the real Client reaches rho-ui-core's
   # fake daemon and bridge in the test's process, and its UI tests, where

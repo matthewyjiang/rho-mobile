@@ -1,11 +1,12 @@
 # rho-mobile
 
-The iPhone app for [rho](https://github.com/matthewyjiang/rho): follow your rho sessions from your phone, see which need you, read their transcripts as they stream, send prompts with images and files, answer approvals and questions, and start sessions and leads. It reaches each machine through its daemon's WebSocket bridge (`rho daemon serve --http`).
+The iPhone app, and the start of an Android one, for [rho](https://github.com/matthewyjiang/rho): follow your rho sessions from your phone, see which need you, read their transcripts as they stream, send prompts with images and files, answer approvals and questions, and start sessions and leads. It reaches each machine through its daemon's WebSocket bridge (`rho daemon serve --http`).
 
-The app is SwiftUI on a shared Rust core, so an Android app in Jetpack Compose can follow on the same core. It's early: the app pairs with a machine by its pairing string, keeps the token in the Keychain, shows each machine's connection live, lists the sessions across machines, streams a session's transcript, sends prompts and steers with image attachments and text files, stops, answers approvals, plans, questions and secrets, and starts a session or a lead in a project of a machine, as the desktop does.
+The iPhone app is SwiftUI on a shared Rust core. The Android app, to be Jetpack Compose on the same core, has no screens yet. It's early: the app pairs with a machine by its pairing string, keeps the token in the Keychain, shows each machine's connection live, lists the sessions across machines, streams a session's transcript, sends prompts and steers with image attachments and text files, stops, answers approvals, plans, questions and secrets, and starts a session or a lead in a project of a machine, as the desktop does.
 
-- `crates/rho-mobile-core`: the app's Rust core, a `Client` over [rho-ui](https://github.com/matthewyjiang/rho-ui)'s `rho-ui-core`, built with the bridge transport alone, and bound to Swift with [UniFFI](https://mozilla.github.io/uniffi-rs/).
+- `crates/rho-mobile-core`: the app's Rust core, a `Client` over [rho-ui](https://github.com/matthewyjiang/rho-ui)'s `rho-ui-core`, built with the bridge transport alone, and bound to Swift and Kotlin with [UniFFI](https://mozilla.github.io/uniffi-rs/).
 - `apple/RhoMobileCore`: a Swift package around the core's XCFramework and bindings, which `scripts/build-xcframework.sh` writes.
+- `android`: the Android app's Gradle project. `android/core` wraps the core's library and bindings, which `scripts/build-android.sh` writes, and `android/app` is the app.
 - `apple/Rho.xcodeproj`: the app, `rho`, generated from `apple/project.yml` by [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
 ## Development
@@ -41,6 +42,19 @@ The screens are in `apple/Rho/Sources/Screens`. Launched with `-mockup all`, a D
 scripts/shoot-mockups.sh <out dir> [name-prefix ...]
 scripts/contact-sheet.py <sheet.png> <shot.png> ...   # lay shots side by side (Pillow)
 ```
+
+The Android app, with JDK 21 and `ANDROID_HOME` set to an SDK that holds the NDK `scripts/build-android.sh` names:
+
+```bash
+scripts/build-android.sh --test-support                      # the core for debug builds, with the fake machine
+android/gradlew -p android :app:installDebug                 # to a phone or a running emulator
+android/gradlew -p android :app:emulatorDebugAndroidTest     # the tests, on an emulator Gradle downloads
+scripts/build-android.sh                                     # the core for release builds, without the fake
+```
+
+Every CI run keeps the release app as `rho.apk`, on its page under Artifacts. Each is signed with a throwaway key, so uninstall the last one first (`adb uninstall com.matthewyjiang.rho`, then `adb install rho.apk`).
+
+`ABIS=x86_64` or `ABIS=arm64-v8a` before the script builds one ABI alone. The tests run in the app's process with rho-ui-core's fake daemon and bridge: the app pairs by code, connects and lists the sessions, and Android refuses a `wss://` certificate no CA signed. An app calls `RhoCore.initialize` as it starts, as `RhoApplication` does; without it a `wss://` connection crashes.
 
 ## TestFlight
 

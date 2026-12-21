@@ -1921,10 +1921,12 @@ name = "rho-mobile-core"
 version = "0.1.0"
 dependencies = [
  "futures",
+ "jni",
  "rcgen",
  "rho-mobile-core",
  "rho-ui-core",
  "rustls",
+ "rustls-platform-verifier",
  "smol",
  "tempfile",
  "thiserror 2.0.21",
@@ -2842,6 +2844,13 @@ dependencies = [
  "uniffi_core",
  "uniffi_macros",
  "uniffi_pipeline",
+]
+
+[[package]]
+name = "uniffi-bindgen-kotlin"
+version = "0.1.0"
+dependencies = [
+ "uniffi",
 ]
 
 [[package]]

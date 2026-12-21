@@ -7,3 +7,10 @@ xcuserdata/
 # A developer's signing team (apple/Local.xcconfig.example).
 /apple/Local.xcconfig
 __pycache__/
+# Written by scripts/build-android.sh.
+/android/core/src/debug
+/android/core/src/release
+/android/.gradle
+/android/.kotlin
+/android/local.properties
+/android/**/build
