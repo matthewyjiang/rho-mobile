@@ -1,12 +1,12 @@
-# Evidence only. Synthetic certificates and profiles; no secrets, no Apple account.
-name: Synthetic profile selection
+# Evidence only. Synthetic certificates, keys and profiles; no secrets, Apple account or signing workflow.
+name: Mac bootstrap evidence
 on:
   push:
     branches: [evidence/mac-bootstrap-xcode]
 permissions:
   contents: read
 jobs:
-  probe:
+  proof:
     if: >-
       github.repository == 'matthewyjiang/rho-mobile' && github.actor == github.repository_owner &&
       github.run_attempt == 1
@@ -14,16 +14,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-26, xcode: /Applications/Xcode_26.6.app/Contents/Developer }
-          - { runner: xcode-27, xcode: /Applications/Xcode_27.app/Contents/Developer }
+          - { runner: macos-26, xcode: /Applications/Xcode_26.6.app }
+          - { runner: xcode-27, xcode: /Applications/Xcode_27.app }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
-    env:
-      DEVELOPER_DIR: ${{ matrix.xcode }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: python3 probe.py
-      - if: always()
-        run: python3 isolation.py
+      - run: sudo xcode-select -s "${{ matrix.xcode }}"
+      - run: |
+          xcodebuild -version; /usr/bin/openssl version; /usr/bin/python3 --version; which openssl; openssl version
+          git hash-object src/scripts/*.py
+      - name: Real security, codesign and stub builds
+        run: /usr/bin/python3 -B evidence.py
+      - name: Ordinary tests on macOS
+        if: always()
+        run: /usr/bin/python3 -B src/scripts/test_mac_bootstrap.py
