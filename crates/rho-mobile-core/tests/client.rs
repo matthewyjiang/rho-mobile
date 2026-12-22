@@ -1490,6 +1490,44 @@ fn a_handoff_to_another_runtime_names_both_and_the_mode_it_changed() {
     });
 }
 
+/// A session handed off before the app opened it names both sides as the
+/// picker does too, though its handoff comes in the attach's replay.
+#[test]
+fn a_replayed_handoff_names_both_runtimes() {
+    let machine = Machine1::start(Script::default());
+    let id = SessionId::from("s1");
+    block_on(async {
+        let first = Client::new();
+        run_a_turn(&first, &machine, "s1").await;
+        let other = machine.other_client().await;
+        other
+            .set_option(
+                &id,
+                OptionChange::Model(ModelRef::new("claude-code", "sonnet")),
+            )
+            .await
+            .expect("the handoff switches the runtime");
+
+        let client = Client::new();
+        client
+            .connect(&machine.machine(TOKEN))
+            .expect("a valid machine");
+        connected(&client).await;
+        client.attach("devbox", "s1").await.expect("it attaches");
+        let mut shown = None;
+        until(&client, "the picker's names", |event| {
+            rebuild(&mut shown, "s1", event);
+            shown.as_ref()?.0.iter().find_map(|row| match row {
+                TimelineRow::Handoff(handoff) => (handoff.from == Some(fake_model("Rho · Small"))
+                    && handoff.to.name == "Claude Code · Sonnet")
+                    .then_some(()),
+                _ => None,
+            })
+        })
+        .await;
+    });
+}
+
 /// Compacting the context is no handoff: its row counts messages.
 #[test]
 fn a_compaction_shows_as_one() {

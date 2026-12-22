@@ -112,14 +112,13 @@ pub(crate) struct Listed {
 }
 
 impl Listed {
-    /// Reads them from `daemon`. One before rho 3.10 lists no providers,
-    /// which the table names alone.
+    /// Reads them from `daemon`, whole or not at all but for the providers,
+    /// which one before rho 3.10 doesn't list.
     pub(crate) async fn read(daemon: &Daemon) -> Result<Self, ClientError> {
-        let (runtimes, providers) =
-            futures::future::join(start::runtimes(daemon), daemon.providers()).await;
+        let models = daemon.list_models().await?;
         Ok(Self {
-            runtimes: runtimes?,
-            providers: providers.unwrap_or_default(),
+            runtimes: start::runtimes(daemon, &models).await?,
+            providers: daemon.providers().await.unwrap_or_default(),
         })
     }
 }
@@ -135,7 +134,7 @@ pub(crate) struct ModelNames {
     /// The model the session runs on, once it has options.
     current: Option<ModelRef>,
     /// The session's latest handoff, by its entry's index.
-    latest: Option<usize>,
+    pub(crate) latest: Option<usize>,
 }
 
 impl ModelNames {
@@ -159,6 +158,15 @@ impl ModelNames {
         self.current = current.cloned();
         self.latest = latest;
         entries.iter().position(is_handoff)
+    }
+
+    /// `added` entries came before those followed: the handoffs moved by as
+    /// many, and read as before.
+    pub(crate) fn prepended(&mut self, entries: &[Entry], added: usize) {
+        self.latest = match self.latest {
+            Some(latest) => Some(latest + added),
+            None => entries[..added].iter().rposition(is_handoff),
+        };
     }
 
     /// `model`'s label, else its ID. The machine's list comes first: an
@@ -220,7 +228,7 @@ fn logo(mark: Option<Mark>) -> Option<String> {
     mark.map(|mark| mark.name().to_owned())
 }
 
-pub(crate) fn is_handoff(entry: &Entry) -> bool {
+fn is_handoff(entry: &Entry) -> bool {
     matches!(entry, Entry::Handoff(_))
 }
 

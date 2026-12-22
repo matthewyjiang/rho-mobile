@@ -30,7 +30,7 @@ use tokio::{
 
 use crate::{
     event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume},
-    handoff::{is_handoff, Listed},
+    handoff::Listed,
     image::{self, ImageError, ImageRef},
     link::{self, Command},
     lock,
@@ -652,9 +652,7 @@ impl Client {
             // a second attach against the one the session already owns.
             Err(rho_ui_core::HistoryError::Moved) => return Err(ClientError::HistoryMoved),
         };
-        let mut handed_off = false;
         if let Some(added) = open.session.prepend_history(page) {
-            handed_off = open.session.entries()[..added].iter().any(is_handoff);
             let page = open.transcript.prepend(&open.session, added, key);
             open.shown_state = Some(page.state.clone());
             events.send(ClientEvent::TimelinePrepended {
@@ -663,6 +661,7 @@ impl Client {
                 page,
             });
         }
+        let handed_off = open.transcript.handed_off();
         drop(state);
         if handed_off {
             link.read_models(&self.inner);
@@ -2203,12 +2202,16 @@ impl MachineLink {
             open.resume.is_some() && open.attached_on == Some(generation) && open.caught_up();
         note_changes(events, &self.id, session, open);
         let changed = open.caught_up() && open.live_changed();
+        let handed_off = open.transcript.handed_off();
         if fresh {
             state.detached.remove(session);
         }
         drop(state);
         if changed {
             inner.feed(self, session);
+        }
+        if handed_off {
+            self.read_models(inner);
         }
     }
 
@@ -2505,11 +2508,6 @@ impl MachineLink {
             machines.sessions.connected(&machine.id, identity);
             machines.emit_list();
         }
-        // Read before, they may have changed while it was away.
-        let listed = machine.state().listed_on.is_some();
-        if listed {
-            machine.read_models(&inner);
-        }
         let attaches = open.into_iter().map(|(id, cursor, how)| {
             let (inner, machine, daemon) = (&inner, &machine, &daemon);
             let (serial, how) = how;
@@ -2693,7 +2691,7 @@ impl MachineLink {
     }
 
     /// Reads what the machine lists that names a handoff's models, once on
-    /// each connection from the first handoff on: a session's own options
+    /// each connection that shows a handoff: a session's own options
     /// name neither the models of another runtime nor, on an agent's, its
     /// own but by ID.
     /// The rows it names change once it is read; until then, and if it
@@ -2782,16 +2780,11 @@ impl MachineLink {
                         machines.emit_list();
                     }
                 }
-                let mut handed_off = false;
                 self.change_open(inner, session.as_str(), |open| {
                     if let Some(index) = open.session.apply(update) {
                         open.transcript.touch(index);
-                        handed_off = open.session.entries().get(index).is_some_and(is_handoff);
                     }
                 });
-                if handed_off {
-                    self.read_models(inner);
-                }
             }
             DaemonEvent::Detached { session, reason } => match reason {
                 Detached::Behind => {

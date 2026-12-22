@@ -96,6 +96,7 @@ impl Transcript {
         let old_rows = self.timeline.rows().len();
         let old_turns = self.timeline.turns().len();
         let entries = session.entries();
+        self.names.prepended(entries, added);
         self.timeline = Timeline::default();
         let _ = self.timeline.sync(entries);
         let turns = self.timeline.turns().len() - old_turns;
@@ -130,6 +131,11 @@ impl Transcript {
         if let Some(first) = self.names.follow(session, listed) {
             self.touch(first);
         }
+    }
+
+    /// Whether it has a handoff, as last synced.
+    pub(crate) fn handed_off(&self) -> bool {
+        self.names.latest.is_some()
     }
 
     /// The session was attached at `now`, with a turn under way for

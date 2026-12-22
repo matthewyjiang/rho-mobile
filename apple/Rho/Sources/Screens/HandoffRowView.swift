@@ -37,68 +37,53 @@ struct HandoffRowView: View {
     private func moved(_ what: String) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: layout[Space.compact]) {
-                mark
-                Text("\(what) ·")
-                fromModel
-                toModel
+                marked("\(what) ·")
+                models
             }
             VStack(spacing: layout[Space.part]) {
-                HStack(spacing: layout[Space.compact]) {
-                    mark
-                    Text(what)
-                }
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: layout[Space.compact]) {
-                        fromModel
-                        toModel
-                    }
-                    VStack(spacing: layout[Space.part]) {
-                        fromModel
-                        toModel
-                    }
-                }
+                marked(what)
+                lineOrStack { models }
             }
         }
     }
 
-    @ViewBuilder private var fromModel: some View {
-        if let from = row.from { ModelName(model: from) }
-    }
-
-    /// The model it moves to, after an arrow when it moves from another.
-    private var toModel: some View {
-        HStack(spacing: layout[Space.compact]) {
-            if row.from != nil { Text("→") }
+    @ViewBuilder private var models: some View {
+        if let from = row.from {
+            ModelName(model: from)
+            HStack(spacing: layout[Space.compact]) {
+                Text("→")
+                ModelName(model: row.to)
+            }
+        } else {
             ModelName(model: row.to)
         }
     }
 
     @ViewBuilder private func failed(_ reason: String, kept: HandoffModel) -> some View {
-        let name = HandoffModel(name: "\(row.to.name):", logo: row.to.logo)
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: layout[Space.compact]) {
-                mark
-                Text("Couldn't hand off to")
-                ModelName(model: name)
-            }
-            VStack(spacing: layout[Space.part]) {
-                HStack(spacing: layout[Space.compact]) {
-                    mark
-                    Text("Couldn't hand off to")
-                }
-                ModelName(model: name)
-            }
+        lineOrStack {
+            marked("Couldn't hand off to")
+            ModelName(model: row.to, suffix: ":")
         }
         Text(reason)
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: layout[Space.compact]) {
-                Text("Still on")
-                ModelName(model: kept)
-            }
-            VStack(spacing: layout[Space.part]) {
-                Text("Still on")
-                ModelName(model: kept)
-            }
+        lineOrStack {
+            Text("Still on")
+            ModelName(model: kept)
+        }
+    }
+
+    /// `parts` on one line where they fit, else over each other.
+    private func lineOrStack(@ViewBuilder _ parts: () -> some View) -> some View {
+        let parts = parts()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: layout[Space.compact]) { parts }
+            VStack(spacing: layout[Space.part]) { parts }
+        }
+    }
+
+    private func marked(_ text: String) -> some View {
+        HStack(spacing: layout[Space.compact]) {
+            mark
+            Text(text)
         }
     }
 
@@ -114,6 +99,7 @@ struct HandoffRowView: View {
 /// A model's name after its provider's logo.
 private struct ModelName: View {
     let model: HandoffModel
+    var suffix = ""
     @ScaledLayout(relativeTo: .footnote) private var layout
 
     var body: some View {
@@ -122,7 +108,7 @@ private struct ModelName: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: layout[TranscriptLayout.modelLogo], height: layout[TranscriptLayout.modelLogo])
-            Text(model.name)
+            Text(model.name + suffix)
         }
     }
 
