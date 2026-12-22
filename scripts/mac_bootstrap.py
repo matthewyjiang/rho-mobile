@@ -3,7 +3,8 @@
 Creates only what is missing in the Apple team, proves the result with an
 offline Xcode build, then stores eight ios-signing environment secrets. Never
 deletes, revokes, enables signing, or uploads. Rerun it after any failure.
-Output is fixed text plus, for the owner to choose from, API Key IDs.
+Output is fixed text plus API Key IDs to choose from, the first expiry date and,
+if cleanup fails, a temporary folder's path.
 """
 
 import base64
@@ -77,8 +78,10 @@ def tool(reason, *args, **options):
     return result.stdout
 
 
-# Local state: an encrypted signing key, its password in the login keychain,
-# and which Apple request, if any, has an unknown outcome.
+# Local state: an encrypted signing key, its password in the login keychain, and
+# a file of facts a rerun needs. `pending` names an Apple request with an unknown
+# outcome, `known` lists the certificates from before an unfinished Xcode run,
+# `certificate` and `github` say whether those writes ever started.
 
 class State:
     def __init__(self, root):
