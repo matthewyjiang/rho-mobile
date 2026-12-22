@@ -11,97 +11,61 @@ The TestFlight workflow (`.github/workflows/testflight.yml`) builds the app and 
 
 Uploads happen only on the upstream repository, only from `main`, and only while the repository variable `IOS_SIGNING_ENABLED` is `true`. The run number and attempt give the build number, such as `12.1`. The commit subject gives What to Test.
 
-## Set up internal signing on a Mac
+## Set up signing from a Mac
 
-If the workflow is already on `main` but disabled, no setup merge is needed. Freeze `main` and drain runs before import. Keep signing off through import and maintain the freeze through signed export verification without upload.
+One command prepares the Apple team and stores the eight `ios-signing` environment secrets. It leaves signing off and uploads nothing.
 
-### Now: local only
+You need:
 
-Use a private Mac, not an agent or recorded terminal. Keep credentials out of chat, screenshots, command lines, shell history and logs. In Finder, create a private, unsynced `RhoSigning` folder in your home folder, outside any checkout. Use copies, not links. Keep encrypted backups separately.
+- Xcode 26 or later with the iOS platform installed, opened once
+- [GitHub CLI](https://cli.github.com), signed in as the repository owner
+- An App Store Connect **team** API key, still named `AuthKey_<Key ID>.p8`, in Downloads. An Admin key is the safe choice: other roles need extra permissions for certificates, identifiers and profiles, and individual keys can't provision
+- The Issuer ID from Users and Access → Integrations → Team Keys
+- An iPhone [registered](https://developer.apple.com/account/resources/devices/list) with the team
 
-1. **Team key.** Copy the App Store Connect **team** API key there as `team.p8` (not an APNs key). Match its Key ID and Issuer ID in Users and Access → Integrations. Confirm existing cloud signing, upload and tester access, and distribution provisioning for both targets.
-2. **Profile pair.** Use one current, automatically signed Xcode **device development** build from the trusted project. In Products, reveal `rho.app` in Finder and copy it into `RhoSigning`. Not a simulator build or distribution export. The block below takes each `embedded.mobileprovision` from its own bundle, not the newest file in Xcode's cache.
-3. **Identity.** Check the build's CodeSign details for both targets. In Keychain Access → My Certificates, expand the matching valid **Apple Development** certificate (compare fingerprint, not just name). Its private key must appear underneath. Export only that identity with its key as `development.p12` in the same folder. Save a strong, unique, nonempty single-line export password in a password manager.
-
-In Xcode → Signing & Capabilities, inspect the matching managed profiles. Both must be current, include that certificate and a registered device, and allow debugging (`get-task-allow`). Team ID must equal both App ID prefixes. Check these suffixes after `TEAM_ID.`:
-
-| Bundle | App ID and default Keychain group | Additional requirement |
-| --- | --- | --- |
-| Rho | `com.matthewyjiang.rho` | `aps-environment = development` |
-| RhoNotifications | `com.matthewyjiang.rho.notifications` | Same team and identity |
-
-Both must also allow `TEAM_ID.com.matthewyjiang.rho.shared` (a `TEAM_ID.*` Keychain allowance covers both groups). If anything is missing or ambiguous, stop. Obtain a matching device build and exportable identity through the team's normal Xcode provisioning process before continuing.
-
-**Stop here until cutover is authorized.** Nothing needs to go to GitHub yet.
-
-### Later: before writing any secret
-
-1. Confirm `main` is protected (the workflow requires `ref_protected`) and only the maintainer can write. Restrict `ios-signing` to the **branch** `main` only: no tags, PR refs or other branches. There is no second reviewer or deployment approval. Accept that compromise of the sole writer's GitHub account could ship builds.
-2. With `IOS_SIGNING_ENABLED` unset, freeze pushes and merges to `main`, dispatches and reruns. Drain queued and active runs. Inspect every workflow that can access the environment. Use disposable hosted runners with `altool` supporting `--api-key`, `--api-issuer` and `--wait` on the Mac.
-3. Verify no current workflow reads the old secrets `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` or `DEVELOPMENT_TEAM`. Check secret references, not just shell variable names. Only with explicit owner authorization, remove those four repository secrets before import. Stop if any remain accessible through organization scope. Never store the replacements at either scope.
-4. Confirm `TESTFLIGHT_GROUP` is unset at all scopes: existing `testflight/*` tags can trigger external delivery even on push. Keep `testers` off. Check Test Information and the automatic **internal** group in App Store Connect.
-
-### Import into `ios-signing` only
-
-Use a clean local Terminal with tracing and debugging off, Python 3 and trusted GitHub CLI already authenticated to github.com with the intended account. Review the block first. Type each value only at its hidden prompt. Enter `IMPORT` at the final prompt **only** after the checks above; anything else cancels. This checks file presence and [Actions secret size](https://docs.github.com/en/actions/reference/limits), not credential validity.
+Set `sha` to the full reviewed commit, then paste the block into a private Terminal window. It downloads that exact commit before running anything.
 
 ```bash
-python3 -I -W error - <<'PY'
-import base64, getpass, os, subprocess, sys
-from pathlib import Path
-
-root = Path.home() / 'RhoSigning'
-app = root / 'rho.app'
-nse = app / 'PlugIns/RhoNotifications.appex'
-scope = ['-R', 'matthewyjiang/rho-mobile', '--env', 'ios-signing']
-
-def encoded(path):
-    if not path.is_file() or path.is_symlink():
-        sys.exit('Expected a regular file: ' + path.name)
-    return base64.b64encode(path.read_bytes())
-
-try:
-    values = {
-        'IOS_ASC_KEY_P8': encoded(root / 'team.p8'),
-        'IOS_DEVELOPMENT_P12_BASE64': encoded(root / 'development.p12'),
-        'IOS_APP_PROFILE_BASE64': encoded(app / 'embedded.mobileprovision'),
-        'IOS_NSE_PROFILE_BASE64': encoded(nse / 'embedded.mobileprovision'),
-    }
-    for name in ('IOS_ASC_KEY_ID', 'IOS_ASC_ISSUER_ID', 'IOS_DEVELOPMENT_TEAM',
-                 'IOS_DEVELOPMENT_P12_PASSWORD'):
-        values[name] = getpass.getpass(name + ': ').encode()
-    for name, data in values.items():
-        if not data.strip() or len(data) > 48 * 1024:
-            sys.exit(f'{name}: {len(data)} bytes; need nonblank, at most 48 KiB')
-    if getpass.getpass('Overwrite ios-signing? Type IMPORT: ') != 'IMPORT':
-        sys.exit('Cancelled')
-    os.environ.pop('GH_DEBUG', None)
-    os.environ['GH_HOST'] = 'github.com'
-    for name, data in values.items():
-        with subprocess.Popen(['gh', 'secret', 'set', name, *scope], stdin=subprocess.PIPE,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gh:
-            gh.stdin.write(data)
-            gh.stdin.close()
-            if gh.wait():
-                sys.exit('Stopped at ' + name)
-except (Exception, KeyboardInterrupt):
-    sys.exit('Stopped; check local inputs and environment secret names')
-PY
+sha=REVIEWED_40_CHARACTER_COMMIT
+(
+  set -eu
+  cd "$(mktemp -d)"
+  git init -q
+  git fetch -q --depth 1 https://github.com/matthewyjiang/rho-mobile.git "$sha"
+  git checkout -q "$sha"
+  /usr/bin/python3 -I -B scripts/mac_bootstrap.py
+)
 ```
 
-Confirm all eight names above (not values):
+It asks for the Issuer ID, lists the Key IDs it found, and shows its plan. Nothing changes at Apple or GitHub until you type `SETUP`. Then it:
 
-```bash
-gh secret list -R matthewyjiang/rho-mobile --env ios-signing --json name --jq '.[].name'
-```
+1. Registers `com.matthewyjiang.rho` and `com.matthewyjiang.rho.notifications` if missing, and enables push on the app if it's off. Enabling push invalidates the app's older profiles until they are renewed.
+2. Creates an Apple Development certificate from a key made on the Mac, or reuses the one it made before.
+3. Has Xcode create its managed development profiles, using a stub app for each bundle.
+4. Signs both stubs again offline with automatic signing, as the release workflow does, and checks the claims, certificate and device.
+5. Stores the eight secrets, only after every Apple step passes, and checks their names.
 
-Writes aren't atomic. On error, interruption or doubt, keep signing off and the freeze in place. Check access and inputs privately, then repeat the entire import after rechecking protections. Existing names don't prove the values are correct.
+It never deletes, revokes, registers a device or changes a role. Xcode takes the API key's path, Key ID and Issuer ID as arguments, so other processes on the Mac can see those while it runs. They can't see the key or any password.
 
-### Verify before any upload
+### If it stops
 
-After confirming all eight names, with owner authorization and the freeze still in place, set `IOS_SIGNING_ENABLED=true` as a repository variable. Allow only a manual TestFlight run on the reviewed `main` SHA with **`upload=false` and `testers=false`**. Upload defaults **on**. This signs and exports; it can update provisioning. Require successful development archive and distribution IPA checks for both targets, development then production APS for the app, and no upload or tester handoff.
+Rerun the same command. It reuses what exists, and it never repeats an Apple request with an unknown result unless you confirm that nothing was created. If it reports a permission problem, use an Admin team key.
 
-If verification fails or is uncertain, keep the freeze and stop uploads. On success, reconfirm internal-only distribution, leave `IOS_SIGNING_ENABLED=true` and lift the freeze. Every subsequent protected `main` push, even a docs merge, attempts an upload. Check processing and internal availability in App Store Connect; export alone proves neither.
+`~/Library/Application Support/rho-mobile-signing` holds the encrypted signing key, with its password in the login keychain. Keep both: without them the certificate can't be reused.
+
+The certificate and profiles expire after about a year. To renew, turn signing off, rerun, then repeat the export check below.
+
+### Turn signing on
+
+Only the owner can write to `main`, and there is no second approval, so anyone who takes over that GitHub account can ship a build.
+
+1. Freeze pushes, merges, dispatches and reruns on `main`, and drain active runs.
+2. Confirm all eight `IOS_*` names are in the environment, and that no workflow on `main` reads the old repository secrets `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` and `DEVELOPMENT_TEAM`. Then remove those four.
+3. Confirm `TESTFLIGHT_GROUP` is unset, so nothing can reach external testers.
+4. Set the repository variable `IOS_SIGNING_ENABLED` to `true`. Run TestFlight on `main` with `upload` and `testers` both **off**; `upload` defaults to on.
+5. If the run passes, lift the freeze. Every push to `main` then uploads for internal testers. If it fails, unset the variable first.
+
+Setup proves development signing only. The export run in step 4 is the first proof that the key can sign for distribution. Processing and availability to testers show only in App Store Connect.
 
 ## Stop uploads
 
