@@ -105,7 +105,7 @@ pub(super) async fn read(daemon: &Daemon) -> Result<StartChoices, ClientError> {
 /// The runtimes a new session may run on, rho's own first, each with its
 /// models, as rho-ui's model picker offers them; rho's own alone on a
 /// daemon before rho 3.10.
-async fn runtimes(daemon: &Daemon) -> Result<Vec<RuntimeChoice>, ClientError> {
+pub(crate) async fn runtimes(daemon: &Daemon) -> Result<Vec<RuntimeChoice>, ClientError> {
     let Some(listed) = daemon.list_runtimes().await? else {
         return Ok(vec![rho(daemon).await]);
     };

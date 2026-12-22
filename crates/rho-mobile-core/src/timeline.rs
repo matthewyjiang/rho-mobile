@@ -15,12 +15,13 @@ use std::{
 };
 
 use rho_ui_core::{
-    presentation, summary, worst_ending, Entry, Handoff, HandoffState, Lead, Notice, NoticeTone,
-    NotificationSubject, Origin, OutputKind, RetryReason, RhoNotice, Row, SessionId, Step, Summary,
+    presentation, summary, worst_ending, Entry, Lead, Notice, NoticeTone, NotificationSubject,
+    Origin, OutputKind, RetryReason, RhoNotice, Row, SessionId, Step, Summary,
     ToolBody as CardBody, ToolCall, ToolContent, ToolFact, ToolKind, ToolStatus, Urgency,
 };
 
 use crate::{
+    handoff::{HandoffRow, ModelNames},
     image::{self, ImageRef},
     snapshot::InputPrompt,
 };
@@ -218,6 +219,7 @@ pub struct Turn {
     /// None for a turn with no work.
     pub working: Option<RowSpan>,
     /// The rows of `working` that show though it folds, as compactions,
+    /// handoffs,
     /// children's cards and surfaces do: those
     /// `Timeline::folds_in_working` keeps out.
     pub pinned: Vec<u32>,
@@ -292,14 +294,13 @@ pub enum TimelineRow {
         /// The entry it is.
         entry: u32,
         /// Its lines: one per event a card tells of, or its title from a
-        /// rho that doesn't say. None for an entry a replay rewound, or a
-        /// handoff not finished.
+        /// rho that doesn't say. None for an entry a replay rewound.
         lines: Vec<NoticeLine>,
         /// Its body, in Markdown, as a card's report or result.
         detail: Option<String>,
     },
-    /// The model's context was compacted, or handed off:
-    /// what came before reaches the model only as a summary.
+    /// The model's context was compacted: what came before reaches the
+    /// model only as a summary.
     Compaction {
         /// The entry it is.
         entry: u32,
@@ -308,6 +309,8 @@ pub enum TimelineRow {
         /// How many it holds after.
         after: u64,
     },
+    /// The session's context is handed off, was, or couldn't be.
+    Handoff(HandoffRow),
     /// A child a call started, a subagent or a session, shown as its card.
     Child {
         /// The entry it is.
@@ -690,10 +693,17 @@ pub enum RetryReason {
 }
 
 impl TimelineRow {
-    /// `row`, under the rows `above` it, from `entries`.
-    pub(crate) fn of(row: &Row, above: &[Row], entries: &[Entry], base: usize) -> Self {
+    /// `row`, under the rows `above` it, from `entries`, its models named
+    /// by `names`.
+    pub(crate) fn of(
+        row: &Row,
+        above: &[Row],
+        entries: &[Entry],
+        base: usize,
+        names: &ModelNames,
+    ) -> Self {
         match row {
-            Row::Message(ix) => Self::message(*ix, above, entries, base),
+            Row::Message(ix) => Self::message(*ix, above, entries, base, names),
             Row::Work(run) => Self::Work(WorkRow::of(
                 base + run.start,
                 entries.get(run.clone()).unwrap_or_default(),
@@ -703,9 +713,14 @@ impl TimelineRow {
 
     /// The row of message `entry`, entry `ix`. A row built before the
     /// session's entries were rewound, as for a replay, may outlive its
-    /// entry until the replay catches up: it shows as an empty notice, as
-    /// a handoff does until it finishes.
-    fn message(ix: usize, above: &[Row], entries: &[Entry], base: usize) -> Self {
+    /// entry until the replay catches up: it shows as an empty notice.
+    fn message(
+        ix: usize,
+        above: &[Row],
+        entries: &[Entry],
+        base: usize,
+        names: &ModelNames,
+    ) -> Self {
         let at = index(base + ix);
         match entries.get(ix) {
             Some(Entry::User(message)) => Self::User {
@@ -723,19 +738,17 @@ impl TimelineRow {
                 lines: lines(notice),
                 detail: detail(notice).map(str::to_owned),
             },
-            // A finished handoff shows as the compaction it is, and a
-            // running or failed one as nothing yet, as on the desktop.
-            Some(
-                Entry::Compaction(compaction)
-                | Entry::Handoff(Handoff {
-                    state: HandoffState::Done(compaction),
-                    ..
-                }),
-            ) => Self::Compaction {
+            Some(Entry::Compaction(compaction)) => Self::Compaction {
                 entry: at,
                 before: compaction.before.messages,
                 after: compaction.after.messages,
             },
+            Some(Entry::Handoff(handoff)) => Self::Handoff(HandoffRow::of(
+                base + ix,
+                handoff,
+                &entries[ix + 1..],
+                names,
+            )),
             Some(Entry::Child(child)) => Self::Child {
                 entry: at,
                 label: child.label().to_owned(),
@@ -750,7 +763,7 @@ impl TimelineRow {
             Some(step @ (Entry::Thought(_) | Entry::Tool(_))) => {
                 Self::Work(WorkRow::of(base + ix, std::slice::from_ref(step)))
             }
-            Some(Entry::Handoff(_)) | None => Self::Notice {
+            None => Self::Notice {
                 entry: at,
                 lines: Vec::new(),
                 detail: None,

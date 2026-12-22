@@ -30,6 +30,7 @@ use tokio::{
 
 use crate::{
     event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume},
+    handoff::{is_handoff, Listed},
     image::{self, ImageError, ImageRef},
     link::{self, Command},
     lock,
@@ -651,7 +652,9 @@ impl Client {
             // a second attach against the one the session already owns.
             Err(rho_ui_core::HistoryError::Moved) => return Err(ClientError::HistoryMoved),
         };
+        let mut handed_off = false;
         if let Some(added) = open.session.prepend_history(page) {
+            handed_off = open.session.entries()[..added].iter().any(is_handoff);
             let page = open.transcript.prepend(&open.session, added, key);
             open.shown_state = Some(page.state.clone());
             events.send(ClientEvent::TimelinePrepended {
@@ -659,6 +662,10 @@ impl Client {
                 session: session.to_owned(),
                 page,
             });
+        }
+        drop(state);
+        if handed_off {
+            link.read_models(&self.inner);
         }
         Ok(())
     }
@@ -1687,6 +1694,11 @@ struct LinkState {
     daemon: Option<Daemon>,
     sessions: BTreeMap<String, Open>,
     next_follow: u64,
+    /// What the machine lists that names its sessions' handoffs. Empty
+    /// until a session with one is open ([`MachineLink::read_models`]).
+    listed: Arc<Listed>,
+    /// The connection `listed` was last asked on, once it was.
+    listed_on: Option<u64>,
     /// A subscription ended without a recovery action. Its absence is not
     /// permission for a loose write. Only a new replay can lift the block.
     detached: HashSet<String>,
@@ -1713,6 +1725,8 @@ impl LinkState {
             daemon: None,
             sessions: BTreeMap::new(),
             next_follow: 0,
+            listed: Arc::default(),
+            listed_on: None,
             detached: HashSet::new(),
             suspending: false,
             suspend_close_sent: false,
@@ -1763,7 +1777,7 @@ impl LinkState {
             return Ok(None);
         }
         self.next_follow += 1;
-        let open = Open::new(session, role, self.next_follow);
+        let open = Open::new(session, role, self.next_follow, Arc::clone(&self.listed));
         self.sessions.insert(session.to_owned(), open);
         Ok(self.daemon.clone().map(|daemon| {
             (
@@ -2491,6 +2505,11 @@ impl MachineLink {
             machines.sessions.connected(&machine.id, identity);
             machines.emit_list();
         }
+        // Read before, they may have changed while it was away.
+        let listed = machine.state().listed_on.is_some();
+        if listed {
+            machine.read_models(&inner);
+        }
         let attaches = open.into_iter().map(|(id, cursor, how)| {
             let (inner, machine, daemon) = (&inner, &machine, &daemon);
             let (serial, how) = how;
@@ -2673,6 +2692,47 @@ impl MachineLink {
         }
     }
 
+    /// Reads what the machine lists that names a handoff's models, once on
+    /// each connection from the first handoff on: a session's own options
+    /// name neither the models of another runtime nor, on an agent's, its
+    /// own but by ID.
+    /// The rows it names change once it is read; until then, and if it
+    /// can't be, they name models as the session's options do, or by ID.
+    fn read_models(self: &Arc<Self>, inner: &Inner) {
+        let (daemon, generation) = {
+            let mut state = self.state();
+            if state.listed_on == Some(state.generation) {
+                return;
+            }
+            let Some(daemon) = state.daemon.clone() else {
+                return;
+            };
+            state.listed_on = Some(state.generation);
+            (daemon, state.generation)
+        };
+        let link = Arc::clone(self);
+        inner.spawn(async move {
+            let Ok(read) = Listed::read(&daemon).await else {
+                return;
+            };
+            let mut state = link.state();
+            if state.generation != generation {
+                return;
+            }
+            let LinkState {
+                events,
+                sessions,
+                listed,
+                ..
+            } = &mut *state;
+            *listed = Arc::new(read);
+            for (id, open) in sessions.iter_mut() {
+                open.listed = Arc::clone(listed);
+                note_changes(events, &link.id, id, open);
+            }
+        });
+    }
+
     /// Tells the app `session` couldn't attach, while keeping it wanted for
     /// the next connection.
     fn report_detach(&self, attachment: Attachment, session: &str, reason: DetachReason) {
@@ -2722,11 +2782,16 @@ impl MachineLink {
                         machines.emit_list();
                     }
                 }
+                let mut handed_off = false;
                 self.change_open(inner, session.as_str(), |open| {
                     if let Some(index) = open.session.apply(update) {
                         open.transcript.touch(index);
+                        handed_off = open.session.entries().get(index).is_some_and(is_handoff);
                     }
                 });
+                if handed_off {
+                    self.read_models(inner);
+                }
             }
             DaemonEvent::Detached { session, reason } => match reason {
                 Detached::Behind => {
@@ -2802,6 +2867,7 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
         return;
     }
     let now = TurnInstant::now();
+    open.transcript.name_models(&open.session, &open.listed);
     let changed = open.transcript.sync(&mut open.session, now);
     open.waiting_since = match (open.session.waits_on_person(), open.waiting_since) {
         (false, _) => None,
@@ -2902,6 +2968,8 @@ struct Open {
     /// Distinguishes a fresh follow of the same session on the same connection.
     serial: u64,
     session: Session,
+    /// Its machine's [`LinkState::listed`].
+    listed: Arc<Listed>,
     /// Its rows and turns.
     transcript: Transcript,
     loading: Weak<()>,
@@ -2947,9 +3015,10 @@ struct Open {
 }
 
 impl Open {
-    fn new(session: &str, role: Role, serial: u64) -> Self {
+    fn new(session: &str, role: Role, serial: u64, listed: Arc<Listed>) -> Self {
         Self {
             serial,
+            listed,
             role,
             writer: match role {
                 Role::Own => Writer::Person,

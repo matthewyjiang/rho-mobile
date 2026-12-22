@@ -228,6 +228,9 @@ enum TranscriptLayout {
     /// The width a prompt leaves at its leading edge, aligning it with the
     /// person's side of the conversation rather than the agent's column.
     static let promptOuterMargin = LayoutLength(48)
+    /// A provider's logo beside its model's name in a handoff: about the
+    /// height of the footnote text's capitals and descenders together.
+    static let modelLogo = LayoutLength(14)
     /// From a child-session card's edge to its label.
     static let childCardInset = LayoutLength(12)
     /// From a notice detail card's edge to its Markdown horizontally.
