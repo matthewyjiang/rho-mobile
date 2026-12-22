@@ -152,8 +152,8 @@ def gh(args):
 ''' % sys.executable
 
 
-def openssl(*args, data=b''):
-    return subprocess.run([OPENSSL, *map(str, args)], input=data, capture_output=True, check=True).stdout
+def openssl(*args, data=b'', path=OPENSSL):
+    return subprocess.run([path, *map(str, args)], input=data, capture_output=True, check=True).stdout
 
 
 class World:
@@ -532,7 +532,9 @@ class Setup(unittest.TestCase):
         """The certificate inside a stored P12, opened with its stored password."""
         p12 = self.world.root / 'stored.p12'
         p12.write_bytes(base64.b64decode(values['IOS_DEVELOPMENT_P12_BASE64']))
-        pem = openssl('pkcs12', '-in', p12, '-nodes', '-passin', 'pass:' + values['IOS_DEVELOPMENT_P12_PASSWORD'])
+        # macOS's own tool: a Homebrew OpenSSL lacks the older cipher that Apple's importer reads.
+        pem = openssl('pkcs12', '-in', p12, '-nodes', '-passin', 'pass:' + values['IOS_DEVELOPMENT_P12_PASSWORD'],
+                      path='/usr/bin/openssl')
         self.assertIn(b'PRIVATE KEY', pem)
         return openssl('x509', '-outform', 'DER', data=pem)
 
