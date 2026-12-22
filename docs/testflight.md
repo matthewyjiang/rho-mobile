@@ -49,7 +49,7 @@ It never deletes, revokes, registers a device or changes a role. Xcode takes the
 
 ### If it stops
 
-Rerun the same command. It reuses what exists, and it never repeats an Apple request with an unknown result unless you confirm that nothing was created. If it reports a permission problem, use an Admin team key.
+Rerun the same command. It reuses what exists, and it never repeats an Apple request with an unknown result unless you confirm that nothing was created. If it reports a permission problem, use an Admin team key. If Apple refuses a request, the last line gives the step, HTTP status and Apple's error code. It holds no credentials or account details, so you can share it.
 
 `~/Library/Application Support/rho-mobile-signing` holds the encrypted signing key, with its password in the login keychain. Keep both: without them the certificate can't be reused.
 

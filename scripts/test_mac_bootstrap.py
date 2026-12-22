@@ -256,15 +256,25 @@ class World:
         if not self.authorized(request.headers['Authorization'].split()[1]):
             return self.reply(request, 401, b'{"errors": [{"detail": "SENSITIVE"}]}')
         kind = url.path.split('/')[-1]
+        sent = request.rfile.read(int(request.headers.get('Content-Length') or 0))
         if (request.command, kind) in self.deny:
-            return self.reply(request, self.deny[request.command, kind], b'{"errors": [{"detail": "SENSITIVE"}]}')
+            refusal = self.deny[request.command, kind]
+            status, errors = refusal if isinstance(refusal, tuple) else (refusal, [{'detail': 'SENSITIVE'}])
+            body = errors if isinstance(errors, bytes) else json.dumps({'errors': errors}).encode()
+            return self.reply(request, status, body)
+        if kind == 'bundleIdCapabilities' and request.command == 'GET' and url.query:
+            # Apple's spec lists `limit` here, but its live API refuses it.
+            name = url.query.split('=')[0]
+            return self.reply(request, 400, json.dumps({'errors': [{
+                'status': '400', 'code': 'PARAMETER_ERROR.ILLEGAL', 'title': 'SENSITIVE', 'source': {'parameter': name},
+                'detail': f"The parameter '{name}' can not be used with this request"}]}).encode())
         if request.command == 'GET':
             rows = {'apps': [{'bundleId': APP}], 'devices': self.devices, 'bundleIds': self.bundles,
                     'bundleIdCapabilities': self.capabilities, 'certificates': self.certificates}[kind]
             rows = [] if kind in self.hide else rows
             data = [{'id': row.get('id', str(n)), 'attributes': row} for n, row in enumerate(rows)]
             return self.reply(request, 200, json.dumps({'data': data, 'links': {}}).encode())
-        body = json.loads(request.rfile.read(int(request.headers['Content-Length'])))['data']
+        body = json.loads(sent)['data']
         self.posts.append(kind)
         row = dict(body['attributes'], id=str(uuid.uuid4()))
         if kind == 'bundleIds':
@@ -473,6 +483,72 @@ class Setup(unittest.TestCase):
         self.succeeds()
         self.assertFalse(log.exists())
         self.assertEqual(self.world.posts.count('certificates'), 1)
+
+    def test_refusal_names_step_status_and_code_then_reruns(self):
+        self.world.bundles = [{'id': 'a', 'identifier': APP, 'seedId': TEAM}]
+        cases = [('GET', 'devices', 400, 'PARAMETER_ERROR.ILLEGAL', {'parameter': 'limit'}, 'Read devices', ' at limit'),
+                 ('POST', 'bundleIds', 422, 'ENTITY_ERROR.ATTRIBUTE.INVALID', {'pointer': '/data/attributes/name'},
+                  'Create App ID ' + NSE, ' at /data/attributes/name'),
+                 ('POST', 'bundleIdCapabilities', 409, 'ENTITY_ERROR.RELATIONSHIP.INVALID',
+                  {'pointer': '/data/relationships/bundleId'}, 'Create push capability', ' at /data/relationships/bundleId'),
+                 ('POST', 'certificates', 400, 'ENTITY_ERROR', {}, 'Create development certificate', '')]
+        for method, kind, status, code, source, step, place in cases:
+            with self.subTest(kind=kind, method=method):
+                self.world.deny = {(method, kind): (status, [{'code': code, 'source': source, 'title': 'SENSITIVE',
+                                                              'detail': 'SENSITIVE', 'id': 'SENSITIVE'}])}
+                shown = self.stops(f'(HTTP {status}, {code}{place})')
+                self.assertIn(f'Stopped: {step}: Apple', shown)
+                self.assertNotIn('SENSITIVE', shown)
+        # A definite refusal needs no RETRY, which would hang this run.
+        self.world.deny = {}
+        self.succeeds()
+        self.assertEqual(sorted(self.world.posts), ['bundleIdCapabilities', 'bundleIds', 'certificates'])
+
+    def test_refused_preflight_keeps_the_saved_key(self):
+        """The owner's first run: Apple refused the capabilities read, after the signing key was made."""
+        self.world.bundles = [{'id': 'a', 'identifier': APP, 'seedId': TEAM},
+                              {'id': 'b', 'identifier': NSE, 'seedId': TEAM}]
+        self.world.capabilities = [{'capabilityType': 'PUSH_NOTIFICATIONS'}]
+        self.world.deny = {('GET', 'bundleIdCapabilities'): (400, [{'code': 'PARAMETER_ERROR.ILLEGAL'}])}
+        shown = self.stops('Read capabilities: Apple refused the request. (HTTP 400, PARAMETER_ERROR.ILLEGAL)')
+        self.assertNotIn('SETUP', shown)
+        self.assertEqual(self.world.posts, [])
+        folder = self.world.home / 'Library/Application Support/rho-mobile-signing'
+        saved = lambda: ((folder / 'signing-key.pem').read_bytes(), (self.world.root / 'keychain').read_text())
+        before = saved()
+        self.assertFalse((folder / 'state.json').exists())
+        self.world.deny = {}
+        self.succeeds()
+        self.assertEqual(saved(), before)
+        self.assertEqual(self.world.posts, ['certificates'])
+
+    def test_refusal_shows_nothing_unexpected(self):
+        canary = 'CANARY'
+        bodies = [b'', b'<html>CANARY', b'[]', b'null', b'\xff', b'[' * 60000, b'{"errors": "CANARY"}',
+                  b'{"errors": [null, 7, "CANARY", {"code": ["CANARY"], "source": "CANARY"}]}']
+        for code in (canary, 'CANARY_9', 'canary_x', 'CANARY_X\n', '\x1b[31mCANARY_X', 'CANARY_' + 'X' * 100, 'ENTITY_ERROR.' + PHONE,
+                     'ENTITY_ERROR.canary', 'ENTITY_ERROR.CANARY ', PHONE, None):
+            bodies.append(json.dumps({'errors': [{'code': code, 'title': canary, 'detail': canary}]}).encode())
+        for body in bodies:
+            with self.subTest(body=body[:60]):
+                self.world.deny = {('GET', 'devices'): (400, body)}
+                shown = self.stops('Read devices: Apple refused the request. (HTTP 400, ')
+                self.assertNotIn('canary', shown.lower())
+                self.assertNotIn(PHONE, shown)
+        for source in ({'parameter': canary}, {'pointer': '/data/attributes/' + canary}, {'pointer': '/Users/' + canary},
+                       {'pointer': [canary]}, {'parameter': {}}, {'pointer': '/data/attributes/name\nCANARY'}):
+            with self.subTest(source=source):
+                self.world.deny = {('GET', 'devices'): (400, [{'code': 'ENTITY_ERROR', 'source': source}])}
+                self.assertNotIn(canary, self.stops('(HTTP 400, ENTITY_ERROR)'))
+        self.assertEqual(self.world.posts, [])
+
+    def test_unclear_answers_are_never_repeated_blindly(self):
+        for status, body in ((500, b'{}'), (408, b'{}'), (302, b'{}'), (201, b'{}'), (201, b'[]'), (201, b'cut')):
+            with self.subTest(status=status, body=body):
+                self.world.deny = {('POST', 'certificates'): (status, body)}
+                answers = {'not there: ': 'RETRY'}
+                self.stops('Create development certificate: no clear answer from Apple', answers)
+                self.stops('Stopped before a repeat request', {'not there: ': ''})
 
     def test_lost_response_is_found_not_repeated(self):
         self.world.vanish = {'certificates'}
