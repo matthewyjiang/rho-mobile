@@ -17,6 +17,7 @@ mod android;
 mod client;
 mod devices;
 mod event;
+mod handoff;
 mod image;
 mod link;
 mod outgoing;
@@ -34,6 +35,7 @@ mod words;
 pub use client::{Client, Focus, InputReply, Machine, PromptKey, PushOwnership, WriteLease};
 pub use devices::{PairedDevice, PairedDevices, PairingCode};
 pub use event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume};
+pub use handoff::{tokens_text, HandoffMode, HandoffModel, HandoffRow, HandoffStage};
 pub use image::{ImageError, ImageRef};
 pub use outgoing::{
     attachment_limits, byte_count, encoded_image_bytes, AttachmentLimits, OutgoingAttachment,

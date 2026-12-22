@@ -79,7 +79,12 @@ pub struct ModelPick {
 /// Reads what `daemon`'s machine offers.
 pub(super) async fn read(daemon: &Daemon) -> Result<StartChoices, ClientError> {
     let saved = async { Ok::<_, ClientError>(daemon.list_sessions().await?.sessions) };
-    let (saved, runtimes) = futures::future::try_join(saved, runtimes(daemon)).await?;
+    let runtimes = async {
+        // A list that fails leaves rho's own loop with its default alone.
+        let models = daemon.list_models().await.unwrap_or_default();
+        runtimes(daemon, &models).await
+    };
+    let (saved, runtimes) = futures::future::try_join(saved, runtimes).await?;
     let Some(host) = daemon.host() else {
         return Ok(StartChoices {
             projects: folders_of(&saved, None),
@@ -104,10 +109,13 @@ pub(super) async fn read(daemon: &Daemon) -> Result<StartChoices, ClientError> {
 
 /// The runtimes a new session may run on, rho's own first, each with its
 /// models, as rho-ui's model picker offers them; rho's own alone on a
-/// daemon before rho 3.10.
-async fn runtimes(daemon: &Daemon) -> Result<Vec<RuntimeChoice>, ClientError> {
+/// daemon before rho 3.10. `models` are those rho's own loop runs.
+pub(crate) async fn runtimes(
+    daemon: &Daemon,
+    models: &[ModelChoice],
+) -> Result<Vec<RuntimeChoice>, ClientError> {
     let Some(listed) = daemon.list_runtimes().await? else {
-        return Ok(vec![rho(daemon).await]);
+        return Ok(vec![rho(models)]);
     };
     let mut runtimes = Vec::with_capacity(listed.len());
     for info in listed {
@@ -122,7 +130,7 @@ async fn runtimes(daemon: &Daemon) -> Result<Vec<RuntimeChoice>, ClientError> {
             RuntimeModels::Session => RuntimeChoice {
                 label,
                 unavailable,
-                ..rho(daemon).await
+                ..rho(models)
             },
             RuntimeModels::Listed { models, default } => RuntimeChoice {
                 runtime,
@@ -148,14 +156,12 @@ async fn runtimes(daemon: &Daemon) -> Result<Vec<RuntimeChoice>, ClientError> {
 }
 
 /// rho's own loop, with the models a session on it may switch to, the
-/// person's favorites first. A list that fails leaves it with its default
-/// alone.
+/// person's favorites first.
 // rho-ui-core: rho-ui's draft opens its session at once and offers what
 // its options list, the model rho's config names checked; the phone opens
 // none before its first prompt, so it lists `rho/model/list` and names the
 // config's model "Default".
-async fn rho(daemon: &Daemon) -> RuntimeChoice {
-    let models = daemon.list_models().await.unwrap_or_default();
+fn rho(models: &[ModelChoice]) -> RuntimeChoice {
     RuntimeChoice {
         runtime: Runtime::Rho,
         label: Runtime::Rho.name().to_owned(),

@@ -238,6 +238,34 @@ struct Mockup: Identifiable {
         ), change: done),
         // The running turn waits to ask the provider again.
         Mockup(id: "04-session-retrying", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.tallyRetrying },
+        Mockup(id: "04-session-handoff-running", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(from: Fixtures.opus, to: Fixtures.gpt, .running)) },
+        Mockup(id: "04-session-handoff-done", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(from: Fixtures.opus, to: Fixtures.gpt, Fixtures.handedOff())) },
+        Mockup(id: "04-session-handoff-failed", path: [tally]) {
+            $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(
+                from: Fixtures.opus, to: Fixtures.gpt, .failed(reason: "rate limited", kept: Fixtures.opus)
+            ))
+        },
+        // One provider on both sides, then /handoff, which keeps the model.
+        Mockup(id: "04-session-handoff-same-provider", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(from: Fixtures.sonnet, to: Fixtures.opus, Fixtures.handedOff())) },
+        Mockup(id: "04-session-handoff-restart", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(from: nil, to: Fixtures.opus, Fixtures.handedOff())) },
+        Mockup(id: "04-session-handoff-unknown-provider", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(from: Fixtures.opus, to: Fixtures.custom, Fixtures.handedOff())) },
+        Mockup(id: "04-session-handoff-long-name", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(from: Fixtures.opus, to: Fixtures.longName, Fixtures.handedOff())) },
+        Mockup(id: "04-session-handoff-long-failure", path: [tally]) {
+            $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(
+                from: Fixtures.opus, to: Fixtures.longName,
+                .failed(reason: "the provider answered 529 overloaded three times in a row", kept: Fixtures.opus)
+            ))
+        },
+        // To another runtime, which can't run the session's mode.
+        Mockup(id: "04-session-handoff-runtime", path: [tally]) {
+            $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(
+                from: HandoffModel(name: "Rho · GPT-5.5", logo: "openai"),
+                to: HandoffModel(name: "Antigravity · Gemini 4 Neon", logo: "antigravity"),
+                Fixtures.handedOff(HandoffMode(from: "Auto", to: "Supervised", runtime: "Antigravity"))
+            ))
+        },
+        // A compaction and a handoff stay showing in a folded turn.
+        Mockup(id: "04-session-handoff-folded", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.handedOffMidTurn },
         Mockup(id: "04-session-deleted", path: [tally]) { store in
             done(store)
             store.detached[Fixtures.tally] = .deleted

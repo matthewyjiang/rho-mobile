@@ -6,7 +6,10 @@
 //! [`TimelineChange`] for the rows and turns that changed.
 
 use std::{
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 
@@ -16,6 +19,7 @@ use rho_ui_core::{
 };
 
 use crate::{
+    handoff::{Listed, ModelNames},
     snapshot::InputPrompt,
     timeline::{
         index, joined_rows, span, Composing, RunningTurn, SessionTimeline, TimelineChange,
@@ -41,6 +45,8 @@ pub(crate) struct Transcript {
     /// session over them ([`Continuity::Replaced`]), as rho-ui's desktop
     /// keeps them: the session's own were cut back for the replay.
     shown: Option<Vec<Entry>>,
+    /// What its handoffs' rows name models by.
+    names: ModelNames,
 }
 
 /// What [`Transcript::sync`] changed: the rows from `rows`, and the turns
@@ -90,6 +96,7 @@ impl Transcript {
         let old_rows = self.timeline.rows().len();
         let old_turns = self.timeline.turns().len();
         let entries = session.entries();
+        self.names.prepended(entries, added);
         self.timeline = Timeline::default();
         let _ = self.timeline.sync(entries);
         let turns = self.timeline.turns().len() - old_turns;
@@ -106,7 +113,7 @@ impl Transcript {
             rows: rows[..new_rows + replaces]
                 .iter()
                 .enumerate()
-                .map(|(at, row)| TimelineRow::of(row, &rows[..at], entries, self.base))
+                .map(|(at, row)| TimelineRow::of(row, &rows[..at], entries, self.base, &self.names))
                 .collect(),
             turns: (0..turns).map(|turn| self.turn(turn, entries)).collect(),
             state: self.state(session),
@@ -116,6 +123,19 @@ impl Transcript {
     /// Entry `index` was added or changed.
     pub(crate) fn touch(&mut self, index: usize) {
         self.touched = Some(self.touched.map_or(index, |touched| touched.min(index)));
+    }
+
+    /// Brings what names `session`'s handoffs up to date with it and
+    /// `listed`, before [`Self::sync`]: their rows change when it changes.
+    pub(crate) fn name_models(&mut self, session: &Session, listed: &Arc<Listed>) {
+        if let Some(first) = self.names.follow(session, listed) {
+            self.touch(first);
+        }
+    }
+
+    /// Whether it has a handoff, as last synced.
+    pub(crate) fn handed_off(&self) -> bool {
+        self.names.latest.is_some()
     }
 
     /// The session was attached at `now`, with a turn under way for
@@ -272,7 +292,7 @@ impl Transcript {
                 .iter()
                 .enumerate()
                 .skip(changed.rows)
-                .map(|(at, row)| TimelineRow::of(row, &rows[..at], entries, self.base))
+                .map(|(at, row)| TimelineRow::of(row, &rows[..at], entries, self.base, &self.names))
                 .collect(),
             truncated_entry: changed.truncated.map(|ix| index(self.base + ix)),
             turns_from: index(changed.turns),
