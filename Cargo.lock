@@ -1934,14 +1934,16 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.26.0"
+version = "1.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b88fad1b949056ed455063af3dc4fdf16621cef5740eb5d3af4eb2b7f1c42936"
+checksum = "18750d9f42d1c90d98063b170123e45ec6139b62cba761651ac4d319c6cb6181"
 dependencies = [
  "base64 0.23.1",
+ "chrono",
  "schemars",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "sha2",
  "thiserror 2.0.21",
  "tokio",
@@ -1953,7 +1955,7 @@ dependencies = [
 [[package]]
 name = "rho-ui-core"
 version = "0.23.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#f998178139d436134f4bdafd70ad7290a0abf2d1"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#08abe2f3f19d31161d6e004e80265080dd492b81"
 dependencies = [
  "base64 0.22.1",
  "blocking",
@@ -2282,6 +2284,17 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "serde_path_to_error"
+version = "0.1.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10a9ff822e371bb5403e391ecd83e182e0e77ba7f6fe0160b795797109d1b457"
+dependencies = [
+ "itoa",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
