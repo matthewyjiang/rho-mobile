@@ -4,7 +4,8 @@ Creates only what is missing in the Apple team, proves the result with an
 offline Xcode build, then stores eight ios-signing environment secrets. Never
 deletes, revokes, enables signing, or uploads. Rerun it after any failure.
 Output is fixed text plus API Key IDs to choose from, the first expiry date and,
-if cleanup fails, a temporary folder's path.
+if cleanup fails, a temporary folder's path. When Apple refuses a request, it adds
+the HTTP status, Apple's error code and which part of our request it names.
 """
 
 import base64
@@ -139,8 +140,12 @@ def signing_key(state):
 
 # App Store Connect
 
+class Refused(Failure):
+    """Apple answered no, so the request changed nothing."""
+
+
 class Apple:
-    """One team key. Prints and raises nothing Apple returned."""
+    """One team key. Of Apple's error text, only what `refusal` allows is shown."""
 
     def __init__(self, path, issuer):
         self.path, self.issuer = path, issuer
@@ -167,30 +172,43 @@ class Apple:
         numbers = der[4:4 + size], der[6 + size:]
         return message + b'.' + encode(b''.join(int.from_bytes(n, 'big').to_bytes(32, 'big') for n in numbers))
 
-    def send(self, method, path, query=None, body=None):
-        """Returns (status, document), or (None, None) if the outcome is unknown. Follows no redirect or proxy."""
+    def send(self, step, method, path, unknown, query=None, body=None):
+        """Returns the response's data. Raises Refused only when nothing changed. Follows no redirect or proxy."""
         headers = {'Authorization': 'Bearer ' + self.token().decode(), 'Content-Type': 'application/json'}
         connection = http.client.HTTPSConnection(API, timeout=60, context=ssl.create_default_context())
+        status = None
         try:
             connection.request(method, path + ('?' + urlencode(query) if query else ''),
                                json.dumps(body) if body else None, headers)
             response = connection.getresponse()
-            data = response.read()
-            if 400 <= response.status < 500 and response.status != 408:
-                return response.status, None
-            if response.status in (200, 201):
-                return response.status, json.loads(data)
-        except (OSError, http.client.HTTPException, ValueError):
+            status, answer = response.status, response.read()
+            if 400 <= status < 500 and status != 408:
+                raise Refused(f'{step}: {refusal(status, answer, query, body)}')
+            document = json.loads(answer)
+            rows = document['data'] if method == 'GET' else [document['data']]
+            if status in (200, 201) and all(row['id'] and row['attributes'] for row in rows):
+                require(not document.get('links', {}).get('next'), f'{step}: more results than setup reads.')
+                return document['data']
+        except (OSError, http.client.HTTPException, ValueError, LookupError, TypeError, AttributeError, RecursionError):
             pass
         finally:
             connection.close()
-        return None, None
+        raise Failure(f"{step}: no clear answer from Apple{f' (HTTP {status})' if status else ''}. {unknown}")
 
     def list(self, step, path, **query):
-        status, document = self.send('GET', path, dict(query, limit=200))
-        check(status, step, 'no clear answer from Apple. Check the network, then rerun.')
-        require(not document.get('links', {}).get('next'), f'{step}: more than 200 results; setup reads one page.')
-        return document['data']
+        return self.send(step, 'GET', path, 'Check the network, then rerun.', query)
+
+    def create(self, state, name, path, body):
+        """Sends one POST. An unknown outcome stays recorded, so a rerun looks before it asks again."""
+        state.set(pending=name)
+        try:
+            row = self.send('Create ' + name, 'POST', path, 'Rerun to check whether it was created.',
+                            body={'data': body})
+        except Refused:
+            state.set(pending=None)
+            raise
+        state.set(pending=None)
+        return row
 
     def app_access(self):
         try:
@@ -199,31 +217,41 @@ class Apple:
             return 'no access; damaged, revoked, or offline'
         return 'can read the app' if has_app(apps) else 'cannot see the app'
 
-    def create(self, state, name, path, body):
-        """Sends one POST. An unknown outcome stays recorded, so a rerun looks before it asks again."""
-        state.set(pending=name)
-        status, document = self.send('POST', path, body={'data': body})
-        if status:
-            state.set(pending=None)
-        check(status, 'Create ' + name, 'no clear answer from Apple. Rerun to check whether it was created.')
-        return document['data']
 
-
-APP_QUERY = {'filter[bundleId]': APP, 'fields[apps]': 'bundleId'}
+APP_QUERY = {'filter[bundleId]': APP, 'fields[apps]': 'bundleId', 'limit': 200}
 
 
 def has_app(rows):
     return any(row['attributes']['bundleId'] == APP for row in rows)
 
 
-def check(status, step, unknown):
-    require(status is not None, f'{step}: {unknown}')
-    reasons = {401: 'Apple rejected this key and Issuer ID. Use a team key, not an individual one.',
-               403: 'Apple denied permission. ' + ADMIN,
-               409: 'Apple reports a conflict or a limit. Nothing was deleted. Review the team in the developer '
-                    'portal, then rerun.',
-               429: 'Apple is limiting requests. Wait an hour, then rerun.'}
-    require(status < 400, f"{step}: {reasons.get(status, 'Apple refused the request.')}")
+def refusal(status, answer, query, body):
+    """Describes a 4xx. Never repeats Apple's title, detail or IDs, or a location that is not in our own request."""
+    reason = {401: 'Apple rejected this key and Issuer ID. Use a team key, not an individual one.',
+              403: 'Apple denied permission. ' + ADMIN,
+              409: 'Apple reports a conflict or a limit. Nothing was deleted. Review the team in the developer '
+                   'portal, then rerun.',
+              429: 'Apple is limiting requests. Wait an hour, then rerun.'}.get(status, 'Apple refused the request.')
+    try:
+        error = json.loads(answer)['errors'][0]
+        code, source = error['code'], error.get('source') or {}
+        # The families Apple uses; anything else could be a value rather than a code.
+        known = re.fullmatch(r'(PARAMETER_ERROR|ENTITY_ERROR|STATE_ERROR|FORBIDDEN(_ERROR)?|NOT_AUTHORIZED|NOT_FOUND|'
+                             r'RATE_LIMIT_EXCEEDED|ENTITY_UNPROCESSABLE)(\.[A-Z_]{1,40}){0,4}', code)
+        place = [name for name in (source.get('parameter'), source.get('pointer'))
+                 if name in [*(query or {}), *pointers(body)]]
+        details = [code if known else 'unrecognized code'] + ['at ' + name for name in place]
+    except (ValueError, LookupError, TypeError, AttributeError, RecursionError):
+        details = ['no error code']
+    return f"{reason} (HTTP {status}, {' '.join(details)})"
+
+
+def pointers(body, prefix=''):
+    """Every JSON pointer into our own request body."""
+    for key, value in (body or {}).items():
+        yield f'{prefix}/{key}'
+        if isinstance(value, dict):
+            yield from pointers(value, f'{prefix}/{key}')
 
 
 def is_key(path):
@@ -256,16 +284,18 @@ class Team:
     def __init__(self, apple, public_key):
         require(has_app(apple.list('Read the app record', '/v1/apps', **APP_QUERY)),
                 'This key cannot see the rho app record in App Store Connect.')
-        devices = apple.list('Read devices', '/v1/devices', **{'filter[status]': 'ENABLED', 'filter[platform]': 'IOS',
-                                               'fields[devices]': 'udid,deviceClass,status'})
+        devices = apple.list('Read devices', '/v1/devices', **{
+            'filter[status]': 'ENABLED', 'filter[platform]': 'IOS', 'fields[devices]': 'udid,deviceClass,status',
+            'limit': 200})
         self.phones = {row['attributes']['udid'] for row in devices if row['attributes']['deviceClass'] == 'IPHONE'
                        and row['attributes']['status'] == 'ENABLED'}
         require(self.phones, 'No enabled iPhone is registered. Copy its UDID from Xcode > Window > Devices and '
                              'Simulators, add it at developer.apple.com/account/resources/devices, then rerun.')
-        rows = apple.list('Read App IDs', '/v1/bundleIds', **{'filter[identifier]': f'{APP},{NSE}'})
+        rows = apple.list('Read App IDs', '/v1/bundleIds', **{'filter[identifier]': f'{APP},{NSE}', 'limit': 200})
         # Apple's filter can match more than the exact identifier.
         self.ids = {row['attributes']['identifier']: row for row in rows
                     if row['attributes']['identifier'] in (APP, NSE)}
+        # Apple's spec lists `limit` for capabilities too, but its live API refuses any with a 400.
         self.push = APP in self.ids and any(
             row['attributes']['capabilityType'] == 'PUSH_NOTIFICATIONS'
             for row in apple.list('Read capabilities', f"/v1/bundleIds/{self.ids[APP]['id']}/bundleIdCapabilities"))
@@ -288,7 +318,8 @@ class Team:
 
 
 def development_certificates(apple):
-    rows = apple.list('Read certificates', '/v1/certificates', **{'filter[certificateType]': 'DEVELOPMENT'})
+    rows = apple.list('Read certificates', '/v1/certificates',
+                      **{'filter[certificateType]': 'DEVELOPMENT', 'limit': 200})
     return {row['id']: base64.b64decode(row['attributes']['certificateContent']) for row in rows}
 
 
@@ -321,7 +352,7 @@ def complete(apple, state, team, password):
                 'type': 'bundleIds', 'attributes': {'identifier': identifier, 'name': label, 'platform': 'IOS'}})
     if not team.push:
         create('push capability', '/v1/bundleIdCapabilities', {
-            'type': 'bundleIdCapabilities', 'attributes': {'capabilityType': 'PUSH_NOTIFICATIONS', 'settings': []},
+            'type': 'bundleIdCapabilities', 'attributes': {'capabilityType': 'PUSH_NOTIFICATIONS'},
             'relationships': {'bundleId': {'data': {'type': 'bundleIds', 'id': team.ids[APP]['id']}}}})
     if not team.certificate:
         request = tool('Cannot create a certificate request.', OPENSSL, 'req', '-new', '-sha256', '-key', state.key,

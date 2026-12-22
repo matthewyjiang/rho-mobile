@@ -78,6 +78,21 @@ class Mac(t.Setup):
         self.assertEqual(listed(), before)
         self.assertEqual(len(self.hidden_password()), 64)
 
+    def test_refused_preflight_keeps_the_saved_key(self):
+        """The base test, comparing the real keychain item instead of the fake one's file."""
+        w = self.world
+        w.bundles = [{'id': 'a', 'identifier': t.APP, 'seedId': t.TEAM}, {'id': 'b', 'identifier': t.NSE, 'seedId': t.TEAM}]
+        w.capabilities = [{'capabilityType': 'PUSH_NOTIFICATIONS'}]
+        w.deny = {('GET', 'bundleIdCapabilities'): (400, [{'code': 'PARAMETER_ERROR.ILLEGAL'}])}
+        self.stops('Read capabilities: Apple refused the request. (HTTP 400, PARAMETER_ERROR.ILLEGAL)')
+        key = w.home / 'Library/Application Support/rho-mobile-signing/signing-key.pem'
+        before = key.read_bytes(), self.hidden_password()
+        self.assertEqual(w.posts, [])
+        w.deny = {}
+        self.succeeds()
+        self.assertEqual((key.read_bytes(), self.hidden_password()), before)
+        self.assertEqual(w.posts, ['certificates'])
+
     def test_lost_key_never_strands_another_certificate(self):
         self.succeeds()
         key = self.world.home / 'Library/Application Support/rho-mobile-signing/signing-key.pem'
@@ -96,6 +111,6 @@ class Mac(t.Setup):
 
 if __name__ == '__main__':
     suite = unittest.TestSuite(Mac(n) for n in (
-        'test_first_run_stores_usable_values_and_leaks_none',))
+        'test_first_run_stores_usable_values_and_leaks_none', 'test_refused_preflight_keeps_the_saved_key'))
     ok = unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()
     sys.exit(not ok)
