@@ -118,10 +118,11 @@ def xcodebuild(args):
     app = Path(settings['SYMROOT']) / 'Release-iphoneos/Stub.app'
     app.mkdir(parents=True)
     root, team = Path(args[args.index('-project') + 1]).parent, settings['DEVELOPMENT_TEAM']
-    expand = lambda p: plistlib.loads(p.read_bytes().replace(b'$(AppIdentifierPrefix)', team.encode() + b'.')
+    assert settings['APS_ENVIRONMENT'] == 'development'
+    expand = lambda p: plistlib.loads(p.read_bytes().replace(b'$(APS_ENVIRONMENT)', b'development').replace(b'$(AppIdentifierPrefix)', team.encode() + b'.')
         .replace(b'$(DEVELOPMENT_TEAM)', team.encode()).replace(b'$(PRODUCT_BUNDLE_IDENTIFIER)', bundle.encode()))
     claims = {'application-identifier': team + '.' + bundle, 'com.apple.developer.team-identifier': team,
-              'get-task-allow': True, **expand(root / settings['STUB_ENTITLEMENTS'])}
+              'get-task-allow': True, **expand(Path(settings['CODE_SIGN_ENTITLEMENTS']))}
     (app / 'embedded.mobileprovision').write_bytes(profile)
     (app / 'Info.plist').write_bytes(plistlib.dumps(expand(root / 'Info.plist')))
     (app / 'claims').write_bytes(plistlib.dumps(claims))
@@ -175,7 +176,7 @@ class World:
         self.add_key('ADMINKEY01')
         self.team = TEAM
         self.posts, self.deny, self.vanish, self.hide = [], {}, set(), set()
-        self.stray = False
+        self.stray, self.days = False, 365
         self.devices = [{'udid': PHONE, 'deviceClass': 'IPHONE', 'status': 'ENABLED'}]
         self.bundles, self.capabilities, self.certificates = [], [], []
         repo = 'repos/matthewyjiang/rho-mobile'
@@ -290,7 +291,7 @@ class World:
         path = self.root / 'public.pem'
         path.write_bytes(public)
         pem = openssl('x509', '-new', '-force_pubkey', path, '-CA', self.root / 'ca.pem', '-CAkey', self.root / 'ca.key',
-                      '-days', '20', '-extfile', self.root / 'c.cnf', '-extensions', 'leaf', '-subj',
+                      '-days', self.days, '-extfile', self.root / 'c.cnf', '-extensions', 'leaf', '-subj',
                       f'/UID=X/CN=Apple Development: Fixture (X)/OU={self.team}/O=Fixture/C=US')
         content = base64.b64encode(openssl('x509', '-outform', 'DER', data=pem)).decode()
         row = {'id': str(uuid.uuid4()), 'certificateContent': content}
@@ -398,11 +399,7 @@ class Setup(unittest.TestCase):
                          ('ADMINKEY01', ISSUER, TEAM))
         key = (self.world.downloads / 'AuthKey_ADMINKEY01.p8').read_bytes()
         self.assertEqual(base64.b64decode(values['IOS_ASC_KEY_P8']), key)
-        p12 = self.world.root / 'stored.p12'
-        p12.write_bytes(base64.b64decode(values['IOS_DEVELOPMENT_P12_BASE64']))
-        identity = openssl('pkcs12', '-in', p12, '-nodes', '-passin', 'pass:' + values['IOS_DEVELOPMENT_P12_PASSWORD'])
-        self.assertEqual(openssl('x509', '-outform', 'DER', data=identity),
-                         base64.b64decode(self.world.certificates[0]['certificateContent']))
+        self.assertEqual(self.identity(values), base64.b64decode(self.world.certificates[0]['certificateContent']))
 
         folder = self.world.home / 'Library/Application Support/rho-mobile-signing'
         self.assertIn('ENCRYPTED', (folder / 'signing-key.pem').read_text())
@@ -445,8 +442,10 @@ class Setup(unittest.TestCase):
         self.world.deny['ADMINKEY01'] = 401
         (self.world.downloads / 'AuthKey_NOTAKEY003.p8').write_text('text')
         (self.world.downloads / 'AuthKey_LINKKEY004.p8').symlink_to('AuthKey_OTHERKEY02.p8')
+        (self.world.downloads / 'AuthKey_TRUNCATED5.p8').write_text('-----BEGIN PRIVATE KEY-----\n')
         shown = self.stops('No key chosen', {'Key: ': ''})
-        self.assertIn('1. ADMINKEY01: cannot read the app', shown)
+        self.assertIn('1. ADMINKEY01: no access', shown)
+        self.assertIn('3. TRUNCATED5: no access', shown)
         self.assertIn('2. OTHERKEY02: can read the app', shown)
         self.assertNotIn('003', shown)
         self.assertNotIn('004', shown)
@@ -499,13 +498,43 @@ class Setup(unittest.TestCase):
         self.stops('lost its keychain password', stored=SECRETS)
         self.assertEqual(self.world.posts.count('certificates'), 1)
 
-    def test_certificate_made_by_xcode_stops_every_rerun(self):
+    def test_deleted_setup_folder_strands_no_certificate(self):
+        self.world.edit_profile = lambda document: document.update(ProvisionedDevices=[])
+        self.stops('lacks a registered iPhone')
+        shutil.rmtree(self.world.home / 'Library/Application Support/rho-mobile-signing')
+        self.stops('saved signing key is missing')
+        self.assertEqual(self.world.posts.count('certificates'), 1)
+
+    def test_certificate_made_by_xcode_needs_the_owner(self):
         self.world.stray = True
         self.stops('A new development certificate appeared')
         self.world.stray = False
-        self.stops('A new development certificate appeared')
-        self.world.certificates.pop()
+        builds = lambda: sum('-allowProvisioningUpdates' in call[1] for call in self.calls())
+        before = builds()
+        self.stops('Stopped before running Xcode again', {'recognize it: ': ''})
+        self.assertEqual(builds(), before)
+        self.succeeds({'recognize it: ': 'EXPECTED'})
         self.succeeds()
+
+    def test_renews_in_the_last_month_and_uses_the_newest(self):
+        self.world.days = 20
+        self.succeeds()
+        self.world.days = 365
+        renewed = self.succeeds()
+        self.assertEqual(self.world.posts.count('certificates'), 2)
+        self.world.certificates.reverse()
+        again = self.succeeds()
+        self.assertEqual(self.world.posts.count('certificates'), 2)
+        self.assertEqual(self.identity(again), self.identity(renewed))
+        self.assertEqual(self.identity(again), base64.b64decode(self.world.certificates[0]['certificateContent']))
+
+    def identity(self, values):
+        """The certificate inside a stored P12, opened with its stored password."""
+        p12 = self.world.root / 'stored.p12'
+        p12.write_bytes(base64.b64decode(values['IOS_DEVELOPMENT_P12_BASE64']))
+        pem = openssl('pkcs12', '-in', p12, '-nodes', '-passin', 'pass:' + values['IOS_DEVELOPMENT_P12_PASSWORD'])
+        self.assertIn(b'PRIVATE KEY', pem)
+        return openssl('x509', '-outform', 'DER', data=pem)
 
     def test_unusable_profiles_and_identities_reach_no_secret(self):
         edits = {'lacks this certificate': lambda d: d.update(DeveloperCertificates=[]),
@@ -566,10 +595,7 @@ class Setup(unittest.TestCase):
         self.stops('did not confirm IOS_DEVELOPMENT_P12_PASSWORD', stored={
             'IOS_ASC_KEY_P8', 'IOS_ASC_KEY_ID', 'IOS_ASC_ISSUER_ID', 'IOS_DEVELOPMENT_TEAM', 'IOS_DEVELOPMENT_P12_BASE64'})
         self.fail_tool('')
-        values = self.succeeds()
-        p12 = self.world.root / 'stored.p12'
-        p12.write_bytes(base64.b64decode(values['IOS_DEVELOPMENT_P12_BASE64']))
-        openssl('pkcs12', '-in', p12, '-nodes', '-passin', 'pass:' + values['IOS_DEVELOPMENT_P12_PASSWORD'])
+        self.identity(self.succeeds())
 
     def test_refuses_piped_input(self):
         driver = DRIVER.format(scripts=str(SCRIPTS), tools='/nonexistent', port=self.world.port)

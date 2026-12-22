@@ -53,7 +53,9 @@ Rerun the same command. It reuses what exists, and it never repeats an Apple req
 
 `~/Library/Application Support/rho-mobile-signing` holds the encrypted signing key, with its password in the login keychain. Keep both: without them the certificate can't be reused.
 
-The certificate and profiles expire after about a year. To renew, turn signing off, rerun, then repeat the export check below.
+If Xcode can't create a profile, its output is saved there as `xcode.log`. It can name your team and devices, so keep it private.
+
+The certificate and profiles last about a year, and setup prints the first expiry date. To renew, turn signing off in the 30 days before that date, rerun, then repeat the export check below. An earlier rerun reuses the same certificate.
 
 ### Turn signing on
 
@@ -66,6 +68,29 @@ Only the owner can write to `main`, and there is no second approval, so anyone w
 5. If the run passes, lift the freeze. Every push to `main` then uploads for internal testers. If it fails, unset the variable first.
 
 Setup proves development signing only. The export run in step 4 is the first proof that the key can sign for distribution. Processing and availability to testers show only in App Store Connect.
+
+## Add testers
+
+In the app's TestFlight tab, fill in Test Information, then add testers:
+
+- **People on the team:** an internal group with automatic distribution gets every build.
+- **Anyone else:** make an external group, and invite people by email or turn on its public link. Then set the repository variable `TESTFLIGHT_GROUP` to the group's name:
+
+  ```bash
+  gh variable set TESTFLIGHT_GROUP --body <name>
+  ```
+
+## Send a build to the external group
+
+Send the first build by hand. The same command sends the latest `main` at any later time:
+
+```bash
+gh workflow run testflight.yml -f testers=true
+```
+
+After that first build, `main` also sends the group the first build of each new version. To start a version, bump `MARKETING_VERSION` in `apple/project.yml` and regenerate the project.
+
+Each build for the group goes to beta review. Review takes about a day for a version's first build and is usually immediate after that. The build's What to Test lists the commits since the last build the group got, which a `testflight/<version>-<build>` tag on `main` marks.
 
 ## Stop uploads
 
