@@ -238,6 +238,22 @@ struct Mockup: Identifiable {
         ), change: done),
         // The running turn waits to ask the provider again.
         Mockup(id: "04-session-retrying", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.tallyRetrying },
+        Mockup(id: "04-session-handoff-logos-1", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.timeline([
+            Fixtures.user("Every logo"),
+            Fixtures.handoff(from: HandoffModel(name: "anthropic", logo: "anthropic"), to: HandoffModel(name: "antigravity", logo: "antigravity"), .running),
+            Fixtures.handoff(from: HandoffModel(name: "claude", logo: "claude"), to: HandoffModel(name: "codex", logo: "codex"), .running),
+            Fixtures.handoff(from: HandoffModel(name: "devin", logo: "devin"), to: HandoffModel(name: "gemini", logo: "gemini"), .running),
+            Fixtures.handoff(from: HandoffModel(name: "githubcopilot", logo: "githubcopilot"), to: HandoffModel(name: "kimi", logo: "kimi"), .running),
+            Fixtures.handoff(from: HandoffModel(name: "meta", logo: "meta"), to: HandoffModel(name: "minimax", logo: "minimax"), .running),
+        ], state: .idle) },
+        Mockup(id: "04-session-handoff-logos-2", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.timeline([
+            Fixtures.user("Every logo"),
+            Fixtures.handoff(from: HandoffModel(name: "mistral", logo: "mistral"), to: HandoffModel(name: "moonshot", logo: "moonshot"), .running),
+            Fixtures.handoff(from: HandoffModel(name: "ollama", logo: "ollama"), to: HandoffModel(name: "openai", logo: "openai"), .running),
+            Fixtures.handoff(from: HandoffModel(name: "opencode", logo: "opencode"), to: HandoffModel(name: "openrouter", logo: "openrouter"), .running),
+            Fixtures.handoff(from: HandoffModel(name: "poolside", logo: "poolside"), to: HandoffModel(name: "qwen", logo: "qwen"), .running),
+            Fixtures.handoff(from: HandoffModel(name: "typesafeai", logo: "typesafeai"), to: HandoffModel(name: "xai", logo: "xai"), .running),
+        ], state: .idle) },
         Mockup(id: "04-session-handoff-running", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(from: Fixtures.opus, to: Fixtures.gpt, .running)) },
         Mockup(id: "04-session-handoff-done", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(from: Fixtures.opus, to: Fixtures.gpt, Fixtures.handedOff())) },
         Mockup(id: "04-session-handoff-failed", path: [tally]) {
