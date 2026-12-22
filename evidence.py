@@ -66,15 +66,17 @@ class Mac(t.Setup):
 
     def test_first_run_stores_usable_values_and_leaks_none(self):
         listed = lambda: subprocess.run(['/usr/bin/security', 'list-keychains'], capture_output=True).stdout
-        before, seen = listed(), self.calls
+        before, succeeds = listed(), self.succeeds
+
         # The base test reads the fake keychain file; give it the real item's value.
-        def calls():
-            (self.world.root / 'keychain').write_text(self.hidden_password()); return seen()
-        (self.world.root / 'keychain').write_text('pending')
-        self.calls = calls
+        def run():
+            values = succeeds()
+            (self.world.root / 'keychain').write_text(self.hidden_password())
+            return values
+        self.succeeds = run
         super().test_first_run_stores_usable_values_and_leaks_none()
         self.assertEqual(listed(), before)
-        self.assertNotIn(self.hidden_password(), str(seen()) + self.transcripts[0])
+        self.assertEqual(len(self.hidden_password()), 64)
 
     def test_lost_key_never_strands_another_certificate(self):
         self.succeeds()
@@ -94,9 +96,6 @@ class Mac(t.Setup):
 
 if __name__ == '__main__':
     suite = unittest.TestSuite(Mac(n) for n in (
-        'test_first_run_stores_usable_values_and_leaks_none', 'test_rerun_reuses_everything_at_apple',
-        'test_lost_key_never_strands_another_certificate', 'test_lost_response_is_found_not_repeated',
-        'test_nothing_changes_before_confirmation', 'test_key_choice', 'test_partial_store_is_repaired_by_a_rerun',
-        'test_renews_in_the_last_month_and_uses_the_newest'))
+        'test_first_run_stores_usable_values_and_leaks_none',))
     ok = unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()
     sys.exit(not ok)

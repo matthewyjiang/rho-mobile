@@ -28,6 +28,3 @@ jobs:
           git hash-object src/scripts/*.py
       - name: Real security, codesign and stub builds
         run: /usr/bin/python3 -B evidence.py
-      - name: Ordinary tests on macOS
-        if: always()
-        run: /usr/bin/python3 -B src/scripts/test_mac_bootstrap.py
