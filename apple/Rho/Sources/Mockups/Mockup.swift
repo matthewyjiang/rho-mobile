@@ -250,7 +250,7 @@ struct Mockup: Identifiable {
             Fixtures.user("Every logo"),
             Fixtures.handoff(from: HandoffModel(name: "mistral", logo: "mistral"), to: HandoffModel(name: "moonshot", logo: "moonshot"), .running),
             Fixtures.handoff(from: HandoffModel(name: "ollama", logo: "ollama"), to: HandoffModel(name: "openai", logo: "openai"), .running),
-            Fixtures.handoff(from: HandoffModel(name: "opencode", logo: "opencode"), to: HandoffModel(name: "openrouter", logo: "openrouter"), .running),
+            Fixtures.handoff(from: HandoffModel(name: "pool plain", logo: "poolside-plain"), to: HandoffModel(name: "openrouter", logo: "openrouter"), .running),
             Fixtures.handoff(from: HandoffModel(name: "poolside", logo: "poolside"), to: HandoffModel(name: "qwen", logo: "qwen"), .running),
             Fixtures.handoff(from: HandoffModel(name: "typesafeai", logo: "typesafeai"), to: HandoffModel(name: "xai", logo: "xai"), .running),
         ], state: .idle) },
