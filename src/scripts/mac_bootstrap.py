@@ -30,8 +30,10 @@ import warnings
 from pathlib import Path
 from urllib.parse import urlencode
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+CHECKOUT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(CHECKOUT / 'scripts'))
 import signing  # noqa: E402
+from signing import Failure, require  # noqa: E402
 
 OWNER = 'matthewyjiang'
 REPO = OWNER + '/rho-mobile'
@@ -46,18 +48,11 @@ OPENSSL = '/usr/bin/openssl'
 SECURITY = '/usr/bin/security'
 XCODEBUILD = '/usr/bin/xcodebuild'
 CODESIGN = '/usr/bin/codesign'
+# Certificates last a year; a rerun in the last month renews rather than reuses.
+RENEW_WITHIN = datetime.timedelta(days=30)
 KEYCHAIN_ITEM = ('-a', 'rho-mobile', '-s', APP + '.signing-setup')
 ADMIN = ('Use a team API key with the Admin role (App Store Connect > Users and Access > Integrations) '
          'and check for an unsigned agreement, then rerun.')
-
-
-class Stop(Exception):
-    """A reason that is safe to print."""
-
-
-def require(condition, reason):
-    if not condition:
-        raise Stop(reason)
 
 
 def child_env(home=None):
@@ -97,7 +92,7 @@ class State:
         try:
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            raise Stop('Setup is already running in another window.') from None
+            raise Failure('Setup is already running in another window.') from None
         self.values = json.loads(self.path.read_text()) if self.path.exists() else {}
 
     def set(self, **values):
@@ -123,15 +118,16 @@ def signing_key(state):
         require(password, 'The saved signing key has lost its keychain password. Stop and ask for help; '
                           'a new key would leave an unusable certificate behind.')
     else:
-        require(not state.values.get('certificate'), 'The saved signing key is missing. Restore it from backup, '
-                'or ask for help; a new key would leave an unusable certificate behind.')
-        if not password:
-            password = secrets.token_hex(32).encode()
-            # `security -i` takes the command on stdin, so the password is in no argument list.
-            command = ' '.join(('add-generic-password', *KEYCHAIN_ITEM, '-w')).encode() + b' ' + password + b'\n'
-            tool('Cannot save to the login keychain.', SECURITY, '-i', data=command)
-            saved = tool('Cannot read the login keychain.', SECURITY, 'find-generic-password', *KEYCHAIN_ITEM, '-w')
-            require(saved.strip() == password, 'The login keychain did not save the password.')
+        require(not password and not state.values.get('certificate'),
+                'The saved signing key is missing. Restore it from backup: a new key would leave an unusable '
+                f'certificate behind. If setup never made a certificate, delete the {KEYCHAIN_ITEM[-1]} item in '
+                'Keychain Access and rerun.')
+        password = secrets.token_hex(32).encode()
+        # `security -i` takes the command on stdin, so the password is in no argument list.
+        command = ' '.join(('add-generic-password', *KEYCHAIN_ITEM, '-w')).encode() + b' ' + password + b'\n'
+        tool('Cannot save to the login keychain.', SECURITY, '-i', data=command)
+        saved = tool('Cannot read the login keychain.', SECURITY, 'find-generic-password', *KEYCHAIN_ITEM, '-w')
+        require(saved.strip() == password, 'The login keychain did not save the password.')
         replace(state.key, tool('Cannot create a signing key.', OPENSSL, 'genrsa', '-aes256', '-passout', 'stdin',
                                 '2048', data=password + b'\n'))
     return password
@@ -192,6 +188,13 @@ class Apple:
         require(not document.get('links', {}).get('next'), f'{step}: more than 200 results; setup reads one page.')
         return document['data']
 
+    def app_access(self):
+        try:
+            apps = self.list('', '/v1/apps', **APP_QUERY)
+        except Failure:
+            return 'no access; damaged, revoked, or offline'
+        return 'can read the app' if has_app(apps) else 'cannot see the app'
+
     def create(self, state, name, path, body):
         """Sends one POST. An unknown outcome stays recorded, so a rerun looks before it asks again."""
         state.set(pending=name)
@@ -200,6 +203,13 @@ class Apple:
             state.set(pending=None)
         check(status, 'Create ' + name, 'no clear answer from Apple. Rerun to check whether it was created.')
         return document['data']
+
+
+APP_QUERY = {'filter[bundleId]': APP, 'fields[apps]': 'bundleId'}
+
+
+def has_app(rows):
+    return any(row['attributes']['bundleId'] == APP for row in rows)
 
 
 def check(status, step, unknown):
@@ -224,9 +234,7 @@ def choose_key():
     keys = [Apple(path, issuer) for path in sorted((Path.home() / 'Downloads').glob('AuthKey_*.p8')) if is_key(path)]
     print('\nKey IDs in Downloads:')
     for number, key in enumerate(keys, 1):
-        status, document = key.send('GET', '/v1/apps', app_query())
-        works = status == 200 and any(row['attributes']['bundleId'] == APP for row in document['data'])
-        print(f'  {number}. {key.key_id}: ' + ('can read the app' if works else 'cannot read the app'))
+        print(f'  {number}. {key.key_id}: {key.app_access()}')
     print("  p. Another file\nReading the app does not prove a key's role. "
           'Pick the ID listed as Admin in Users and Access.')
     answer = ask('Key: ')
@@ -238,16 +246,11 @@ def choose_key():
     return keys[int(answer) - 1]
 
 
-def app_query():
-    return {'filter[bundleId]': APP, 'fields[apps]': 'bundleId', 'limit': 200}
-
-
 class Team:
     """What exists now. Reads only."""
 
     def __init__(self, apple, public_key):
-        apps = apple.list('Read the app record', '/v1/apps', **{'filter[bundleId]': APP, 'fields[apps]': 'bundleId'})
-        require(any(row['attributes']['bundleId'] == APP for row in apps),
+        require(has_app(apple.list('Read the app record', '/v1/apps', **APP_QUERY)),
                 'This key cannot see the rho app record in App Store Connect.')
         devices = apple.list('Read devices', '/v1/devices', **{'filter[status]': 'ENABLED', 'filter[platform]': 'IOS',
                                                'fields[devices]': 'udid,deviceClass,status'})
@@ -263,13 +266,11 @@ class Team:
             row['attributes']['capabilityType'] == 'PUSH_NOTIFICATIONS'
             for row in apple.list('Read capabilities', f"/v1/bundleIds/{self.ids[APP]['id']}/bundleIdCapabilities"))
         self.certificates = development_certificates(apple)
-        self.certificate = None
-        now = datetime.datetime.now(datetime.timezone.utc)
-        for content in self.certificates.values():
-            details = certificate_details(content)
-            if details['public'] == public_key and details['expires'] > now:
-                self.certificate = content
-        teams = {certificate_details(content)['team'] for content in self.certificates.values()}
+        details = [certificate_details(content) for content in self.certificates.values()]
+        renewal = datetime.datetime.now(datetime.timezone.utc) + RENEW_WITHIN
+        ours = [row for row in details if row['public'] == public_key and row['expires'] > renewal]
+        self.certificate = max(ours, key=lambda row: row['expires'])['der'] if ours else None
+        teams = {row['team'] for row in details}
         prefixes = {row['attributes']['seedId'] for row in self.ids.values() if row['attributes'].get('seedId')}
         require(len(teams | prefixes) <= 1, 'The App IDs and certificates do not share one team prefix. '
                                             'The release workflow requires that.')
@@ -278,7 +279,7 @@ class Team:
         return ([f'register App ID {name}' for name in (APP, NSE) if name not in self.ids]
                 + ([] if self.push else ['enable push on the app (this invalidates its older profiles until renewed)'])
                 + ([] if self.certificate else [f'create an Apple Development certificate ({len(self.certificates)} '
-                                                'exist; none belongs to this setup)'])
+                                                'exist; none current from this setup)'])
                 + ['let Xcode create or renew its two managed development profiles'])
 
 
@@ -295,7 +296,8 @@ def certificate_details(der):
     end = re.search('notAfter=(.*)', text)
     require(key and len(team) == 1 and end, 'Apple returned a certificate without one team.')
     expires = datetime.datetime.strptime(end[1].strip(), '%b %d %H:%M:%S %Y %Z')
-    return {'public': key[1].split(), 'team': team[0], 'expires': expires.replace(tzinfo=datetime.timezone.utc)}
+    return {'der': der, 'public': key[1].split(), 'team': team[0],
+            'expires': expires.replace(tzinfo=datetime.timezone.utc)}
 
 
 def complete(apple, state, team, password):
@@ -326,8 +328,7 @@ def complete(apple, state, team, password):
             'type': 'certificates', 'attributes': {'certificateType': 'DEVELOPMENT', 'csrContent': request}})
         team.certificate = base64.b64decode(row['attributes']['certificateContent'])
         team.certificates[row['id']] = team.certificate
-    if pending and pending != 'profiles':
-        state.set(pending=None)
+    state.set(pending=None)
     return team.certificate
 
 
@@ -355,7 +356,7 @@ def stub_project(root):
         'TC': {'isa': 'XCBuildConfiguration', 'name': 'Release', 'buildSettings': {
             'SDKROOT': 'iphoneos', 'IPHONEOS_DEPLOYMENT_TARGET': '26.0', 'PRODUCT_NAME': 'Stub',
             'INFOPLIST_FILE': 'Info.plist', 'TARGETED_DEVICE_FAMILY': '1', 'CODE_SIGN_STYLE': 'Automatic',
-            'CODE_SIGN_IDENTITY': 'Apple Development', 'CODE_SIGN_ENTITLEMENTS': '$(STUB_ENTITLEMENTS)'}},
+            'CODE_SIGN_IDENTITY': 'Apple Development'}},
     }
     numbers = {name: f'{index:024X}' for index, name in enumerate(objects, 1)}
 
@@ -376,17 +377,19 @@ def stub_project(root):
         'CFBundleIdentifier': '$(PRODUCT_BUNDLE_IDENTIFIER)', 'CFBundleExecutable': '$(EXECUTABLE_NAME)',
         'CFBundleName': 'Stub', 'CFBundlePackageType': 'APPL', 'CFBundleVersion': '1',
         'CFBundleShortVersionString': '1.0', 'RhoKeychainAccessGroup': f'$(DEVELOPMENT_TEAM).{APP}.shared'}))
-    for target, bundle in signing.TARGETS.items():
-        claims = {'keychain-access-groups': [f'$(AppIdentifierPrefix){name}' for name in (bundle, APP + '.shared')]}
-        if target == 'Rho':
-            claims['aps-environment'] = 'development'
-        (root / (target + '.entitlements')).write_bytes(plistlib.dumps(claims))
     return project
 
 
 def build(project, output, home, *settings):
     return attempt(XCODEBUILD, 'build', '-project', project, '-target', 'Stub', '-configuration', 'Release',
                    '-sdk', 'iphoneos', '-jobs', '8', f'SYMROOT={output}', f'OBJROOT={output}/obj', *settings, home=home)
+
+
+def signed_build(project, output, home, target, team_id, *options):
+    """Signs a stub with the app's own entitlements and the settings signing.py archives with."""
+    return build(project, output, home, f'DEVELOPMENT_TEAM={team_id}', 'APS_ENVIRONMENT=development',
+                 f'PRODUCT_BUNDLE_IDENTIFIER={signing.TARGETS[target]}',
+                 f'CODE_SIGN_ENTITLEMENTS={CHECKOUT}/apple/{target}/{target}.entitlements', *options)
 
 
 def check_xcode(work):
@@ -428,36 +431,33 @@ def signing_home(home, p12, p12_password, fingerprint, intermediates):
     return home
 
 
-def check_strays(state, certificates):
-    """Xcode should reuse this identity. If it made its own, every rerun stops rather than make another."""
-    require(set(certificates) <= set(state.values['known']),
-            'A new development certificate appeared while Xcode was running. Setup stops so that reruns do not add '
-            'more. Review it in the developer portal and ask for help; nothing was revoked.')
-
-
 def provision(apple, state, team, project, home, work, team_id):
     """Has Xcode create or renew its managed profiles. Returns them by target."""
-    if state.values.get('pending') != 'profiles':
-        state.set(pending='profiles', known=sorted(team.certificates))
+    state.set(known=sorted(team.certificates))
     profiles = {}
-    for target, bundle in signing.TARGETS.items():
+    for target in signing.TARGETS:
         output = work / ('managed-' + target)
         # xcodebuild accepts the key's path and IDs only as arguments. Without
         # -allowProvisioningDeviceRegistration it registers no device.
-        result = build(project, output, home, f'DEVELOPMENT_TEAM={team_id}', f'PRODUCT_BUNDLE_IDENTIFIER={bundle}',
-                       f'STUB_ENTITLEMENTS={target}.entitlements', '-allowProvisioningUpdates',
-                       '-authenticationKeyPath', apple.path, '-authenticationKeyID', apple.key_id,
-                       '-authenticationKeyIssuerID', apple.issuer)
-        # Kept only on failure. It can name the team, devices and Key ID, so the owner reads it.
-        replace(state.log, result.stdout + result.stderr)
-        check_strays(state, development_certificates(apple))
+        result = signed_build(project, output, home, target, team_id, '-allowProvisioningUpdates',
+                              '-authenticationKeyPath', apple.path, '-authenticationKeyID', apple.key_id,
+                              '-authenticationKeyIssuerID', apple.issuer)
+        # Kept only on failure. It can still name the team and devices, so it is the owner's to read.
+        log = result.stdout + result.stderr
+        for value in (str(apple.path), apple.key_id, apple.issuer):
+            log = log.replace(value.encode(), b'[hidden]')
+        replace(state.log, log)
+        # Xcode should reuse this identity. `known` stays set, so a rerun asks before it can make another.
+        require(set(development_certificates(apple)) <= set(team.certificates),
+                'A new development certificate appeared while Xcode was running. Review it in the developer portal; '
+                'nothing was revoked.')
         if result.returncode:
-            state.set(pending=None)
-            raise Stop(f'{target}: Xcode could not create a development profile. {ADMIN} Xcode\'s own reason is in '
+            state.set(known=None)
+            raise Failure(f'{target}: Xcode could not create a development profile. {ADMIN} Xcode\'s own reason is in '
                        '~/Library/Application Support/rho-mobile-signing/xcode.log. It is private; do not share it.')
         profiles[target] = (output / 'Release-iphoneos/Stub.app/embedded.mobileprovision').read_bytes()
     state.log.unlink()
-    state.set(pending=None)
+    state.set(known=None)
     return profiles
 
 
@@ -474,30 +474,28 @@ def check_profile(target, team_id, content, certificate, phones):
     require(certificate in decoded['DeveloperCertificates'], f'{target}: the profile lacks this certificate.')
     require(phones & set(decoded.get('ProvisionedDevices', [])), f'{target}: the profile lacks a registered iPhone.')
     require(re.fullmatch('[0-9a-fA-F-]+', decoded['UUID']), f'{target}: invalid profile identifier.')
-    return decoded['UUID']
+    return decoded
 
 
-def prove_offline(project, home, work, team_id, profiles, uuids):
+def prove_offline(project, home, work, team_id, profiles, decoded):
     """Signs both bundles the way the release workflow does: automatic, with no provisioning updates."""
     folder = home / 'Library/Developer/Xcode/UserData/Provisioning Profiles'
     folder.mkdir(parents=True)
     for target, content in profiles.items():
-        (folder / (uuids[target] + '.mobileprovision')).write_bytes(content)
-    for target, bundle in signing.TARGETS.items():
+        (folder / (decoded[target]['UUID'] + '.mobileprovision')).write_bytes(content)
+    for target in signing.TARGETS:
         output = work / ('offline-' + target)
-        result = build(project, output, home, f'DEVELOPMENT_TEAM={team_id}', f'PRODUCT_BUNDLE_IDENTIFIER={bundle}',
-                       f'STUB_ENTITLEMENTS={target}.entitlements')
+        result = signed_build(project, output, home, target, team_id)
         require(result.returncode == 0, f'{target}: Xcode did not accept the profile offline. The release workflow '
                                         'would fail the same way.')
         app = output / 'Release-iphoneos/Stub.app'
         tool(f'{target}: invalid signature.', CODESIGN, '--verify', '--strict', app)
         signed = plistlib.loads(tool(f'{target}: unreadable signature.', CODESIGN, '-d', '--entitlements', '-',
                                      '--xml', app))
-        embedded = (app / 'embedded.mobileprovision').read_bytes()
-        require(embedded == profiles[target], f'{target}: Xcode chose another profile.')
-        decoded = plistlib.loads(tool('Cannot read a profile.', SECURITY, 'cms', '-D', data=embedded))
-        signing.validate_claims(target, team_id, plistlib.loads((app / 'Info.plist').read_bytes()), signed, decoded,
-                                development=True)
+        require((app / 'embedded.mobileprovision').read_bytes() == profiles[target],
+                f'{target}: Xcode chose another profile.')
+        signing.validate_claims(target, team_id, plistlib.loads((app / 'Info.plist').read_bytes()), signed,
+                                decoded[target], development=True)
 
 
 # GitHub
@@ -575,8 +573,11 @@ def setup(work):
     public = tool('Cannot open the saved signing key.', OPENSSL, 'rsa', '-in', state.key, '-passin', 'stdin',
                   '-pubout', data=password + b'\n').decode().split('-----')[2].split()
     team = Team(apple, public)
-    if state.values.get('pending') == 'profiles':
-        check_strays(state, team.certificates)
+    known = state.values.get('known')
+    if known is not None and not set(team.certificates) <= set(known):
+        print('\nA development certificate has appeared since an earlier run stopped in Xcode. Setup may have '
+              'made it.\nReview it in the developer portal. Continuing may add another.')
+        require(ask('Type EXPECTED if you recognize it: ') == 'EXPECTED', 'Stopped before running Xcode again.')
 
     print('\nThis will, in the Apple team:')
     for line in team.missing():
@@ -605,10 +606,10 @@ def setup(work):
     print('Xcode is creating the profiles.')
     project = work / 'stub/Stub.xcodeproj'
     profiles = provision(apple, state, team, project, homes[0], work, team_id)
-    uuids = {target: check_profile(target, team_id, content, certificate, team.phones)
-             for target, content in profiles.items()}
+    decoded = {target: check_profile(target, team_id, content, certificate, team.phones)
+               for target, content in profiles.items()}
     print('Checking an offline signed build of both bundles.')
-    prove_offline(project, homes[1], work, team_id, profiles, uuids)
+    prove_offline(project, homes[1], work, team_id, profiles, decoded)
 
     print('Storing the secrets.')
     github.check(state)
@@ -618,7 +619,9 @@ def setup(work):
         'IOS_DEVELOPMENT_P12_BASE64': base64.b64encode(p12), 'IOS_DEVELOPMENT_P12_PASSWORD': p12_password.encode(),
         'IOS_APP_PROFILE_BASE64': base64.b64encode(profiles['Rho']),
         'IOS_NSE_PROFILE_BASE64': base64.b64encode(profiles['RhoNotifications'])})
+    expires = min(details['expires'].date(), *(row['ExpirationDate'].date() for row in decoded.values()))
     print('\nDone: all eight secrets are stored and signing is still off.\n'
+          f'They work until {expires}. To renew, rerun in the 30 days before that.\n'
           'Distribution signing is not proven until the export-only run on GitHub passes.')
 
 
@@ -634,9 +637,15 @@ def main():
         require(sys.platform == 'darwin' and os.getuid() != 0, 'Run this on the Mac, without sudo.')
         require(sys.flags.isolated and sys.stdin.isatty() and sys.stdout.isatty(),
                 'Run the documented command in a Terminal window.')
-        with tempfile.TemporaryDirectory(prefix='rho-setup-') as work:
-            setup(Path(work).resolve())
-    except (Stop, signing.Failure) as reason:
+        work = Path(tempfile.mkdtemp(prefix='rho-setup-')).resolve()
+        try:
+            setup(work)
+        finally:
+            # An Xcode helper may still be writing there; that must not hide the outcome.
+            shutil.rmtree(work, ignore_errors=True)
+            if work.exists():
+                print(f'Delete this temporary folder: {work}')
+    except Failure as reason:
         sys.exit(f'\nStopped: {reason}')
     except (KeyboardInterrupt, EOFError):
         sys.exit('\nStopped. Rerun to continue; finished steps are reused.')
@@ -645,7 +654,8 @@ def main():
         frame = error.__traceback__
         while frame.tb_next:
             frame = frame.tb_next
-        sys.exit(f'\nStopped unexpectedly ({type(error).__name__}, line {frame.tb_lineno}). Rerun, or report this line.')
+        sys.exit(f'\nStopped unexpectedly ({type(error).__name__}, line {frame.tb_lineno}). Rerun, or '
+                 'report this line.')
 
 
 if __name__ == '__main__':

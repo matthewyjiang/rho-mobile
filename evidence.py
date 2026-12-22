@@ -96,6 +96,7 @@ if __name__ == '__main__':
     suite = unittest.TestSuite(Mac(n) for n in (
         'test_first_run_stores_usable_values_and_leaks_none', 'test_rerun_reuses_everything_at_apple',
         'test_lost_key_never_strands_another_certificate', 'test_lost_response_is_found_not_repeated',
-        'test_nothing_changes_before_confirmation', 'test_key_choice', 'test_partial_store_is_repaired_by_a_rerun'))
+        'test_nothing_changes_before_confirmation', 'test_key_choice', 'test_partial_store_is_repaired_by_a_rerun',
+        'test_renews_in_the_last_month_and_uses_the_newest'))
     ok = unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()
     sys.exit(not ok)
