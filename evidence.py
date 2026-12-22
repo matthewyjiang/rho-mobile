@@ -49,7 +49,7 @@ def init(self, root):
     subprocess.run(['sudo', 'security', 'add-trusted-cert', '-d', '-r', 'trustRoot', '-k', '/Library/Keychains/System.keychain', root / 'ca.pem'], check=True)
     # A login keychain inside the fixture's home.
     (self.home / 'Library/Preferences').mkdir(parents=True); (self.home / 'Library/Keychains').mkdir()
-    k = self.home / 'Library/Keychains/login.keychain-db'
+    k = self.home / 'Library/Keychains/fixture.keychain-db'
     env = dict(os.environ, HOME=str(self.home))
     for a in (['create-keychain', '-p', 'x', k], ['list-keychains', '-d', 'user', '-s', k], ['default-keychain', '-d', 'user', '-s', k],
               ['unlock-keychain', '-p', 'x', k], ['set-keychain-settings', k]):
@@ -61,7 +61,7 @@ t.World.__init__ = init
 
 class Mac(t.Setup):
     def hidden_password(self):
-        k = self.world.home / 'Library/Keychains/login.keychain-db'
+        k = self.world.home / 'Library/Keychains/fixture.keychain-db'
         return subprocess.run(['/usr/bin/security', 'find-generic-password', '-a', 'rho-mobile', '-w', k], capture_output=True, text=True, check=True).stdout.strip()
 
     def test_first_run_stores_usable_values_and_leaks_none(self):
@@ -82,7 +82,7 @@ class Mac(t.Setup):
         content = key.read_bytes(); key.unlink()
         self.stops('saved signing key is missing', stored=t.SECRETS)
         key.write_bytes(content)
-        subprocess.run(['/usr/bin/security', 'delete-generic-password', '-a', 'rho-mobile', self.world.home / 'Library/Keychains/login.keychain-db'], check=True, capture_output=True)
+        subprocess.run(['/usr/bin/security', 'delete-generic-password', '-a', 'rho-mobile', self.world.home / 'Library/Keychains/fixture.keychain-db'], check=True, capture_output=True)
         self.stops('lost its keychain password', stored=t.SECRETS)
 
     def tearDown(self):
