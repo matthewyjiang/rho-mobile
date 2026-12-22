@@ -63,7 +63,8 @@ def child_env(home=None):
     env.update(PATH='/usr/bin:/bin:/usr/sbin:/sbin', LC_ALL='C', GH_HOST='github.com',
                GH_PROMPT_DISABLED='1', GH_NO_UPDATE_NOTIFIER='1')
     if home:
-        env.update(HOME=str(home), CFFIXED_USER_HOME=str(home))
+        # Xcode leaves lock files in TMPDIR, so that goes with the throwaway home too.
+        env.update(HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(home))
     return env
 
 
