@@ -498,10 +498,16 @@ extension Fixtures {
         let turns = prompts.enumerated().map { n, prompt in
             let end = n + 1 < prompts.count ? prompts[n + 1] : rows.count
             let lastWork = (prompt + 1 ..< end).last { if case .work = rows[$0] { true } else { false } }
+            let pinned = (prompt + 1 ..< (lastWork ?? prompt) + 1).filter {
+                switch rows[$0] {
+                case .compaction, .handoff: true
+                default: false
+                }
+            }
             return Turn(
                 rows: RowSpan(start: UInt32(prompt), end: UInt32(end)),
                 working: lastWork.map { RowSpan(start: UInt32(prompt + 1), end: UInt32($0 + 1)) },
-                pinned: [],
+                pinned: pinned.map(UInt32.init),
                 took: n < took.count ? took[n] : nil
             )
         }
@@ -551,8 +557,13 @@ extension Fixtures {
                 return .notice(entry: take(), lines: lines, detail: detail)
             case let .wake(_, returned, explained):
                 return .wake(entry: take(), returned: returned, explained: explained)
-            case .compaction, .child, .surface:
-                preconditionFailure("the fixtures write messages, notices, wakes and work alone")
+            case let .compaction(_, before, after):
+                return .compaction(entry: take(), before: before, after: after)
+            case var .handoff(handoff):
+                handoff.entry = take()
+                return .handoff(handoff)
+            case .child, .surface:
+                preconditionFailure("the fixtures write no children's cards or surfaces")
             }
         }
     }

@@ -84,8 +84,8 @@ struct TranscriptView: View {
     }
 
     /// Whether row `ix` of finished `turn` folds behind its header: those
-    /// of its working, but for the ones that stay showing, as compactions
-    /// and children's cards do.
+    /// of its working, but for the ones that stay showing, as compactions,
+    /// handoffs and children's cards do.
     private func isFolded(_ ix: Int, in turn: Turn) -> Bool {
         // rho-ui-core: `folds_in_working` doesn't keep a user message with
         // an origin out of the fold yet; rho-ui's rail says it never folds.
@@ -135,8 +135,13 @@ struct TranscriptView: View {
         case let .notice(entry, lines, detail):
             NoticeView(lines: lines, detail: detail, open: $folds[.notice(entry)])
         case let .compaction(_, before, after):
-            Divided(label: before == after
-                ? "Context unchanged by compaction" : "Context compacted · \(before) → \(after) messages")
+            Divided {
+                Text(before == after
+                    ? "Context unchanged by compaction" : "Context compacted · \(before) → \(after) messages")
+            }
+            .accessibilityElement(children: .combine)
+        case let .handoff(handoff):
+            HandoffRowView(row: handoff)
         case let .child(_, label):
             Label(label, systemImage: "arrow.turn.down.right")
                 .font(.subheadline)
@@ -211,22 +216,22 @@ private struct TurnHeader: View {
 }
 
 /// A label between two rules, across the transcript, as the desktop draws
-/// a compaction.
-private struct Divided: View {
-    let label: String
+/// a compaction and a handoff.
+struct Divided<Label: View>: View {
+    var style = AnyShapeStyle(.secondary)
+    @ViewBuilder let label: Label
 
     var body: some View {
         HStack {
             VStack { Divider() }
-            Text(label)
+            label
                 .multilineTextAlignment(.center)
                 .layoutPriority(1)
             VStack { Divider() }
         }
         .font(.footnote)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(style)
         .frame(minHeight: Control.hitArea.points)
-        .accessibilityElement(children: .combine)
     }
 }
 

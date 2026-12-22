@@ -120,6 +120,7 @@ extension TimelineRow {
         case let .user(entry, _, _, _), let .agent(entry, _), let .notice(entry, _, _), let .compaction(entry, _, _),
              let .child(entry, _), let .wake(entry, _, _), let .surface(entry):
             entry
+        case let .handoff(handoff): handoff.entry
         case let .work(work): work.entry
         }
     }
