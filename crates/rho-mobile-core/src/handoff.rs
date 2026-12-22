@@ -307,8 +307,10 @@ mod tests {
         ] {
             let name = mark.name();
             let set = logos.join(format!("{name}.imageset"));
-            let contents = std::fs::read_to_string(set.join("Contents.json"))
-                .unwrap_or_else(|error| panic!("{name} has no image set: {error}"));
+            let contents =
+                std::fs::read_to_string(set.join("Contents.json")).unwrap_or_else(|error| {
+                    panic!("{name} has no image set, run scripts/build-logos.py: {error}")
+                });
             let file = format!("{name}.svg");
             assert!(
                 contents.contains(&format!("\"{file}\"")),

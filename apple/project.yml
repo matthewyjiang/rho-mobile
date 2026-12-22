@@ -39,9 +39,8 @@ targets:
     # Resources holds the app icon and privacy manifest, apart from the
     # screens' code. The icon, AppIcon.icon, is an Icon Composer document
     # (layers, glass and appearances): edit it in Icon Composer. The logos
-    # in Logos.xcassets are rho-ui's copies from lobe-icons, unchanged,
-    # each an image set named by rho-ui-core's `Mark::name`; their license
-    # ships with them.
+    # in Logos.xcassets are lobe-icons', which scripts/build-logos.py writes
+    # from rho-ui's; their license ships with them.
     sources:
       - Rho/Sources
       - path: Rho/Resources

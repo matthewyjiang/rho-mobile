@@ -65,6 +65,7 @@ struct HandoffRowView: View {
             ModelName(model: row.to, suffix: ":")
         }
         Text(reason)
+            .fixedSize(horizontal: false, vertical: true)
         lineOrStack {
             Text("Still on")
             ModelName(model: kept)
@@ -109,6 +110,7 @@ private struct ModelName: View {
                 .scaledToFit()
                 .frame(width: layout[TranscriptLayout.modelLogo], height: layout[TranscriptLayout.modelLogo])
             Text(model.name + suffix)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
