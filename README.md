@@ -9,7 +9,7 @@ The iPhone app for [rho](https://github.com/matthewyjiang/rho). Follow your rho 
 - Start sessions and leads in a machine's projects.
 - Get a push notification when a session needs you.
 
-The app is SwiftUI on a shared Rust core. It's early. An Android app in Jetpack Compose is planned on the same core.
+The app is SwiftUI on a shared Rust core. It's early. The Android app on the same core has no screens yet. It will be Jetpack Compose.
 
 ## Connect a machine
 
@@ -27,11 +27,13 @@ rho's docs cover [pairing devices](https://github.com/matthewyjiang/rho/blob/mai
 
 | Path | Contents |
 | --- | --- |
-| `crates/rho-mobile-core` | The Rust core: a `Client` over [rho-ui](https://github.com/matthewyjiang/rho-ui)'s `rho-ui-core`, bound to Swift with [UniFFI](https://mozilla.github.io/uniffi-rs/) |
+| `crates/rho-mobile-core` | The Rust core: a `Client` over [rho-ui](https://github.com/matthewyjiang/rho-ui)'s `rho-ui-core`, bound to Swift and Kotlin with [UniFFI](https://mozilla.github.io/uniffi-rs/) |
 | `apple/project.yml` | The source of the Xcode project `apple/Rho.xcodeproj`, which [XcodeGen](https://github.com/yonaskolb/XcodeGen) generates |
 | `apple/Rho/Sources/Screens` | The app's screens |
 | `apple/Rho/Sources/Mockups` | Fixture data for every screen state |
 | `apple/RhoMobileCore` | The Swift package around the core. `scripts/build-xcframework.sh` writes its XCFramework and bindings, which aren't checked in |
+| `android/app` | The Android app |
+| `android/core` | The Gradle library around the core. `scripts/build-android.sh` writes its library and Kotlin bindings, which aren't checked in |
 
 ## Build and test the core
 
@@ -84,6 +86,21 @@ A pull request that changes a screen includes screenshots. These scripts shoot e
 scripts/shoot-mockups.sh <out dir> [name-prefix ...]
 scripts/contact-sheet.py <sheet.png> <shot.png> ...   # lay shots side by side (needs Pillow)
 ```
+
+## Build and test the Android app
+
+You need JDK 21, and `ANDROID_HOME` set to an SDK that holds the NDK version `scripts/build-android.sh` names. Debug builds take the core with the fake machine, and release builds take it without:
+
+```bash
+scripts/build-android.sh --test-support                    # the core for debug builds
+android/gradlew -p android :app:installDebug               # to a phone or a running emulator
+android/gradlew -p android :app:emulatorDebugAndroidTest   # the tests, on an emulator Gradle downloads
+scripts/build-android.sh                                   # the core for release builds
+```
+
+Set `ABIS=arm64-v8a` or `ABIS=x86_64` to build the core for one ABI.
+
+CI keeps the release app as `rho.apk` under Artifacts on each run's page. Each build has a throwaway signing key, so uninstall the previous one first with `adb uninstall com.matthewyjiang.rho`.
 
 ## Update rho-ui
 

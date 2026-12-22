@@ -1,17 +1,19 @@
 //! The rho app's Rust core: one [`Client`] over rho-ui-core, built with the
-//! bridge transport alone, for the iOS app now and the Android app later.
+//! bridge transport alone, for the iOS and Android apps.
 //!
 //! The app pairs with a machine by its pairing string ([`pair`]),
 //! connects to each machine's WebSocket bridge with the token it keeps,
 //! reads one stream of events ([`Client::next_event`]), and acts with
 //! plain async methods, among them listing, pairing and revoking each
 //! machine's devices ([`Client::devices`]). Every type here is owned and
-//! `Send + Sync`, and binds to Swift through UniFFI's proc macros: the
+//! `Send + Sync`, and binds to Swift and Kotlin through UniFFI's proc macros: the
 //! [`Client`], [`PromptKey`] and [`WriteLease`] as objects, the rest as
 //! records and enums.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+#[cfg(target_os = "android")]
+mod android;
 mod client;
 mod devices;
 mod event;
