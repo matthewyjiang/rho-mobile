@@ -151,10 +151,11 @@ jobs:
             developer-dir: /Applications/Xcode_26.6.app/Contents/Developer
             ios-version: "26.5"
             runtime-identifier: com.apple.CoreSimulator.SimRuntime.iOS-26-5
-    # The current xcode-27 image can spend half an hour before XCTest and
-    # then reach the last long test just after the hour; its test timeouts
-    # still bound a hang.
-    timeout-minutes: 75
+    # The current xcode-27 image can spend half an hour before XCTest, and
+    # the tests then take 50 to 60 minutes: without a cached core, runs
+    # have ended at 75 minutes with the last tests still going. The test
+    # timeouts still bound a hang.
+    timeout-minutes: 95
     env:
       DEVELOPER_DIR: ${{ matrix.developer-dir }}
     steps:
@@ -178,14 +179,15 @@ jobs:
           install_args: rust
       # Git's index includes paths, modes and blobs for both crates, the
       # lock, tool pins, generator script and this workflow. The Apple app
-      # consumes the outputs and is always built from scratch below.
+      # consumes the outputs and is always built from scratch below; the
+      # Android one has no part in them.
       - name: Key the test-support package
         id: package
         if: github.event_name != 'schedule'
         shell: bash
         run: |
           {
-            git ls-files -sz -- . ':!apple'
+            git ls-files -sz -- . ':!android' ':!apple'
             echo "$RUNNER_ARCH $ImageOS $ImageVersion $DEVELOPER_DIR"
             printf '%s\0' "${RUSTFLAGS-}" "${CARGO_ENCODED_RUSTFLAGS-}" "${CFLAGS-}" "${CXXFLAGS-}"
             rustc -vV
