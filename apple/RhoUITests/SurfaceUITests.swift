@@ -82,12 +82,20 @@ final class SurfaceUITests: XCTestCase {
         }
     }
 
-    /// Scrolls the transcript until `element` takes a tap: up first, then
-    /// down, as a form opens at its foot.
+    /// Drags the transcript until `element` takes a tap. Along its margin,
+    /// and above the keyboard: a swipe across the middle can land on a
+    /// control, on the composer, or on the keys, which type with it.
     private func scroll(_ app: XCUIApplication, to element: XCUIElement) {
-        let transcript = app.scrollViews.firstMatch
-        for _ in 0 ..< 6 where !element.isHittable { transcript.swipeDown(velocity: .slow) }
-        for _ in 0 ..< 12 where !element.isHittable { transcript.swipeUp(velocity: .slow) }
+        let window = app.windows.firstMatch
+        let upper = window.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.2))
+        let lower = window.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.45))
+        for _ in 0 ..< 25 where !element.isHittable {
+            if element.frame.midY < window.frame.height * 0.3 {
+                upper.press(forDuration: 0.05, thenDragTo: lower)
+            } else {
+                lower.press(forDuration: 0.05, thenDragTo: upper)
+            }
+        }
         XCTAssertTrue(element.isHittable, "\(element) comes into view: \(app.debugDescription)")
     }
 }
