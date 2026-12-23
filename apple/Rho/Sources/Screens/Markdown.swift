@@ -15,23 +15,23 @@ struct Markdown: View {
     var entry: UInt32?
     var isPrompt = false
     @Environment(\.pictureSource) private var source
-    /// Whether any of it has shown in the transcript's scroll view. The
-    /// transcript isn't lazy (`SessionView`), so the loader is: a message
-    /// below the screen lays its images out as their alt text until it
-    /// comes into view, rather than fetching and decoding them all when
-    /// the session opens.
-    @State private var inView = false
+    /// Opens when the message first shows, so the loader can wait without
+    /// changing this view's identity. The transcript isn't lazy
+    /// (`SessionView`), so a message below the screen does not fetch its
+    /// images until it comes into view.
+    @State private var visible = PictureVisibility()
 
     var body: some View {
-        // Rebuilding a long prompt on first sight lays it out twice. Keep
-        // its identity unless it can have an image to load. Visibility still
-        // latches in case a rewind replaces the text at this entry.
-        let loadPictures = inView && (!isPrompt || text.utf8.contains("![".utf8))
-        let loading = entry == nil || loadPictures ? source : nil
+        // A sent prompt with no image keeps the identity it first drew
+        // with. Visibility still opens in case a rewind replaces the
+        // text at this entry.
+        let mayLoad = entry != nil && (!isPrompt || text.utf8.contains("![".utf8))
         StructuredText(text, parser: MessageParser())
             .textual.structuredTextStyle(RhoMarkdownStyle())
             .textual.textSelection(.enabled)
-            .textual.imageAttachmentLoader(PictureLoader(source: loading, entry: entry))
+            .textual.imageAttachmentLoader(
+                PictureLoader(source: mayLoad ? source : nil, entry: entry, visible: mayLoad ? visible : nil)
+            )
             .environment(\.openURL, OpenURLAction { url in
                 if let src = PictureLink.src(of: url) {
                     if let key = key(src) { source?.pictures.tapped(key) }
@@ -48,11 +48,11 @@ struct Markdown: View {
                 }
                 return .handled
             })
-            // Its pictures load once it first shows, and read again once
-            // its session's unread ones are asked for again.
-            .id("\(loadPictures)-\(source.map { $0.pictures.retries[$0.session] ?? 0 } ?? 0)")
-            .onScrollVisibilityChange(threshold: 0.01) { visible in
-                if visible { inView = true }
+            // Its pictures read again once its session's unread ones are
+            // asked for again. First sight does not rebuild the text.
+            .id("\(source.map { $0.pictures.retries[$0.session] ?? 0 } ?? 0)")
+            .onScrollVisibilityChange(threshold: 0.01) { shown in
+                if shown { visible.show() }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(entry == nil ? "" : "Message")
@@ -263,24 +263,118 @@ enum PictureLink {
 
 // MARK: Images
 
+/// Whether a message has come into the transcript's scroll view. The
+/// loader waits on this so first sight does not rebuild the Markdown.
+@MainActor
+final class PictureVisibility {
+    private var shown = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func show() {
+        guard !shown else { return }
+        shown = true
+        let pending = waiters
+        waiters = []
+        for waiter in pending { waiter.resume() }
+    }
+
+    func wait() async {
+        if shown { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+}
+
 /// Loads a message's images for Textual: each from `Pictures`, decoded to
 /// the screen's size, or in its place why it can't show. Outside a
-/// transcript nothing loads, and the image's alt text shows.
+/// transcript nothing loads, and the image's alt text shows. In a
+/// transcript the load waits until the message first shows.
 struct PictureLoader: AttachmentLoader {
     let source: PictureSource?
     let entry: UInt32?
+    let visible: PictureVisibility?
 
     func attachment(for url: URL, text: String, environment _: ColorEnvironmentValues) async throws -> AnyAttachment {
         guard let source, let entry else { throw CancellationError() }
+        if let visible { await visible.wait() }
         let src = url.absoluteString
         let name = text.isEmpty ? src : text
         let key = source.key(.file(entry: entry, src: src))
-        switch await source.pictures.load(key, name: name) {
-        case let .shown(thumbnail):
-            return AnyAttachment(PictureAttachment(key: key, name: name, thumbnail: thumbnail) as any Textual.Attachment)
-        case let .refused(why), let .unread(why):
-            // As the desktop words it: the address, then why.
-            return AnyAttachment(MissingPicture(key: key, name: name, detail: "\(src) · \(why)") as any Textual.Attachment)
+        // Textual sizes an attachment once, when the loader returns. Wait
+        // until the header size or the failure is known, so that size is
+        // the one the picture or the missing card will keep.
+        let load = Task { await source.pictures.load(key, name: name) }
+        while true {
+            let state = await MainActor.run { source.pictures.layout(of: key) }
+            if let thumbnail = state.thumbnail {
+                return AnyAttachment(PictureAttachment(key: key, name: name, thumbnail: thumbnail) as any Textual.Attachment)
+            }
+            switch state.outcome {
+            case let .refused(why)?, let .unread(why)?:
+                return AnyAttachment(MissingPicture(key: key, name: name, detail: "\(src) · \(why)") as any Textual.Attachment)
+            case .shown?, nil:
+                break
+            }
+            if let pixels = state.pixels {
+                return AnyAttachment(
+                    LoadingPicture(key: key, name: name, pixels: pixels, pictures: source.pictures) as any Textual.Attachment
+                )
+            }
+            if load.isCancelled { throw CancellationError() }
+            try Task.checkCancellation()
+            await Task.yield()
+        }
+    }
+}
+
+/// What a message image's layout needs while it loads.
+extension Pictures {
+    func layout(of key: PictureKey) -> (pixels: CGSize?, outcome: Outcome?, thumbnail: Thumbnail?) {
+        (pixels[key], outcomes[key], cached(key))
+    }
+}
+
+/// A message image whose header size is known and whose bitmap is still
+/// decoding: the box it will keep, filled when the thumbnail arrives.
+struct LoadingPicture: Attachment {
+    let key: PictureKey
+    let name: String
+    let pixels: CGSize
+    let pictures: Pictures
+
+    var description: String { name }
+
+    var body: some View {
+        LoadingPictureView(key: key, pictures: pictures)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, in environment: TextEnvironmentValues) -> CGSize {
+        PictureMetrics.messageImage(pixels: pixels, proposal: proposal, size: environment.dynamicTypeSize)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.key == rhs.key && lhs.pixels == rhs.pixels }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(key)
+        hasher.combine(pixels.width)
+        hasher.combine(pixels.height)
+    }
+}
+
+/// Draws a decoding message image into the box its header reserved.
+private struct LoadingPictureView: View {
+    let key: PictureKey
+    let pictures: Pictures
+
+    var body: some View {
+        // The thumbnail cache is not observed; the outcome is, and it
+        // changes when the decode finishes.
+        let _ = pictures.outcomes[key]
+        if let thumbnail = pictures.cached(key) {
+            Image(decorative: thumbnail.image, scale: 1)
+                .resizable()
+                .clipShape(.rect(cornerRadius: CGFloat(thumbnail.image.width) * PictureLayout.imageCornerRatio))
+        } else {
+            Rectangle().fill(.fill.quaternary)
         }
     }
 }
@@ -304,10 +398,7 @@ struct PictureAttachment: Attachment {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, in environment: TextEnvironmentValues) -> CGSize {
-        let tallest = PictureMetrics.scaled(PictureLayout.messageMaxHeight.points, for: environment.dynamicTypeSize)
-        var width = min(thumbnail.pixels.width, tallest * thumbnail.aspect)
-        if let proposed = proposal.width { width = min(width, proposed) }
-        return CGSize(width: width, height: width / thumbnail.aspect)
+        PictureMetrics.messageImage(pixels: thumbnail.pixels, proposal: proposal, size: environment.dynamicTypeSize)
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.key == rhs.key }
@@ -355,6 +446,19 @@ enum PictureMetrics {
     /// `points` at the default text size, scaled as body text is at `size`.
     static func scaled(_ points: CGFloat, for size: DynamicTypeSize) -> CGFloat {
         UIFontMetrics(forTextStyle: .body).scaledValue(for: points, compatibleWith: traits(size))
+    }
+
+    /// A message image at its own size, no wider than the text and no
+    /// taller than `messageMaxHeight`. `pixels` nil is the size while the
+    /// header is unread: the landscape shape a loading tile uses, which
+    /// is the closest reservation without inventing the picture's size.
+    static func messageImage(pixels: CGSize?, proposal: ProposedViewSize, size: DynamicTypeSize) -> CGSize {
+        let tallest = scaled(PictureLayout.messageMaxHeight.points, for: size)
+        let aspect = pixels.map { $0.width / $0.height } ?? PictureLayout.placeholderWidthRatio
+        let natural = pixels?.width ?? tallest * aspect
+        var width = min(natural, tallest * aspect)
+        if let proposed = proposal.width { width = min(width, proposed) }
+        return CGSize(width: width, height: width / aspect)
     }
 
     /// The card a missing image shows: as wide as an iPhone's text column

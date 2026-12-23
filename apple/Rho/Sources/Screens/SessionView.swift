@@ -191,6 +191,12 @@ struct SessionView: View {
         .onScrollGeometryChange(for: CGFloat.self, of: \.contentInsets.bottom) { old, new in
             if new > old { followBottom() }
         }
+        // Images and Markdown can still change height after the first
+        // paint. Follow only while the reader is at the bottom, and not
+        // while a history page is holding its place.
+        .onScrollGeometryChange(for: CGFloat.self, of: \.contentSize.height) { old, new in
+            if new != old { followBottom() }
+        }
         // Streamed rows, and the whole timeline after a reattach, follow
         // the bottom while it shows: rows added, or the last one growing.
         .onChange(of: timeline?.rows.count) { followBottom() }
