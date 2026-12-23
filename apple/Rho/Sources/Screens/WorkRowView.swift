@@ -217,9 +217,9 @@ private struct LeadIcon: View {
     }
 }
 
-/// A spinner where the line's other icons sit. A spinner has no text
-/// baseline, so aligned on its own it hangs below the title and makes the
-/// line two tall; a hidden symbol gives it one.
+/// A spinner where the line's other icons sit. Aligned by its own baseline
+/// guide it hangs below the title and makes the line two tall, so a hidden
+/// symbol supplies the one the other icons use.
 private struct RunningIcon: View {
     var body: some View {
         Image(systemName: "circle")
