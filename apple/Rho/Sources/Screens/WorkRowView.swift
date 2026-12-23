@@ -26,7 +26,7 @@ struct WorkRowView: View {
             } label: {
                 let latest = live && !listed ? row.steps.last : nil
                 WorkLine(open: listed, title: Text(latest?.line ?? row.summary.text), preview: latest != nil) {
-                    if live { ProgressView().controlSize(.small) } else { summaryIcon }
+                    if live { RunningIcon() } else { summaryIcon }
                 }
                 .fontWeight(.medium)
             }
@@ -122,7 +122,7 @@ private struct StepView: View {
         case .thought: LeadIcon(lead: .tool(.think))
         case let .tool(tool):
             switch tool.status {
-            case .pending, .running: ProgressView().controlSize(.small)
+            case .pending, .running: RunningIcon()
             case .done: LeadIcon(lead: tool.lead)
             case .failed: EndedIcon(ending: .failed)
             case .cancelled: EndedIcon(ending: .cancelled)
@@ -214,6 +214,17 @@ private struct LeadIcon: View {
         case .tool(.fetch): "globe"
         case .tool(.other): "wrench.and.screwdriver"
         }
+    }
+}
+
+/// A spinner where the line's other icons sit. A spinner has no text
+/// baseline, so aligned on its own it hangs below the title and makes the
+/// line two tall; a hidden symbol gives it one.
+private struct RunningIcon: View {
+    var body: some View {
+        Image(systemName: "circle")
+            .hidden()
+            .overlay { ProgressView().controlSize(.small) }
     }
 }
 
