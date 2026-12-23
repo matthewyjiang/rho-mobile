@@ -21,6 +21,8 @@ test-support = ["rho-ui-core/test-support", "dep:tempfile"]
 # Joins a reconnect's attaches with its job list, so the attaches go first.
 futures = "0.3"
 rho-ui-core.workspace = true
+# What a surface's controls write to its data model (`surface.rs`).
+serde_json = "1"
 thiserror = "2"
 # The Client's own runtime, for its background work: each machine's event
 # pump, job list and redial. `macros` races a dial, and a connection's

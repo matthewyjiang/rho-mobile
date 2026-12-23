@@ -214,7 +214,7 @@ fn shape(rows: &[TimelineRow]) -> Vec<(&'static str, u32)> {
             TimelineRow::Handoff(handoff) => ("handoff", handoff.entry),
             TimelineRow::Child { entry, .. } => ("child", *entry),
             TimelineRow::Wake { entry, .. } => ("wake", *entry),
-            TimelineRow::Surface { entry } => ("surface", *entry),
+            TimelineRow::Surface { entry, .. } => ("surface", *entry),
             TimelineRow::Work(work) => ("work", work.entry),
         })
         .collect()
@@ -4790,7 +4790,9 @@ fn images_reach_the_app_whole() {
                 bytes,
                 hash: hash ^ 1,
             },
-            ImageRef::File { .. } => unreachable!("the prompt's image is held"),
+            ImageRef::File { .. } | ImageRef::Surface { .. } => {
+                unreachable!("the prompt's image is held")
+            }
         };
         assert!(
             matches!(fetch(moved).await, Err(ImageError::Unread { .. })),

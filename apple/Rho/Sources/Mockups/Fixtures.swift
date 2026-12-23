@@ -500,7 +500,7 @@ extension Fixtures {
             let lastWork = (prompt + 1 ..< end).last { if case .work = rows[$0] { true } else { false } }
             let pinned = (prompt + 1 ..< (lastWork ?? prompt) + 1).filter {
                 switch rows[$0] {
-                case .compaction, .handoff: true
+                case .compaction, .handoff, .surface: true
                 default: false
                 }
             }
@@ -562,8 +562,10 @@ extension Fixtures {
             case var .handoff(handoff):
                 handoff.entry = take()
                 return .handoff(handoff)
-            case .child, .surface:
-                preconditionFailure("the fixtures write no children's cards or surfaces")
+            case let .surface(_, surface, call):
+                return .surface(entry: take(), surface: surface, call: call)
+            case .child:
+                preconditionFailure("the fixtures write no children's cards")
             }
         }
     }
@@ -625,7 +627,7 @@ private extension ImageRef {
     func held(by entry: UInt32) -> ImageRef {
         switch self {
         case let .held(_, index, bytes, hash): .held(entry: entry, index: index, bytes: bytes, hash: hash)
-        case .file: self
+        case .file, .surface: self
         }
     }
 }

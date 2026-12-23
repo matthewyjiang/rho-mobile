@@ -66,6 +66,8 @@ final class Store {
     /// The timeline of each session a screen shows, once the client
     /// attached it.
     var timelines: [SessionKey: LoadedTimeline]
+    /// What each followed session's `ui` calls showed, by the surface's ID.
+    var surfaces: [SessionKey: [String: Surface]] = [:]
     enum History: Equatable { case loading, failed, moved, joined(UInt64), rewind(UUID) }
     private(set) var history: [SessionKey: History] = [:]
     #if DEBUG
@@ -256,6 +258,10 @@ final class Store {
             timelines[SessionKey(machine: machine, id: session)]?.inputs.append(input)
         case let .inputResolved(machine, session, input):
             timelines[SessionKey(machine: machine, id: session)]?.inputs.removeAll { $0.id == input }
+        case let .surfaceChanged(machine, session, surface):
+            let key = SessionKey(machine: machine, id: session)
+            guard retiring[machine] == nil, follows[key] != nil else { return }
+            keep(surface, of: key)
         case let .sessionDetached(machine, session, reason):
             let key = SessionKey(machine: machine, id: session)
             guard retiring[machine] == nil, follows[key] != nil else { return }
@@ -406,6 +412,7 @@ final class Store {
         drafts[key] = nil
         let follow = follows.removeValue(forKey: key)
         timelines[key] = nil
+        surfaces[key] = nil
         history[key] = nil
         agents[key] = nil
         detached[key] = nil
@@ -756,6 +763,7 @@ final class Store {
         drafts = drafts.filter { $0.key.machine != machine }
         clearPushProblems(machine: machine)
         timelines = timelines.filter { $0.key.machine != machine }
+        surfaces = surfaces.filter { $0.key.machine != machine }
         closing = closing.filter { $0.key.machine != machine }
         follows = follows.filter { $0.key.machine != machine }
         detached = detached.filter { $0.key.machine != machine }
@@ -941,6 +949,38 @@ final class Store {
             return
         }
         try await client.answer(machine: key.machine, session: key.id, input: input.id, reply: reply)
+    }
+
+    // MARK: Surfaces
+
+    /// Keeps `surface` as it now stands: an edit's answer overtakes the
+    /// events queued before it, which are older.
+    private func keep(_ surface: Surface, of key: SessionKey) {
+        if let kept = surfaces[key]?[surface.id], kept.revision >= surface.revision { return }
+        surfaces[key, default: [:]][surface.id] = surface
+    }
+
+    /// Whether session `key` takes a surface's action now: the person
+    /// writes it, and its machine is connected.
+    func sendsSurfaces(of key: SessionKey) -> Bool {
+        guard case .person = timelines[key]?.composing.writer else { return false }
+        return write(for: key) != nil && machine(key.machine)?.state.isConnected == true
+    }
+
+    /// Changes control `target` of session `key`'s surface `surface`, at
+    /// once and in the app alone: a button sends it. The mockups' surfaces
+    /// stand still.
+    func edit(_ key: SessionKey, surface: String, _ target: SurfaceTarget, _ edit: SurfaceEdit) {
+        // Not attached any more: its surfaces go with its screen.
+        let now = try? client?.editSurface(machine: key.machine, session: key.id, surface: surface, target: target, edit: edit)
+        if let now { keep(now, of: key) }
+    }
+
+    /// Presses button `target` of session `key`'s surface `surface`,
+    /// returning once the daemon took what it sends, with the links it
+    /// opens. It is sent once, as a second might run what it asks for twice.
+    func press(_ key: SessionKey, surface: String, _ target: SurfaceTarget) async throws -> [String] {
+        try await client?.pressSurface(machine: key.machine, session: key.id, surface: surface, target: target) ?? []
     }
 
     // MARK: Starting a session

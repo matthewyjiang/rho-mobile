@@ -1,3 +1,4 @@
+import RhoMobileCore
 import SwiftUI
 import Textual
 
@@ -252,6 +253,33 @@ enum StatusLayout {
     /// The usage ring's stroke, growing with it rather than fixed as a
     /// hairline because it is the ring's own shape.
     static let usageRingLine = LayoutLength(2)
+}
+
+/// A surface a `ui` call shows. Its picture boxes are rho-ui's, in rems.
+enum SurfaceLayout {
+    /// The widest a card grows, rho-ui's 36 rem: a form reads badly
+    /// stretched over a phone on its side.
+    static let cardMaxWidth = LayoutLength(576)
+    /// The least an input in a row takes before the row wraps, rho-ui's
+    /// ten rem.
+    static let leastFill = LayoutLength(160)
+    /// An upright divider's least height: one line of the text beside it.
+    static let uprightDivider = LayoutLength(16)
+
+    /// The box of a picture of `size`; no width is the surface's own.
+    static func picture(_ size: ImageSize) -> (width: LayoutLength?, height: LayoutLength) {
+        switch size {
+        case .icon: (icon, icon)
+        case .avatar: (avatar, avatar)
+        case .smallFeature: (LayoutLength(128), LayoutLength(80))
+        case .mediumFeature: (LayoutLength(256), LayoutLength(160))
+        case .largeFeature: (LayoutLength(448), LayoutLength(256))
+        case .header: (nil, LayoutLength(160))
+        }
+    }
+
+    private static let icon = LayoutLength(20)
+    private static let avatar = LayoutLength(28)
 }
 
 /// A request card above the composer.

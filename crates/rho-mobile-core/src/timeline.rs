@@ -331,10 +331,16 @@ pub enum TimelineRow {
         /// header (rho-ui's `is_explained_wake`).
         explained: bool,
     },
-    /// A surface a `ui` call showed, which only the desktop draws.
+    /// A surface a `ui` call showed. It draws only while the session's
+    /// [`crate::Surface`] of that ID names its call: a later call that shows
+    /// the surface again draws it instead.
     Surface {
         /// The entry it is.
         entry: u32,
+        /// The surface's ID.
+        surface: String,
+        /// The call that showed it here.
+        call: String,
     },
     /// Consecutive tool calls and thoughts.
     Work(WorkRow),
@@ -757,7 +763,11 @@ impl TimelineRow {
                 returned: index(wake.returned()),
                 explained: explained(above, entries),
             },
-            Some(Entry::Surface(_)) => Self::Surface { entry: at },
+            Some(Entry::Surface(shown)) => Self::Surface {
+                entry: at,
+                surface: shown.surface().to_owned(),
+                call: shown.call().to_owned(),
+            },
             // `Timeline` puts every step in a work row.
             Some(step @ (Entry::Thought(_) | Entry::Tool(_))) => {
                 Self::Work(WorkRow::of(base + ix, std::slice::from_ref(step)))
