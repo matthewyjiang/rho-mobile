@@ -52,6 +52,23 @@ enum Fixtures {
         took: tallyTook
     )
 
+    /// Steps whose lines outrun the phone's width: a row of them, then a
+    /// live one showing its newest.
+    static let longSteps = timeline([
+        user("Why does the session reconnect twice?"),
+        work("Read 1 file, made 1 edit and ran 1 command", lead: .tool(.edit), [
+            thought("Tracing the second reconnect through the heartbeat and its stall timer", "The heartbeat declares a stall while the first redial is still running."),
+            tool("read_file(crates/rho-mobile-core/src/connection/heartbeat.rs:120-184)", .read, facts: [.stat("65 lines")], body: .code(language: "rs", text: topFn)),
+            tool("str_replace(crates/rho-mobile-core/src/connection/heartbeat.rs)", .edit, facts: [.changed(added: 128, removed: 46)], diffs: [sortDiff]),
+            tool("cargo test --locked -p rho-mobile-core --test client redials_after_a_stall", .execute, body: .text(text: "test result: ok. 1 passed; 0 failed")),
+        ]),
+        agent("The redial now holds the stall timer. Running the rest of the tests."),
+        work("Searched code 1 time and ran 1 command", lead: .tool(.execute), [
+            tool("grep(stall_timer, crates)", .search, facts: [.stat("3 matches")]),
+            tool("cargo test --locked --workspace --all-targets -- --nocapture reconnect", .execute, status: .running),
+        ]),
+    ], state: .running, since: 31)
+
     // The initial window cuts through a work run, with no later prompt.
     static func workHistory(from first: Int) -> LoadedTimeline {
         let steps = (max(1, first) ... 4).map { tool("read_file(part-\($0).rs)", .read) }

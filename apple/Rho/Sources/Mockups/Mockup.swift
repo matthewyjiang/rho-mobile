@@ -205,6 +205,10 @@ struct Mockup: Identifiable {
         Mockup(id: "04-session-step", path: [tally], seed: Seed(folds: Folds(
             open: steps.open.union([.step(edits.steps[0].entry)])
         )), change: done),
+        // Lines too long for the phone, each cut to one, its facts whole.
+        Mockup(id: "04-session-long-steps", path: [tally], seed: Seed(folds: Folds(
+            open: [.row(Fixtures.longSteps.rows[1].entry)]
+        ))) { $0.timelines[Fixtures.tally] = Fixtures.longSteps },
         Mockup(id: "04-session-keyboard", path: [tally], seed: Seed(draft: jsonFlag, focusComposer: true), change: done),
         // Long enough to cross the navigation bar: at its newest rows,
         // scrolled up, and each with the keyboard up.
