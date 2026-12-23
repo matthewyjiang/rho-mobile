@@ -6,10 +6,9 @@ struct SurfaceRowPart: LayoutValueKey {
     enum Width: Equatable {
         /// Its own.
         case own
-        /// At least the row's `leastFill`, and this share of the width the
-        /// row has left. One that `keepsOwn` is never narrower than its own
-        /// either, as a date picker, which doesn't shrink.
-        case fills(Double, keepsOwn: Bool)
+        /// At least `least`, unless the row is narrower, and this share of
+        /// the width the row has left.
+        case fills(Double, least: CGFloat)
         /// Its own, and as tall as its line: an upright divider.
         case stands
     }
@@ -24,9 +23,6 @@ struct SurfaceRowLayout: Layout {
     let align: Align
     /// Between children, and between lines.
     let spacing: CGFloat
-    /// The least width of a child that fills the row, unless the row is
-    /// narrower.
-    let leastFill: CGFloat
 
     private struct Line {
         var children: [(index: Int, width: CGFloat)] = []
@@ -76,8 +72,7 @@ struct SurfaceRowLayout: Layout {
             let own = switch subview[SurfaceRowPart.self] {
             // Not a field's own, which is its text's: the row would move as
             // the person types.
-            case .fills(_, keepsOwn: false): leastFill
-            case .fills(_, keepsOwn: true): max(leastFill, subview.sizeThatFits(.unspecified).width)
+            case let .fills(_, least): least
             case .own, .stands: subview.sizeThatFits(.unspecified).width
             }
             let least = min(own, room)

@@ -169,7 +169,7 @@ struct SurfaceChoices: View {
             switch style {
             case .chips, .oneChip:
                 SurfaceRowLayout(
-                    justify: .start, align: .center, spacing: layout[Space.sibling], leastFill: layout[SurfaceLayout.leastFill]
+                    justify: .start, align: .center, spacing: layout[Space.sibling]
                 ) {
                     ForEach(options.indices, id: \.self) { chip($0) }
                 }

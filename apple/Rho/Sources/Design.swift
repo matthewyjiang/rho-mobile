@@ -1,4 +1,3 @@
-import RhoMobileCore
 import SwiftUI
 import Textual
 
@@ -263,23 +262,20 @@ enum SurfaceLayout {
     /// The least an input in a row takes before the row wraps, rho-ui's
     /// ten rem.
     static let leastFill = LayoutLength(160)
+    /// The same for a date and a time: the system's compact picker, which
+    /// doesn't shrink, and its Clear button.
+    static let leastMoment = LayoutLength(280)
     /// An upright divider's least height: one line of the text beside it.
     static let uprightDivider = LayoutLength(16)
-
-    /// The box of a picture of `size`; no width is the surface's own.
-    static func picture(_ size: ImageSize) -> (width: LayoutLength?, height: LayoutLength) {
-        switch size {
-        case .icon: (icon, icon)
-        case .avatar: (avatar, avatar)
-        case .smallFeature: (LayoutLength(128), LayoutLength(80))
-        case .mediumFeature: (LayoutLength(256), LayoutLength(160))
-        case .largeFeature: (LayoutLength(448), LayoutLength(256))
-        case .header: (nil, LayoutLength(160))
-        }
-    }
-
-    private static let icon = LayoutLength(20)
-    private static let avatar = LayoutLength(28)
+    /// Picture boxes, by the size a surface names.
+    static let iconSide = LayoutLength(20)
+    static let avatarSide = LayoutLength(28)
+    static let smallWidth = LayoutLength(128)
+    static let smallHeight = LayoutLength(80)
+    static let mediumWidth = LayoutLength(256)
+    static let mediumHeight = LayoutLength(160)
+    static let largeWidth = LayoutLength(448)
+    static let largeHeight = LayoutLength(256)
 }
 
 /// A request card above the composer.

@@ -50,15 +50,20 @@ extension Fixtures {
     /// The other inputs, two of them side by side.
     static let everyInput = surface(card([
         .row(children: [
-            SurfaceChild(node: field("First name", "Ada"), weight: 1),
-            SurfaceChild(node: field("Last name", "Lovelace"), weight: 1),
+            SurfaceChild(node: field("First name", "Ada"), width: .fills(share: 1, moment: false)),
+            SurfaceChild(node: field("Last name", "Lovelace"), width: .fills(share: 1, moment: false)),
         ], justify: .start, align: .stretch),
         .row(children: [
-            SurfaceChild(node: .column(children: [caption("From"), field("", "main")], align: .stretch), weight: 1),
-            SurfaceChild(node: .column(children: [caption("To"), field("", "")], align: .stretch), weight: 1),
+            SurfaceChild(node: .column(children: [caption("From"), field("", "main")], align: .stretch), width: .fills(share: 1, moment: false)),
+            SurfaceChild(node: .column(children: [caption("To"), field("", "")], align: .stretch), width: .fills(share: 1, moment: false)),
         ], justify: .start, align: .stretch),
         field("Token", "hunter2", .obscured),
         .moment(input: input("Not before"), kind: .dateTime, value: SurfaceMoment(year: 2027, month: 1, day: 31, hour: 9, minute: 30)),
+        .row(children: ["From", "To"].map { label in
+            SurfaceChild(node: .column(children: [
+                .moment(input: input(label), kind: .dateTime, value: SurfaceMoment(year: 2027, month: 2, day: 1, hour: 18, minute: 0)),
+            ], align: .stretch), width: .fills(share: 1, moment: true))
+        }, justify: .start, align: .stretch),
         .moment(input: input("Remind me"), kind: .date, value: nil),
         .choices(input: input("Checks"), options: options(["Format", "Lints", "Tests"], on: [0, 2]), style: .checkboxes),
         .choices(input: input("Languages"), options: options(["Rust", "Swift", "Kotlin", "Go", "TypeScript"], on: [0, 1]), style: .chips),
@@ -97,7 +102,7 @@ extension Fixtures {
 
     private static func caption(_ text: String) -> SurfaceNode { .text(text: text, caption: true) }
 
-    private static func own(_ node: SurfaceNode) -> SurfaceChild { SurfaceChild(node: node, weight: nil) }
+    private static func own(_ node: SurfaceNode) -> SurfaceChild { SurfaceChild(node: node, width: .own) }
 
     private static func icon(_ name: String) -> SurfaceChild { own(.icon(name: name)) }
 

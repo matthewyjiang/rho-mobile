@@ -406,9 +406,8 @@ fn a_whole_replay_shows_its_surfaces_anew() {
         phone.fake.restart();
         phone.replayed(Resume::Rewind).await;
         let (now, calls) = drawn(&phone);
+        assert_eq!(calls.len(), 1, "the replay shows the form");
         assert_eq!(now.as_ref(), calls.last());
-        let root = phone.surfaces[FORM_SURFACE].root.as_ref();
-        let name = root.map(|root| field(root, "name").value.as_str());
-        assert_ne!(name, Some("api"));
+        assert_eq!(field(phone.root(FORM_SURFACE), "name").value, "");
     });
 }

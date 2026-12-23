@@ -889,8 +889,8 @@ impl Client {
     /// as `edit` says, in the app alone: the session hears of it with the
     /// next button that sends it. Returns the surface as it then stands,
     /// checks and all, which also comes as [`ClientEvent::SurfaceChanged`];
-    /// `None` if the session has no such surface. An edit the control
-    /// doesn't take changes nothing.
+    /// `None` if nothing changed, as when the control went or doesn't take
+    /// the edit.
     ///
     /// # Errors
     ///
@@ -905,10 +905,7 @@ impl Client {
     ) -> Result<Option<Surface>, ClientError> {
         let link = self.inner.machine(machine)?;
         let mut state = link.state();
-        state.open(session)?;
-        let Some((events, open)) = state.session(session) else {
-            return Ok(None);
-        };
+        let (events, open) = state.followed(session)?;
         open.surfaces.edit(surface, target, edit);
         let changed = note_surfaces(events, machine, session, open);
         Ok(changed.into_iter().find(|changed| changed.id == surface))
@@ -940,10 +937,8 @@ impl Client {
         let (pressed, writable, serial) = {
             let mut state = link.state();
             let writable = state.writable(session);
-            let serial = state.open(session)?.serial;
-            let Some((events, open)) = state.session(session) else {
-                return Ok(Vec::new());
-            };
+            let (events, open) = state.followed(session)?;
+            let serial = open.serial;
             let pressed = open.surfaces.press(surface, target);
             note_surfaces(events, machine, session, open);
             (pressed?, writable, serial)
@@ -1892,6 +1887,14 @@ impl LinkState {
     fn session(&mut self, session: &str) -> Option<(&Events, &mut Open)> {
         let open = self.sessions.get_mut(session)?;
         Some((&self.events, open))
+    }
+
+    /// [`Self::session`], or that it isn't followed.
+    fn followed(&mut self, session: &str) -> Result<(&Events, &mut Open), ClientError> {
+        self.session(session)
+            .ok_or_else(|| ClientError::NotAttached {
+                session: session.to_owned(),
+            })
     }
 
     fn open(&mut self, session: &str) -> Result<&mut Open, ClientError> {

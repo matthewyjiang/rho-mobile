@@ -20,7 +20,7 @@ use std::{
 
 use rho_ui_core::{
     surface::{
-        Action, Align, Axis, Button, ButtonVariant, ChoiceStyle, Choices, Failure, Field,
+        Action, Align, Axis, Button, ButtonVariant, Child, ChoiceStyle, Choices, Failure, Field,
         FieldKind, ImageFit, ImageSize, Input, Justify, Label, Media, MediaKind, Moment, Node,
         Placeholder, Problem, SliderRange, Stack, SurfaceAction, SurfaceStore, SurfaceTree, Tabs,
         Target, TextStyle,
@@ -206,10 +206,24 @@ pub enum SurfaceNode {
 pub struct SurfaceChild {
     /// The child.
     pub node: SurfaceNode,
-    /// Its share of the room left over in the row, as CSS `flex-grow`: its
-    /// own, or an equal one for an input or what holds one, whose own width
-    /// would be its text's. `None` keeps its own width.
-    pub weight: Option<f64>,
+    /// How wide it is.
+    pub width: SurfaceWidth,
+}
+
+/// How wide a child of a [`SurfaceNode::Row`] is.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Enum)]
+pub enum SurfaceWidth {
+    /// Its own.
+    Own,
+    /// It fills the row, beside others that do: one with a weight, an input,
+    /// or what holds an input, whose own width would be its text's.
+    Fills {
+        /// Its share of the room left over in the row, as CSS `flex-grow`.
+        share: f64,
+        /// Whether it holds a [`SurfaceNode::Moment`], whose control needs
+        /// more room than a text field.
+        moment: bool,
+    },
 }
 
 /// What a button or a modal's trigger shows.
@@ -499,8 +513,11 @@ pub enum ChoiceStyle {
 }
 
 // rho-ui-core: what rho-ui's panel keeps of a surface and says of its
-// controls (`surface_view`: `has_problem`, `with_messages`, `number_value`,
-// which children fill a row), restated here for the phone; to share.
+// controls (`surface_view`), restated here for the phone, to share: which
+// buttons wait (`has_problem`), what a tap on an option writes (`picked`),
+// a slider's value on its step and as JSON (`snapped`, `number`), which
+// children fill a row (`width`), what media is called and when it links
+// (`media`), and the words for a placeholder and "Enter a number".
 /// The surfaces of a followed session: rho-ui-core's store, and what
 /// rho-ui's desktop keeps of each in its panel. Kept while the session is
 /// followed again, unless the daemon replays the whole conversation, which
@@ -514,7 +531,8 @@ pub(crate) struct Surfaces {
     /// The tab each `Tabs` shows, once the person picked one.
     tabs: HashMap<(String, SurfaceTarget), usize>,
     /// The surfaces with an action on its way, each while its press holds
-    /// the other end, so a press given up leaves none sending.
+    /// the other end, so a press given up leaves none sending: the app reads
+    /// that with the surface's next change.
     sending: HashMap<String, Weak<()>>,
     /// The surfaces changed here since [`Self::take_changed`], besides those
     /// the store says.
@@ -530,7 +548,7 @@ pub(crate) struct Surfaces {
 struct Draft {
     text: String,
     /// The data model's value under it: once the model says otherwise, the
-    /// field shows that.
+    /// draft goes and the field shows that.
     model: String,
 }
 
@@ -564,18 +582,35 @@ impl Surfaces {
     }
 
     /// Takes the surfaces `session`, caught up, placed since the last call.
-    /// A replay after a saved entry places again those after it, which the
-    /// store has already, with what the person entered.
+    /// A replay after a saved entry places again those after it. The store
+    /// has those up to the call it draws a surface under already, with what
+    /// the person entered since.
+    // rho-ui-core: a call that changes a surface made before the replay's
+    // window has nothing to change, and `prepend_history` drops the older
+    // call once its page is in, so the surface stays refused. The desktop's
+    // does too.
     pub(crate) fn sync(&mut self, session: &mut Session) {
         if self.replaced {
-            // Those the conversation no longer shows are told as gone.
+            // Those the conversation no longer shows are told as gone. An
+            // action on its way still is.
             *self = Self {
                 changed: std::mem::take(&mut self.told),
+                sending: std::mem::take(&mut self.sending),
                 ..Self::default()
             };
         }
-        for placed in session.take_placed_surfaces() {
-            if !self.store.draws(placed.shown()) {
+        let placed = session.take_placed_surfaces();
+        let mut had: HashMap<String, usize> = HashMap::new();
+        for (ix, placed) in placed.iter().enumerate() {
+            if self.store.draws(placed.shown()) {
+                had.insert(placed.shown().surface().to_owned(), ix);
+            }
+        }
+        for (ix, placed) in placed.into_iter().enumerate() {
+            if had
+                .get(placed.shown().surface())
+                .is_none_or(|had| ix > *had)
+            {
                 self.store.show(placed);
             }
         }
@@ -586,7 +621,28 @@ impl Surfaces {
         let mut changed = std::mem::take(&mut self.changed);
         changed.extend(self.store.take_changed());
         self.told.extend(changed.iter().cloned());
+        for surface in &changed {
+            self.prune(surface);
+        }
         changed.iter().map(|surface| self.read(surface)).collect()
+    }
+
+    /// Drops what is kept of `surface`'s controls that went, and its drafts
+    /// whose value was changed under them.
+    fn prune(&mut self, surface: &str) {
+        let kept = self.drafts.keys().chain(self.tabs.keys());
+        if !kept.into_iter().any(|(of, _)| of == surface) {
+            return;
+        }
+        let tree = self.store.tree(surface);
+        let node = |target: &SurfaceTarget| tree.as_ref().and_then(|tree| find(&tree.root, target));
+        self.drafts.retain(|(of, target), draft| {
+            of != surface
+                || matches!(node(target), Some(Node::Field(field))
+                    if field.kind == FieldKind::Number && field.value == draft.model)
+        });
+        self.tabs
+            .retain(|(of, target), _| of != surface || matches!(node(target), Some(Node::Tabs(_))));
     }
 
     /// `surface` as it stands.
@@ -613,9 +669,7 @@ impl Surfaces {
 
     /// What `field` of `surface` holds that isn't a number, if it does.
     fn draft(&self, surface: &str, field: &Field) -> Option<&Draft> {
-        self.drafts
-            .get(&key(surface, &field.input.target))
-            .filter(|draft| field.kind == FieldKind::Number && draft.model == field.value)
+        self.drafts.get(&key(surface, &field.input.target))
     }
 
     /// The tab `tabs` of `surface` shows: the first until the person picks
@@ -926,9 +980,7 @@ impl Reader<'_> {
                 children: (stack.children.iter())
                     .map(|child| SurfaceChild {
                         node: self.node(&child.node),
-                        weight: child
-                            .weight
-                            .or_else(|| holds_input(&child.node).then_some(1.0)),
+                        width: width(child),
                     })
                     .collect(),
                 justify: stack.justify,
@@ -949,15 +1001,18 @@ impl Reader<'_> {
                 size: media.size,
             };
         }
-        let file = media.url.rsplit('/').next().unwrap_or_default();
-        let name = match (media.description.as_str(), file, media.kind) {
-            ("", "", MediaKind::Image) => "Image",
-            ("", "", MediaKind::Video) => "Video",
-            ("", "", MediaKind::Audio) => "Audio",
-            ("", file, _) => file,
-            (description, _, _) => description,
-        };
         let web = media.url.starts_with("https://") || media.url.starts_with("http://");
+        // A `data:` URL's last part is its bytes.
+        let file = (media.url.rsplit('/').next()).filter(|file| web && !file.is_empty());
+        let what = match media.kind {
+            MediaKind::Image => "Image",
+            MediaKind::Video => "Video",
+            MediaKind::Audio => "Audio",
+        };
+        let name = Some(media.description.as_str())
+            .filter(|description| !description.is_empty())
+            .or(file)
+            .unwrap_or(what);
         SurfaceNode::Media {
             kind: media.kind,
             name: name.to_owned(),
@@ -1101,14 +1156,27 @@ fn input(node: &Node) -> Option<&Input> {
     }
 }
 
-/// Whether `node` is, or holds, an input as wide as the room it is given: a
-/// modal's shows in its dialog instead.
-fn holds_input(node: &Node) -> bool {
-    match node {
-        Node::Field(_) | Node::Slider(_) | Node::Choices(_) => true,
-        Node::Modal(_) => false,
-        _ => node.children().into_iter().any(holds_input),
+/// How wide `child` of a row is.
+fn width(child: &Child) -> SurfaceWidth {
+    let moment = holds(&child.node, |node| {
+        matches!(node, Node::Field(field)
+            if matches!(field.kind, FieldKind::Date | FieldKind::Time | FieldKind::DateTime))
+    });
+    let input = holds(&child.node, |node| {
+        matches!(node, Node::Field(_) | Node::Slider(_) | Node::Choices(_))
+    });
+    match child.weight.or_else(|| input.then_some(1.0)) {
+        Some(share) => SurfaceWidth::Fills { share, moment },
+        None => SurfaceWidth::Own,
     }
+}
+
+/// Whether `node`, or one that shows in it, is as `wanted` says: what a
+/// modal holds shows in its dialog instead.
+fn holds(node: &Node, wanted: fn(&Node) -> bool) -> bool {
+    wanted(node)
+        || !matches!(node, Node::Modal(_))
+            && (node.children().into_iter()).any(|child| holds(child, wanted))
 }
 
 /// The control `target` names under `root`.

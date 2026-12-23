@@ -117,11 +117,11 @@ struct SurfaceNodeView: View {
             }
         case let .row(children, justify, align):
             SurfaceRowLayout(
-                justify: justify, align: align, spacing: layout[Space.sibling], leastFill: layout[SurfaceLayout.leastFill]
+                justify: justify, align: align, spacing: layout[Space.sibling]
             ) {
                 ForEach(children.indices, id: \.self) { ix in
                     SurfaceNodeView(node: children[ix].node, form: form)
-                        .layoutValue(key: SurfaceRowPart.self, value: children[ix].part)
+                        .layoutValue(key: SurfaceRowPart.self, value: children[ix].part(layout))
                 }
             }
         case let .column(children, align):
@@ -176,10 +176,13 @@ struct SurfaceNodeView: View {
 }
 
 private extension SurfaceChild {
-    var part: SurfaceRowPart.Width {
+    func part(_ layout: LayoutScale) -> SurfaceRowPart.Width {
         if case .divider(vertical: true) = node { return .stands }
-        let keepsOwn = if case .moment = node { true } else { false }
-        return weight.map { .fills($0, keepsOwn: keepsOwn) } ?? .own
+        return switch width {
+        case .own: .own
+        case let .fills(share, moment):
+            .fills(share, least: layout[moment ? SurfaceLayout.leastMoment : SurfaceLayout.leastFill])
+        }
     }
 }
 
@@ -328,11 +331,32 @@ private struct SurfacePicture: View {
             let title = name.isEmpty ? "Image" : name
             framed
                 .contentShape(.rect)
-                .onTapGesture { if zooms { source.pictures.tapped(key, name: title) } }
+                .onTapGesture { if zooms || unread { source.pictures.tapped(key, name: title) } }
                 .accessibilityElement()
                 .accessibilityLabel(title)
-                .accessibilityAddTraits(zooms ? [.isImage, .isButton] : .isImage)
-                .task(id: key) { load = await source.pictures.load(key) }
+                .accessibilityValue(why ?? "")
+                .accessibilityAddTraits(zooms || unread ? [.isImage, .isButton] : .isImage)
+                .task(id: TaskID(key: key, retries: source.pictures.retries[key.session] ?? 0)) {
+                    load = await source.pictures.load(key)
+                }
+        }
+    }
+
+    /// What reads it again, as a transcript's tile is.
+    private struct TaskID: Hashable {
+        let key: PictureKey
+        let retries: Int
+    }
+
+    /// Whether a tap reads it again.
+    private var unread: Bool {
+        if case .unread = load { true } else { false }
+    }
+
+    private var why: String? {
+        switch load {
+        case let .refused(why)?, let .unread(why)?: why
+        case .shown?, nil: nil
         }
     }
 
@@ -343,7 +367,7 @@ private struct SurfacePicture: View {
     }
 
     @ViewBuilder private var framed: some View {
-        let (wide, height) = SurfaceLayout.picture(size)
+        let (wide, height) = size.box
         let width = wide.map { layout[$0] }
         let box = drawn
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -370,10 +394,28 @@ private struct SurfacePicture: View {
             case .none: Color.clear.overlay { own }
             case .scaleDown: ViewThatFits { own; whole }
             }
-        case .refused?, .unread?:
-            Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
+        case let .refused(why)?, let .unread(why)?:
+            if size == .icon || size == .avatar {
+                Image(systemName: "photo.badge.exclamationmark").foregroundStyle(.secondary)
+            } else {
+                PictureProblem(name: name.isEmpty ? "Image" : name, why: why).background(.fill.quaternary)
+            }
         case nil:
             Rectangle().fill(.fill.quaternary)
+        }
+    }
+}
+
+private extension ImageSize {
+    /// Its picture's box; no width is the surface's own.
+    var box: (width: LayoutLength?, height: LayoutLength) {
+        switch self {
+        case .icon: (SurfaceLayout.iconSide, SurfaceLayout.iconSide)
+        case .avatar: (SurfaceLayout.avatarSide, SurfaceLayout.avatarSide)
+        case .smallFeature: (SurfaceLayout.smallWidth, SurfaceLayout.smallHeight)
+        case .mediumFeature: (SurfaceLayout.mediumWidth, SurfaceLayout.mediumHeight)
+        case .largeFeature: (SurfaceLayout.largeWidth, SurfaceLayout.largeHeight)
+        case .header: (nil, SurfaceLayout.mediumHeight)
         }
     }
 }
