@@ -268,19 +268,40 @@ enum PictureLink {
 @MainActor
 final class PictureVisibility {
     private var shown = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var waiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
 
     func show() {
         guard !shown else { return }
         shown = true
-        let pending = waiters
-        waiters = []
-        for waiter in pending { waiter.resume() }
+        let pending = waiters.values
+        waiters = [:]
+        for waiter in pending { waiter.resume(returning: true) }
     }
 
-    func wait() async {
+    func wait() async throws {
         if shown { return }
-        await withCheckedContinuation { waiters.append($0) }
+        try Task.checkCancellation()
+        let id = UUID()
+        let resumed: Bool = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if shown {
+                    continuation.resume(returning: true)
+                } else if Task.isCancelled {
+                    continuation.resume(returning: false)
+                } else {
+                    waiters[id] = continuation
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                self.cancel(id)
+            }
+        }
+        if !resumed { throw CancellationError() }
+    }
+
+    private func cancel(_ id: UUID) {
+        waiters.removeValue(forKey: id)?.resume(returning: false)
     }
 }
 
@@ -295,56 +316,40 @@ struct PictureLoader: AttachmentLoader {
 
     func attachment(for url: URL, text: String, environment _: ColorEnvironmentValues) async throws -> AnyAttachment {
         guard let source, let entry else { throw CancellationError() }
-        if let visible { await visible.wait() }
+        if let visible { try await visible.wait() }
         let src = url.absoluteString
         let name = text.isEmpty ? src : text
         let key = source.key(.file(entry: entry, src: src))
         // Textual sizes an attachment once, when the loader returns. Wait
         // until the header size or the failure is known, so that size is
         // the one the picture or the missing card will keep.
-        let load = Task { await source.pictures.load(key, name: name) }
-        while true {
-            let state = await MainActor.run { source.pictures.layout(of: key) }
-            if let thumbnail = state.thumbnail {
-                return AnyAttachment(PictureAttachment(key: key, name: name, thumbnail: thumbnail) as any Textual.Attachment)
-            }
-            switch state.outcome {
-            case let .refused(why)?, let .unread(why)?:
-                return AnyAttachment(MissingPicture(key: key, name: name, detail: "\(src) · \(why)") as any Textual.Attachment)
-            case .shown?, nil:
-                break
-            }
-            if let pixels = state.pixels {
-                return AnyAttachment(
-                    LoadingPicture(key: key, name: name, pixels: pixels, pictures: source.pictures) as any Textual.Attachment
-                )
-            }
-            if load.isCancelled { throw CancellationError() }
-            try Task.checkCancellation()
-            await Task.yield()
+        switch try await source.pictures.prepare(key, name: name) {
+        case let .shown(thumbnail):
+            return AnyAttachment(PictureAttachment(key: key, name: name, thumbnail: thumbnail) as any Textual.Attachment)
+        case let .sized(pixels):
+            return AnyAttachment(
+                LoadingPicture(key: key, name: name, src: src, pixels: pixels, pictures: source.pictures) as any Textual.Attachment
+            )
+        case let .refused(why), let .unread(why):
+            return AnyAttachment(MissingPicture(key: key, name: name, detail: "\(src) · \(why)") as any Textual.Attachment)
         }
     }
 }
 
-/// What a message image's layout needs while it loads.
-extension Pictures {
-    func layout(of key: PictureKey) -> (pixels: CGSize?, outcome: Outcome?, thumbnail: Thumbnail?) {
-        (pixels[key], outcomes[key], cached(key))
-    }
-}
-
 /// A message image whose header size is known and whose bitmap is still
-/// decoding: the box it will keep, filled when the thumbnail arrives.
+/// decoding: the box it will keep, filled when the thumbnail arrives, or
+/// the missing-file card inside that box if decode fails.
 struct LoadingPicture: Attachment {
     let key: PictureKey
     let name: String
+    let src: String
     let pixels: CGSize
     let pictures: Pictures
 
     var description: String { name }
 
     var body: some View {
-        LoadingPictureView(key: key, pictures: pictures)
+        LoadingPictureView(key: key, name: name, src: src, pictures: pictures)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, in environment: TextEnvironmentValues) -> CGSize {
@@ -363,17 +368,25 @@ struct LoadingPicture: Attachment {
 /// Draws a decoding message image into the box its header reserved.
 private struct LoadingPictureView: View {
     let key: PictureKey
+    let name: String
+    let src: String
     let pictures: Pictures
 
     var body: some View {
-        // The thumbnail cache is not observed; the outcome is, and it
-        // changes when the decode finishes.
-        let _ = pictures.outcomes[key]
-        if let thumbnail = pictures.cached(key) {
-            Image(decorative: thumbnail.image, scale: 1)
-                .resizable()
-                .clipShape(.rect(cornerRadius: CGFloat(thumbnail.image.width) * PictureLayout.imageCornerRatio))
-        } else {
+        switch pictures.outcomes[key] {
+        case .shown?:
+            if let thumbnail = pictures.cached(key) {
+                Image(decorative: thumbnail.image, scale: 1)
+                    .resizable()
+                    .clipShape(.rect(cornerRadius: CGFloat(thumbnail.image.width) * PictureLayout.imageCornerRatio))
+            } else {
+                Rectangle().fill(.fill.quaternary)
+            }
+        case let .refused(why)?, let .unread(why)?:
+            PictureProblem(name: name, why: "\(src) · \(why)")
+                .background(.fill.quaternary, in: .rect(cornerRadius: Radius.content.points))
+                .overlay(RoundedRectangle(cornerRadius: Radius.content.points).strokeBorder(.separator))
+        case nil:
             Rectangle().fill(.fill.quaternary)
         }
     }

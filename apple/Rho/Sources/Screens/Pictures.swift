@@ -39,6 +39,15 @@ final class Pictures {
         case unread(String)
     }
 
+    /// What a message image needs to size itself once: the decoded picture,
+    /// its header size while it decodes, or why it can't show.
+    enum Prepared: Sendable {
+        case shown(Thumbnail)
+        case sized(CGSize)
+        case refused(String)
+        case unread(String)
+    }
+
     /// How a picture's last fetch went, without the picture: what VoiceOver
     /// says of it.
     enum Outcome: Hashable {
@@ -70,6 +79,7 @@ final class Pictures {
     @ObservationIgnored private let fetch: @Sendable (PictureKey) async throws -> Data
     @ObservationIgnored private let thumbnails: ThumbnailCache
     @ObservationIgnored private var loading: [PictureKey: Task<Load, Never>] = [:]
+    @ObservationIgnored private var preparedWaiters: [PictureKey: [UUID: CheckedContinuation<Prepared?, Never>]] = [:]
 
     /// The longest side a picture is decoded to in the transcript: the
     /// widest iPhone's screen in pixels (440 pt at 3x), so it is sharp at
@@ -107,32 +117,99 @@ final class Pictures {
         case let .unread(why)?: return .unread(why)
         case .shown?, nil: break
         }
-        if let task = loading[key] { return await task.value }
+        return await startLoad(key).value
+    }
+
+    /// Waits until `key` has a decoded picture, a header size, or a failure,
+    /// starting the fetch if needed. Throws `CancellationError` if cancelled
+    /// or forgotten while waiting.
+    func prepare(_ key: PictureKey, name: String) async throws -> Prepared {
+        if !mentions.contains(where: { $0.key == key }) {
+            mentions.append(Mention(key: key, name: name))
+        }
+        if let shown = thumbnails.object(forKey: KeyBox(key)) {
+            pixels[key] = shown.thumbnail.pixels
+            outcomes[key] = .shown(shown.thumbnail.fingerprint)
+            return .shown(shown.thumbnail)
+        }
+        switch outcomes[key] {
+        case let .refused(why)?: return .refused(why)
+        case let .unread(why)?: return .unread(why)
+        case .shown?, nil: break
+        }
+        _ = startLoad(key)
+        if let size = pixels[key] {
+            return .sized(size)
+        }
+        try Task.checkCancellation()
+        let id = UUID()
+        let prepared: Prepared? = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(returning: nil)
+                } else {
+                    preparedWaiters[key, default: [:]][id] = continuation
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                self.cancelPreparedWaiter(key: key, id: id)
+            }
+        }
+        guard let prepared else { throw CancellationError() }
+        return prepared
+    }
+
+    private func startLoad(_ key: PictureKey) -> Task<Load, Never> {
+        if let task = loading[key] { return task }
         let fetch = fetch
         let task = Task {
             let load = await Self.read(key, fetch: fetch) { size in
+                guard !Task.isCancelled else { return }
                 self.pixels[key] = size
+                self.resumePreparedWaiters(for: key, with: .sized(size))
             }
             // An entry that went while it read is forgotten, not cached
             // under the entry that may take its place.
-            guard !Task.isCancelled else { return load }
+            guard !Task.isCancelled else {
+                self.resumePreparedWaiters(for: key, with: nil)
+                return load
+            }
             self.loading[key] = nil
             switch load {
             case let .shown(thumbnail):
                 self.pixels[key] = thumbnail.pixels
                 self.thumbnails.setObject(ThumbnailBox(thumbnail), forKey: KeyBox(key), cost: thumbnail.cost)
                 self.outcomes[key] = .shown(thumbnail.fingerprint)
+                self.resumePreparedWaiters(for: key, with: .shown(thumbnail))
             case let .refused(why):
                 self.pixels[key] = nil
                 self.outcomes[key] = .refused(why)
+                self.resumePreparedWaiters(for: key, with: .refused(why))
             case let .unread(why):
                 self.pixels[key] = nil
                 self.outcomes[key] = .unread(why)
+                self.resumePreparedWaiters(for: key, with: .unread(why))
             }
             return load
         }
         loading[key] = task
-        return await task.value
+        return task
+    }
+
+    private func resumePreparedWaiters(for key: PictureKey, with prepared: Prepared?) {
+        guard let waiters = preparedWaiters.removeValue(forKey: key) else { return }
+        for waiter in waiters.values {
+            waiter.resume(returning: prepared)
+        }
+    }
+
+    private func cancelPreparedWaiter(key: PictureKey, id: UUID) {
+        guard let waiter = preparedWaiters[key]?.removeValue(forKey: id) else { return }
+        if preparedWaiters[key]?.isEmpty == true {
+            preparedWaiters[key] = nil
+        }
+        waiter.resume(returning: nil)
     }
 
     /// The decoded picture `key` names, if it is in the cache.
@@ -206,6 +283,10 @@ final class Pictures {
             pixels[key] = nil
             forgot = true
         }
+        for key in preparedWaiters.keys.filter(gone) {
+            resumePreparedWaiters(for: key, with: nil)
+            forgot = true
+        }
         let before = mentions.count
         mentions.removeAll { mention in gone(mention.key) }
         forgot = forgot || mentions.count != before
@@ -225,6 +306,9 @@ final class Pictures {
         for key in loading.keys.filter({ $0.session == session }) {
             loading[key]?.cancel()
             loading[key] = nil
+        }
+        for key in preparedWaiters.keys.filter({ $0.session == session }) {
+            resumePreparedWaiters(for: key, with: nil)
         }
         mentions.removeAll { $0.key.session == session }
         if viewing?.key.session == session { viewing = nil }
