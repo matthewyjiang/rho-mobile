@@ -81,7 +81,7 @@ private struct StepView: View {
         WorkLine(
             open: open,
             title: heading(open: open),
-            preview: open == false || showsTitleBelow,
+            preview: open != true || showsTitleBelow,
             facts: facts
         ) { icon }
     }
@@ -148,9 +148,9 @@ private extension DisclosureGroupStyle where Self == WorkLineDisclosure {
     static var workLine: WorkLineDisclosure { WorkLineDisclosure() }
 }
 
-/// A preview is one line, its facts beside the title it truncates (below it
-/// at accessibility sizes, which leave no room beside). A summary, or the
-/// only copy of an expanded label, is never cut.
+/// A preview is one line, as the desktop cuts a step's, its facts beside the
+/// title it truncates (below it at accessibility sizes, which leave no room
+/// beside). A summary, or the only copy of an expanded label, is never cut.
 private struct WorkLine<Icon: View>: View {
     let open: Bool?
     let title: Text
@@ -178,12 +178,12 @@ private struct WorkLine<Icon: View>: View {
         let label = title.lineLimit(preview ? 1 : nil)
         if let facts {
             let detail = facts.font(.caption).monospacedDigit()
-            if preview && !size.isAccessibilitySize {
-                HStack(spacing: layout[Space.compact]) { label; detail.fixedSize() }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: layout[Space.compact]) { label; detail }
-                        .fixedSize(horizontal: true, vertical: false)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: layout[Space.compact]) { label; detail }
+                    .fixedSize(horizontal: true, vertical: false)
+                if preview && !size.isAccessibilitySize {
+                    HStack(spacing: layout[Space.compact]) { label; detail.fixedSize() }
+                } else {
                     VStack(alignment: .leading, spacing: layout[Row.detail]) { label; detail }
                 }
             }
