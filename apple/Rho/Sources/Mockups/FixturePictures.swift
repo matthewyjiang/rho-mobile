@@ -69,6 +69,7 @@ extension Fixtures {
                 throw ImageError.Unread(message: "It's no longer in the session.")
             }
             return held
+        case .surface: return plot
         }
     }
 

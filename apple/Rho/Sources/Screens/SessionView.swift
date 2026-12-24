@@ -34,6 +34,8 @@ struct SessionView: View {
     @Bindable private var draft: SessionDraft
     private var attachments: ComposerAttachments { draft.attachments }
     @FocusState private var composing: Bool
+    /// The field of a surface being typed in, if one is.
+    @FocusedValue(\.surfaceFieldFocus) private var surfaceField
     @State private var folds: Folds
     @State private var position: ScrollPosition
     @State private var scrolling = false
@@ -106,7 +108,7 @@ struct SessionView: View {
                 if let timeline {
                     if timeline.earlier != nil { historyButton }
                     TranscriptView(
-                        timeline: timeline, machine: key.machine, folds: transcriptFolds, clock: store.clock,
+                        timeline: timeline, session: key, folds: transcriptFolds, clock: store.clock,
                         showingInput: activeRequest != nil && !composing,
                         marker: TranscriptMarker(
                             target: marker(in: timeline), page: timeline.earlier,
@@ -195,9 +197,11 @@ struct SessionView: View {
         .onChange(of: timeline?.rows.last) { followBottom() }
         .scrollDismissesKeyboard(.interactively)
         // Interactive dismissal can put the keyboard away without clearing
-        // the composer's focus. Keep the focus with the drag that did it.
+        // the focus. Keep the focus with the drag that did it.
         .simultaneousGesture(DragGesture().onEnded { drag in
-            if composing, drag.translation.height > Control.hitArea.points { composing = false }
+            guard drag.translation.height > Control.hitArea.points else { return }
+            if composing { composing = false }
+            surfaceField?.wrappedValue = false
         })
         .overlay {
             if timeline == nil, connected, store.detached[key] == nil {
@@ -543,8 +547,10 @@ struct SessionView: View {
         }
     }
 
+    // Not under a surface's field: its keyboard, and rows below it, would
+    // scroll it away as the person types.
     private func followBottom() {
-        if !scrolling, atBottom, restoring == nil { position.scrollTo(edge: .bottom) }
+        if !scrolling, atBottom, surfaceField == nil, restoring == nil { position.scrollTo(edge: .bottom) }
     }
 
     /// Sends the draft, which stays until its turn began or the steer was

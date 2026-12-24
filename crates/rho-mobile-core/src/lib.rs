@@ -26,6 +26,7 @@ mod push;
 mod session_list;
 mod snapshot;
 mod start;
+mod surface;
 #[cfg(feature = "test-support")]
 mod testing;
 mod timeline;
@@ -43,9 +44,10 @@ pub use outgoing::{
 pub use pairing::{pair, pairing_address, pairing_needs_client_id, PairFailure, PairedMachine};
 pub use push::{PushEnvironment, PushRegistration};
 /// rho-ui-core's own, which the app sees as they are (`event.rs`,
-/// `session_list.rs`, `start.rs`, `timeline.rs`).
+/// `session_list.rs`, `start.rs`, `surface.rs`, `timeline.rs`).
 pub use rho_ui_core::{
     session_list::{shelf::Shelf, StreamKind},
+    surface::{Align, ButtonVariant, ChoiceStyle, ImageFit, ImageSize, Justify, MediaKind},
     BridgeRefusal, CertificateProblem, Checkout, ChildRole, ConnectionFailure, KeychainError, Kind,
     Lead, NoticeTone, Origin, OutputKind, RestartCost, RetryReason, RhoNotice, Runtime, Summary,
     ToolFact, ToolKind, Urgency,
@@ -61,6 +63,11 @@ pub use snapshot::{
 pub use start::{
     prompt_hint, start_title, Folders, ModelPick, NewSession, Opened, Project, RuntimeChoice,
     StartChoices, Subfolder,
+};
+pub use surface::{
+    Surface, SurfaceButton, SurfaceChild, SurfaceEdit, SurfaceFailure, SurfaceField,
+    SurfaceFieldKind, SurfaceInput, SurfaceLabel, SurfaceMoment, SurfaceMomentKind, SurfaceNode,
+    SurfaceOption, SurfaceTarget, SurfaceWidth,
 };
 #[cfg(feature = "test-support")]
 pub use testing::{FakeDevice, FakeMachine};

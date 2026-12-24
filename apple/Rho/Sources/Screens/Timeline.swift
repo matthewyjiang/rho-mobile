@@ -118,7 +118,7 @@ extension TimelineRow {
     var entry: UInt32 {
         switch self {
         case let .user(entry, _, _, _), let .agent(entry, _), let .notice(entry, _, _), let .compaction(entry, _, _),
-             let .child(entry, _), let .wake(entry, _, _), let .surface(entry):
+             let .child(entry, _), let .wake(entry, _, _), let .surface(entry, _, _):
             entry
         case let .handoff(handoff): handoff.entry
         case let .work(work): work.entry

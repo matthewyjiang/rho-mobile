@@ -254,6 +254,30 @@ enum StatusLayout {
     static let usageRingLine = LayoutLength(2)
 }
 
+/// A surface a `ui` call shows. Its picture boxes are rho-ui's, in rems.
+enum SurfaceLayout {
+    /// The widest a card grows, rho-ui's 36 rem: a form reads badly
+    /// stretched over a phone on its side.
+    static let cardMaxWidth = LayoutLength(576)
+    /// The least an input in a row takes before the row wraps, rho-ui's
+    /// ten rem.
+    static let leastFill = LayoutLength(160)
+    /// The same for a date and a time: the system's compact picker, which
+    /// doesn't shrink, and its Clear button.
+    static let leastMoment = LayoutLength(280)
+    /// An upright divider's least height: one line of the text beside it.
+    static let uprightDivider = LayoutLength(16)
+    /// Picture boxes, by the size a surface names.
+    static let iconSide = LayoutLength(20)
+    static let avatarSide = LayoutLength(28)
+    static let smallWidth = LayoutLength(128)
+    static let smallHeight = LayoutLength(80)
+    static let mediumWidth = LayoutLength(256)
+    static let mediumHeight = LayoutLength(160)
+    static let largeWidth = LayoutLength(448)
+    static let largeHeight = LayoutLength(256)
+}
+
 /// A request card above the composer.
 enum CardLayout {
     /// From a floating card's edge to the content it holds: narrower than

@@ -29,8 +29,7 @@ struct TranscriptMarker {
 /// 39s", and the turn's working folds behind it, leaving the reply below.
 struct TranscriptView: View {
     let timeline: LoadedTimeline
-    /// The machine the session runs on, which a sender session shares.
-    let machine: String
+    let session: SessionKey
     @Binding var folds: Folds
     /// The time a running turn counts to, when the clock stands still, as
     /// in the mockups; nil follows the real one.
@@ -106,7 +105,7 @@ struct TranscriptView: View {
         case let .user(entry, text, images, origin):
             if let origin {
                 MessageRow(
-                    entry: entry, text: text, images: images, origin: origin, machine: machine,
+                    entry: entry, text: text, images: images, origin: origin, machine: session.machine,
                     open: $folds[.message(entry)]
                 )
             } else {
@@ -157,9 +156,8 @@ struct TranscriptView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: Control.hitArea.points, alignment: .leading)
             }
-        case .surface:
-            // Only the desktop draws what a `ui` call shows.
-            EmptyView()
+        case let .surface(_, surface, call):
+            SurfaceView(key: session, id: surface, call: call)
         case let .work(work):
             // The newest row of a running turn is still being written.
             let live = timeline.state.runningTurn != nil && ix == timeline.rows.count - 1

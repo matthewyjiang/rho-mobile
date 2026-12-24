@@ -22,7 +22,7 @@ struct Mockup: Identifiable {
     }
 
     static let all: [Mockup] = pair + machines + list + session + approval + questions + devices + notification + connection
-        + agents + start + pictures + markdown + tables + settings
+        + agents + start + pictures + markdown + tables + settings + surfaces
 
     static func named(_ name: String) -> Mockup? { all.first { $0.id == name } }
 
@@ -557,6 +557,26 @@ extension Mockup {
     ]
 }
 
+extension Mockup {
+    // MARK: 14. Surfaces
+
+    /// The tally session's timeline, and the surface it shows.
+    private static func showing(_ surface: Surface, in timeline: LoadedTimeline) -> @MainActor (Store) -> Void {
+        { store in
+            store.timelines[Fixtures.tally] = timeline
+            store.surfaces[Fixtures.tally] = [surface.id: surface]
+        }
+    }
+
+    static let surfaces = [
+        Mockup(id: "14-surface-form", path: [tally], change: showing(Fixtures.deployForm, in: Fixtures.surfaceAsked)),
+        Mockup(id: "14-surface-invalid", path: [tally], change: showing(Fixtures.deployInvalid, in: Fixtures.surfaceAsked)),
+        Mockup(id: "14-surface-closed", path: [tally], change: showing(Fixtures.deployClosed, in: Fixtures.surfaceAsked)),
+        Mockup(id: "14-surface-inputs", path: [tally], seed: Seed(transcriptY: 0), change: showing(Fixtures.everyInput, in: Fixtures.surfaceShown)),
+        Mockup(id: "14-surface-report", path: [tally], change: showing(Fixtures.buildReport, in: Fixtures.surfaceShown)),
+    ]
+}
+
 /// The screens iOS draws, which the notification mockups compose.
 enum SystemScreen {
     case lockScreen, lockScreenActions, lockScreenSealed, banner
@@ -601,5 +621,6 @@ struct MockupHost: View {
 #Preview("New session") { MockupHost(mockup: .named("11-new-session-set-up")!) }
 #Preview("New lead") { MockupHost(mockup: .named("11-new-lead")!) }
 #Preview("Pictures") { MockupHost(mockup: .named("10-pictures")!) }
+#Preview("Surface") { MockupHost(mockup: .named("14-surface-form")!) }
 #Preview("Markdown") { MockupHost(mockup: .named("11-markdown")!) }
 #endif

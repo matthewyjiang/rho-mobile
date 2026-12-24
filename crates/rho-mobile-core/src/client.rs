@@ -21,7 +21,7 @@ use std::{
 use rho_ui_core::{
     session_list::Activity, Answer, BridgeAddress, BridgeTarget, Capability, Continuity, Cursor,
     Daemon, DaemonError, DaemonEvent, DaemonTarget, Delay, Detached, Form, Kind, NewSessionMark,
-    RunState, Session, SessionId, SessionKey, TurnInstant,
+    RunState, Session, SessionId, SessionKey, SurfaceActionError, TurnInstant,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch, Mutex as AsyncMutex, Notify},
@@ -40,6 +40,7 @@ use crate::{
         Sessions,
     },
     snapshot::InputPrompt,
+    surface::{Surface, SurfaceEdit, SurfaceTarget, Surfaces},
     timeline::{Composing, ContextUse, SessionTimeline, SessionWriter, TurnState},
     transcript::Transcript,
 };
@@ -653,6 +654,8 @@ impl Client {
             Err(rho_ui_core::HistoryError::Moved) => return Err(ClientError::HistoryMoved),
         };
         if let Some(added) = open.session.prepend_history(page) {
+            open.surfaces.sync(&mut open.session);
+            note_surfaces(events, machine, session, open);
             let page = open.transcript.prepend(&open.session, added, key);
             open.shown_state = Some(page.state.clone());
             events.send(ClientEvent::TimelinePrepended {
@@ -882,6 +885,93 @@ impl Client {
         Ok(())
     }
 
+    /// Changes control `target` of surface `surface` of attached `session`
+    /// as `edit` says, in the app alone: the session hears of it with the
+    /// next button that sends it. Returns the surface as it then stands,
+    /// checks and all, which also comes as [`ClientEvent::SurfaceChanged`];
+    /// `None` if nothing changed, as when the control went or doesn't take
+    /// the edit.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NotAttached`].
+    pub fn edit_surface(
+        &self,
+        machine: &str,
+        session: &str,
+        surface: &str,
+        target: &SurfaceTarget,
+        edit: SurfaceEdit,
+    ) -> Result<Option<Surface>, ClientError> {
+        let link = self.inner.machine(machine)?;
+        let mut state = link.state();
+        let (events, open) = state.followed(session)?;
+        open.surfaces.edit(surface, target, edit);
+        let changed = note_surfaces(events, machine, session, open);
+        Ok(changed.into_iter().find(|changed| changed.id == surface))
+    }
+
+    /// Presses button `target` of surface `surface` of attached `session`,
+    /// and returns the links it opens, already checked. An event goes to
+    /// the session: this returns once the daemon took it, and the surface's
+    /// buttons wait meanwhile. One the daemon refuses because the session no
+    /// longer has the surface leaves the surface stale. It is sent once: if
+    /// the connection closes before the answer, the session may have it,
+    /// and only the person can say whether to press again.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::SurfaceRefused`] if it can't be pressed now or its
+    /// action can't run, [`ClientError::Closed`] if the connection closed
+    /// before the answer, [`ClientError::Busy`] or
+    /// [`ClientError::NotAttached`] for a subagent's session the client
+    /// observes, or as the daemon refuses.
+    pub async fn press_surface(
+        &self,
+        machine: &str,
+        session: &str,
+        surface: &str,
+        target: &SurfaceTarget,
+    ) -> Result<Vec<String>, ClientError> {
+        let link = self.inner.machine(machine)?;
+        let (pressed, writable, serial) = {
+            let mut state = link.state();
+            let writable = state.writable(session);
+            let (events, open) = state.followed(session)?;
+            let serial = open.serial;
+            let pressed = open.surfaces.press(surface, target);
+            note_surfaces(events, machine, session, open);
+            (pressed?, writable, serial)
+        };
+        let Some(sending) = pressed.send else {
+            return Ok(pressed.open);
+        };
+        let sent = async {
+            let mut changes = link.changes.subscribe();
+            let (daemon, _write) = link
+                .send_ready(machine, session, writable?, &mut changes)
+                .await?;
+            let id = SessionId::from(session);
+            match daemon.surface_action(&id, &sending.action).await {
+                Ok(()) => Ok(None),
+                Err(SurfaceActionError::Stale(said)) => Ok(Some(said)),
+                Err(SurfaceActionError::Failed(error)) => Err(error.into()),
+            }
+        }
+        .await;
+        let refusal = sent.as_ref().ok().cloned().flatten();
+        let mut state = link.state();
+        // Not for a later follow of the session, whose surfaces are others.
+        if let Some((events, open)) = state
+            .session(session)
+            .filter(|(_, open)| open.serial == serial)
+        {
+            open.surfaces.sent(sending, refusal);
+            note_surfaces(events, machine, session, open);
+        }
+        sent.map(|_| pressed.open)
+    }
+
     /// The bytes of image `image` of attached `session`, as a row names
     /// it, for the app to decode at the size it shows: one an entry holds
     /// at once, and a file a message names read on the machine, from the
@@ -917,6 +1007,9 @@ impl Client {
                     bytes,
                     hash,
                 );
+            }
+            ImageRef::Surface { surface, hash } => {
+                return link.state().open(session)?.surfaces.picture(&surface, hash);
             }
             // The entry only tells one message's file from another's.
             ImageRef::File { src, .. } => src,
@@ -1796,6 +1889,14 @@ impl LinkState {
         Some((&self.events, open))
     }
 
+    /// [`Self::session`], or that it isn't followed.
+    fn followed(&mut self, session: &str) -> Result<(&Events, &mut Open), ClientError> {
+        self.session(session)
+            .ok_or_else(|| ClientError::NotAttached {
+                session: session.to_owned(),
+            })
+    }
+
     fn open(&mut self, session: &str) -> Result<&mut Open, ClientError> {
         self.sessions
             .get_mut(session)
@@ -2588,6 +2689,9 @@ impl MachineLink {
         self.apply_change(inner, session, state, |open| {
             open.workspace = Some(attached.workspace().to_path_buf());
             let continuity = open.session.attached(attached);
+            if matches!(continuity, Continuity::Replaced { kept: 0, .. }) {
+                open.surfaces.replaced();
+            }
             open.resume = Some(match continuity {
                 _ if open.resume == Some(Resume::Rewind) => Resume::Rewind,
                 Continuity::Replaced { kept: 0, .. } => Resume::Rewind,
@@ -2852,13 +2956,17 @@ impl MachineLink {
 }
 
 /// Tells the app what changed in open `session` of `machine`, once an
-/// attach's replay caught up: its whole timeline after the attach, then
-/// the rows and turns that changed, its turn's state, and its requests.
+/// attach's replay caught up: its surfaces, its whole timeline after the
+/// attach, then the rows and turns that changed, its turn's state, and its
+/// requests.
 /// Under the machine's state lock, which holds `open`.
 fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) {
     if !open.caught_up() {
         return;
     }
+    // Before the rows that draw them, which then show at their height.
+    open.surfaces.sync(&mut open.session);
+    note_surfaces(events, machine, session, open);
     let now = TurnInstant::now();
     open.transcript.name_models(&open.session, &open.listed);
     let changed = open.transcript.sync(&mut open.session, now);
@@ -2925,6 +3033,21 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
     open.shown_inputs = open_now;
 }
 
+/// Tells the app of open `session`'s surfaces that changed since it was last
+/// told, and returns them. Under the machine's state lock, which holds
+/// `open`.
+fn note_surfaces(events: &Events, machine: &str, session: &str, open: &mut Open) -> Vec<Surface> {
+    let changed = open.surfaces.take_changed();
+    for surface in &changed {
+        events.send(ClientEvent::SurfaceChanged {
+            machine: machine.to_owned(),
+            session: session.to_owned(),
+            surface: surface.clone(),
+        });
+    }
+    changed
+}
+
 /// Makes `writer` the writer of open `session` of `machine`, and tells the
 /// app what that changes of what the person can send it. Every change of
 /// who writes it goes through here; set `join_refused` first, which the
@@ -2965,6 +3088,8 @@ struct Open {
     listed: Arc<Listed>,
     /// Its rows and turns.
     transcript: Transcript,
+    /// What its `ui` calls showed.
+    surfaces: Surfaces,
     loading: Weak<()>,
     /// Where its events left off when the connection ended.
     cursor: Option<Cursor>,
@@ -3022,6 +3147,7 @@ impl Open {
             shown_composing: None,
             session: Session::new(SessionId::from(session)),
             transcript: Transcript::default(),
+            surfaces: Surfaces::default(),
             loading: Weak::new(),
             cursor: None,
             resume: None,

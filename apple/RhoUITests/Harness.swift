@@ -153,7 +153,9 @@ extension XCTestCase {
     /// first one on a slow simulator.
     func typeText(_ text: String, into field: XCUIElement) {
         XCTAssertTrue(field.wait(for: \.hasKeyboardFocus, toEqual: true, timeout: wait), "the keyboard is in \(field)")
-        let before = field.value as? String ?? ""
+        // An empty field's value is its placeholder.
+        let value = field.value as? String ?? ""
+        let before = value == field.placeholderValue ? "" : value
         field.typeText(text)
         let typed = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == %@", before + text),

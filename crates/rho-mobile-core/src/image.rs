@@ -47,6 +47,13 @@ pub enum ImageRef {
         /// Where it names the file.
         src: String,
     },
+    /// A picture surface `surface` carries ([`crate::SurfaceNode::Picture`]).
+    Surface {
+        /// The surface.
+        surface: String,
+        /// A hash of the picture, which tells it from the surface's others.
+        hash: u64,
+    },
 }
 
 /// Why [`crate::Client::image`] has no image to give. Its `Display`, in
@@ -74,13 +81,13 @@ pub enum ImageError {
 }
 
 impl ImageError {
-    fn refused(message: impl Into<String>) -> Self {
+    pub(crate) fn refused(message: impl Into<String>) -> Self {
         Self::Refused {
             message: message.into(),
         }
     }
 
-    fn unread(message: impl Into<String>) -> Self {
+    pub(crate) fn unread(message: impl Into<String>) -> Self {
         Self::Unread {
             message: message.into(),
         }
@@ -125,7 +132,7 @@ pub(crate) fn held(
         _ => None,
     };
     image
-        .filter(|image| size(image) == bytes && digest(image) == hash)
+        .filter(|image| size(image) == bytes && digest(image.bytes()) == hash)
         .map(|image| image.bytes().to_vec())
         .ok_or_else(|| ImageError::unread("It's no longer in the session."))
 }
@@ -182,7 +189,7 @@ fn refs<'a>(entry: usize, images: impl Iterator<Item = &'a Image>) -> Vec<ImageR
             entry: index(entry),
             index: index(n),
             bytes: size(image),
-            hash: digest(image),
+            hash: digest(image.bytes()),
         })
         .collect()
 }
@@ -191,9 +198,9 @@ fn size(image: &Image) -> u64 {
     u64::try_from(image.bytes().len()).unwrap_or(u64::MAX)
 }
 
-fn digest(image: &Image) -> u64 {
+pub(crate) fn digest(bytes: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
-    image.bytes().hash(&mut hasher);
+    bytes.hash(&mut hasher);
     hasher.finish()
 }
 

@@ -10,10 +10,12 @@ struct PictureKey: Hashable, Sendable {
 }
 
 private extension ImageRef {
-    /// The transcript entry whose image it is.
-    var entry: UInt32 {
+    /// The transcript entry whose image it is; none for a surface's, which
+    /// its hash tells from any other.
+    var entry: UInt32? {
         switch self {
         case let .held(entry, _, _, _), let .file(entry, _): entry
+        case .surface: nil
         }
     }
 }
@@ -179,7 +181,7 @@ final class Pictures {
     /// place and file name. Reads of them under way are cancelled.
     func forgetEntries(in session: SessionKey, from entry: UInt32) {
         let gone = { (key: PictureKey) in
-            key.session == session && key.image.entry >= entry
+            key.session == session && key.image.entry.map { $0 >= entry } == true
         }
         var forgot = false
         for key in outcomes.keys.filter(gone) {
