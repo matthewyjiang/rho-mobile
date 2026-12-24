@@ -39,20 +39,24 @@ struct SavedMachine: Codable, Hashable {
     var address: String
     /// Whether this device registers for its push notifications.
     var pushOn: Bool = false
+    /// The daemon's stable identity, learned when it connects or joins, so
+    /// linked-machine joins skip it even before it connects in this process.
+    var daemonId: String? = nil
 
     var pushRecord = PushRecord()
     var alternateToken = false
     var tokenAccount: String { alternateToken ? id + ".alternate" : id }
 
     private enum CodingKeys: String, CodingKey {
-        case id, label, address, pushOn, pushRecord, alternateToken
+        case id, label, address, pushOn, daemonId, pushRecord, alternateToken
     }
 
-    init(id: String, label: String, address: String, pushOn: Bool = false) {
+    init(id: String, label: String, address: String, pushOn: Bool = false, daemonId: String? = nil) {
         self.id = id
         self.label = label
         self.address = address
         self.pushOn = pushOn
+        self.daemonId = daemonId
     }
 
     /// A file from before push has no `pushOn`; it reads as off.
@@ -62,6 +66,7 @@ struct SavedMachine: Codable, Hashable {
         label = try container.decode(String.self, forKey: .label)
         address = try container.decode(String.self, forKey: .address)
         pushOn = try container.decodeIfPresent(Bool.self, forKey: .pushOn) ?? false
+        daemonId = try container.decodeIfPresent(String.self, forKey: .daemonId)
         alternateToken = try container.decodeIfPresent(Bool.self, forKey: .alternateToken) ?? false
         pushRecord = try container.decodeIfPresent(PushRecord.self, forKey: .pushRecord) ?? PushRecord()
     }
@@ -143,10 +148,22 @@ enum MachineBook {
         try write(machines)
     }
 
+    static func recordDaemonId(_ daemonId: String, machine id: String) throws {
+        var machines = try read() ?? []
+        guard let index = machines.firstIndex(where: { $0.id == id }) else { throw CocoaError(.fileNoSuchFile) }
+        guard machines[index].daemonId != daemonId else { return }
+        machines[index].daemonId = daemonId
+        try write(machines)
+    }
+
     /// Keeps the machine `paired` names, with its token. One paired before
     /// at the same address keeps its ID and place, and takes the new name
     /// and token.
-    static func keep(_ paired: PairedMachine, registration: (String) -> PushRecord?) throws -> SavedMachine {
+    static func keep(
+        _ paired: PairedMachine,
+        daemonId: String? = nil,
+        registration: (String) -> PushRecord?
+    ) throws -> SavedMachine {
         // A file that doesn't read isn't written over.
         var machines = try read() ?? []
         let index = machines.firstIndex { $0.address == paired.address }
@@ -161,13 +178,14 @@ enum MachineBook {
         } else {
             pushOn = false
         }
+        let previous = index.map { machines[$0] }
         var machine = SavedMachine(
             id: id,
             label: paired.name,
             address: paired.address,
-            pushOn: pushOn
+            pushOn: pushOn,
+            daemonId: daemonId ?? previous?.daemonId
         )
-        let previous = index.map { machines[$0] }
         let before = try previous.flatMap { try TokenKeychain.token(for: $0.tokenAccount) }
         machine.pushRecord = PushRecord(token: paired.token, redeemed: paired.redeemed)
         if let previous, before == paired.token {

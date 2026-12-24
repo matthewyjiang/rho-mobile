@@ -69,6 +69,58 @@ final class JoinTests: XCTestCase {
         XCTAssertTrue(client.joinRows(machine: "workstation").isEmpty)
     }
 
+    func testRememberedDaemonIdSkipsUnconnectedMachine() async throws {
+        let workstation = FakeMachine.startJoinOnce(name: "workstation")
+        let already = FakeMachine.startJoinOnce(name: "already")
+        let mac = FakeMachine.startJoinOnce(name: "mac")
+        workstation.linkWith(other: already)
+        workstation.linkWith(other: mac)
+
+        let clientId = UUID().uuidString
+
+        // Learn `already`'s daemon ID from a prior session.
+        let first = Client()
+        let alreadyPaired = try await pair(
+            paste: already.pairingCode(name: "already"),
+            deviceName: "iPhone",
+            clientId: clientId
+        )
+        try first.connect(machine: Machine(id: "already", address: alreadyPaired.address, token: alreadyPaired.token))
+        await until(first, "already connected") { event in
+            if case let .connection(machine, _, .connected) = event, machine == "already" {
+                return true
+            }
+            return nil
+        }
+        let persistedId = try XCTUnwrap(first.machineDaemonId(machine: "already"))
+
+        // Fresh client simulates relaunch where `already` has not connected yet.
+        let client = Client()
+        client.rememberDaemonId(machine: "already", daemonId: persistedId)
+
+        let paired = try await pair(
+            paste: workstation.pairingCode(name: "workstation"),
+            deviceName: "iPhone",
+            clientId: clientId
+        )
+        try client.connect(machine: Machine(id: "workstation", address: paired.address, token: paired.token))
+        await until(client, "workstation connected") { event in
+            if case let .connection(machine, _, .connected) = event, machine == "workstation" {
+                return true
+            }
+            return nil
+        }
+
+        let initial = try await client.startJoin(
+            machine: "workstation",
+            deviceName: "iPhone",
+            clientId: clientId
+        )
+        XCTAssertFalse(initial.contains { $0.name == "already" })
+        XCTAssertTrue(initial.contains { $0.name == "mac" })
+    }
+
+    @discardableResult
     private func until<T>(_ client: Client, _ what: String, match: (ClientEvent) -> T?) async -> T {
         while true {
             let event = await client.nextEvent()

@@ -176,11 +176,18 @@ final class Store {
             case let .kept(token):
                 store.machines.append(MachineSummary(saved, state: .connecting))
                 #if DEBUG && targetEnvironment(simulator)
-                if UserDefaults.standard.bool(forKey: "test-push-offline") { continue }
+                let offline = UserDefaults.standard.bool(forKey: "test-push-offline")
+                #else
+                let offline = false
                 #endif
-                store.connect(saved, token: token, with: client)
+                if !offline {
+                    store.connect(saved, token: token, with: client)
+                }
             case let .refused(refusal):
                 store.machines.append(MachineSummary(saved, state: .failed(failure: .refused(refusal))))
+            }
+            if let daemonId = saved.daemonId {
+                client.rememberDaemonId(machine: saved.id, daemonId: daemonId)
             }
         }
         store.listen(to: client)
@@ -301,6 +308,9 @@ final class Store {
             machines[index].steersWithAttachments = client?.steersWithAttachments(machine: machine) == true
             machines[index].canPush = client?.sendsPush(machine: machine) == true
             machines[index].linksMachines = client?.linksMachines(machine: machine) == true
+            if let daemonId = client?.machineDaemonId(machine: machine) {
+                try? MachineBook.recordDaemonId(daemonId, machine: machine)
+            }
         }
         if case let .failed(failure) = state, case .refused(.token) = failure {
             retirePushAfterTokenRefusal(machine: machine, pairing: pairing)
@@ -737,9 +747,9 @@ final class Store {
 
     /// Keeps `paired` in `MachineBook` and Keychain, updates `machines`, and
     /// connects to it — the same storage path for ordinary and joined pairings.
-    private func keepAndConnect(_ paired: PairedMachine) throws {
+    private func keepAndConnect(_ paired: PairedMachine, daemonId: String? = nil) throws {
         guard let client else { return }
-        let saved = try MachineBook.keep(paired) { id in self.machine(id)?.pushRecord }
+        let saved = try MachineBook.keep(paired, daemonId: daemonId) { id in self.machine(id)?.pushRecord }
         let summary = MachineSummary(saved, state: .connecting)
         // Its devices are read afresh: this device may be another now.
         drafts = drafts.filter { $0.key.machine != saved.id }
@@ -762,6 +772,9 @@ final class Store {
             machines.append(summary)
         }
         connect(saved, token: paired.token, with: client)
+        if let daemonId = saved.daemonId {
+            client.rememberDaemonId(machine: saved.id, daemonId: daemonId)
+        }
         list = client.sessions()
     }
 
@@ -771,7 +784,7 @@ final class Store {
         guard let client else { return }
         for joined in client.takeJoinedMachines(machine: machine) {
             do {
-                try keepAndConnect(joined.machine)
+                try keepAndConnect(joined.machine, daemonId: joined.id)
             } catch {
                 client.reportJoinSaveFailed(
                     machine: machine,

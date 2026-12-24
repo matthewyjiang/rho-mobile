@@ -209,6 +209,7 @@ impl Client {
                 retiring: Vec::new(),
                 sessions: Sessions::default(),
                 joins: Joins::default(),
+                known_daemons: BTreeMap::new(),
                 focus: Focus::Focused,
             }),
             timing: Mutex::new(link::Timing::default()),
@@ -265,6 +266,7 @@ impl Client {
         // Bound first, so the machines lock is released before retiring.
         let removed = {
             let mut machines = lock(&self.inner.machines);
+            machines.known_daemons.remove(id);
             let removed = machines.remove(id);
             machines.events.send(ClientEvent::MachineRemoved {
                 machine: id.to_owned(),
@@ -1295,6 +1297,9 @@ pub(crate) struct Machines {
     retiring: Vec<(BridgeAddress, watch::Receiver<()>)>,
     sessions: Sessions,
     pub(crate) joins: Joins,
+    /// Persisted or learned daemon IDs for paired machines, keyed by local
+    /// machine ID, including machines that have not connected in this process.
+    pub(crate) known_daemons: BTreeMap<String, DaemonId>,
     /// Whether the app is in front ([`Client::set_focus`]).
     focus: Focus,
 }
@@ -1328,6 +1333,7 @@ impl Machines {
     fn remove(&mut self, id: &str) -> Option<Arc<MachineLink>> {
         let Entry { link, .. } = self.entries.remove(id)?;
         self.joins.dismiss(id);
+        self.known_daemons.remove(id);
         link.silence();
         self.sessions.remove_machine(id);
         self.emit_list();
@@ -1345,10 +1351,15 @@ impl Machines {
     }
 
     pub(crate) fn known_daemon_ids(&self) -> Vec<DaemonId> {
-        self.entries
-            .values()
-            .filter_map(|entry| entry.daemon_id.clone())
-            .collect()
+        let mut ids: Vec<DaemonId> = self.known_daemons.values().cloned().collect();
+        for entry in self.entries.values() {
+            if let Some(id) = &entry.daemon_id {
+                if !ids.contains(id) {
+                    ids.push(id.clone());
+                }
+            }
+        }
+        ids
     }
 
     pub(crate) fn connected_daemon(&self, id: &str) -> Option<Daemon> {
@@ -2658,6 +2669,11 @@ impl MachineLink {
             }
             if let Some(entry) = machines.entries.get_mut(&machine.id) {
                 entry.daemon_id = identity.map(|id| id.id.clone());
+            }
+            if let Some(identity) = identity {
+                machines
+                    .known_daemons
+                    .insert(machine.id.clone(), identity.id.clone());
             }
             machines.sessions.connected(&machine.id, identity);
             machines.emit_list();

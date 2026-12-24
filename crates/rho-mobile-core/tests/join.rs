@@ -374,3 +374,65 @@ fn token_paired_machine_gets_pair_directly() {
         assert_eq!(rows.len(), 1, "one linked machine");
     });
 }
+
+#[test]
+fn remembered_paired_machine_is_skipped_before_it_connects_and_offered_after_remove() {
+    let workstation = test_machine("workstation", MeshMethods::JoinOnce);
+    let already = test_machine("already", MeshMethods::JoinOnce);
+    let mac = test_machine("mac", MeshMethods::JoinOnce);
+    workstation.fake.link_with(&already.fake);
+    workstation.fake.link_with(&mac.fake);
+
+    block_on(async {
+        // First run learns `already`'s daemon ID when it connects.
+        let persisted_id = {
+            let first = Client::new();
+            pair_and_connect(&first, "already", &already).await;
+            first
+                .machine_daemon_id("already")
+                .expect("connected machine reports daemon id")
+        };
+
+        // Second run simulates relaunch: `already` is saved on the phone but has
+        // not connected in this process (e.g. offline or refused token).
+        let client = Client::new();
+        client.set_join_poll(Duration::from_millis(25));
+        client.remember_daemon_id("already", &persisted_id);
+        pair_and_connect(&client, "workstation", &workstation).await;
+
+        let initial = within(
+            "start_join",
+            client.start_join("workstation", "iPhone", CLIENT_ID),
+        )
+        .await
+        .expect("start_join");
+        assert!(
+            !initial.iter().any(|row| row.name == "already"),
+            "persisted paired machine must be skipped before connecting: {initial:?}"
+        );
+        assert!(
+            initial.iter().any(|row| row.name == "mac"),
+            "unpaired mac should still be offered: {initial:?}"
+        );
+
+        wait_join_until(&client, "workstation", |rows| {
+            rows.iter()
+                .any(|row| row.name == "mac" && row.step == JoinStep::Added)
+        })
+        .await;
+
+        // After forgetting `already`, a new join offers it again.
+        client.dismiss_join("workstation");
+        client.remove("already");
+        let after_remove = within(
+            "start_join after remove",
+            client.start_join("workstation", "iPhone", CLIENT_ID),
+        )
+        .await
+        .expect("start_join after remove");
+        assert!(
+            after_remove.iter().any(|row| row.name == "already"),
+            "removed machine should be offered again: {after_remove:?}"
+        );
+    });
+}

@@ -245,6 +245,32 @@ impl Client {
             .is_ok_and(|daemon| daemon.info().links_machines())
     }
 
+    /// The daemon ID of `machine`, if it has connected or its persisted ID was
+    /// registered via [`Self::remember_daemon_id`].
+    pub fn machine_daemon_id(&self, machine: &str) -> Option<String> {
+        if let Ok(daemon) = self.daemon(machine) {
+            if let Some(identity) = daemon.info().identity() {
+                return Some(identity.id.as_str().to_owned());
+            }
+        }
+        lock(&self.inner.machines)
+            .known_daemons
+            .get(machine)
+            .map(|id| id.as_str().to_owned())
+    }
+
+    /// Registers a persisted daemon ID for a paired machine `machine`, so
+    /// linked-machine joins skip it even before it connects in this process
+    /// (including when it is offline or its connection fails).
+    pub fn remember_daemon_id(&self, machine: &str, daemon_id: &str) {
+        let Ok(id) = DaemonId::new(daemon_id) else {
+            return;
+        };
+        let mut machines = lock(&self.inner.machines);
+        machines.known_daemons.insert(machine.to_owned(), id);
+        machines.joins.notify_all();
+    }
+
     /// The current linked-machine join rows for vouching machine `machine`, or
     /// empty when no join is active.
     pub fn join_rows(&self, machine: &str) -> Vec<JoinRow> {
