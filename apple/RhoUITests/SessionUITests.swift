@@ -92,31 +92,35 @@ final class SessionUITests: XCTestCase {
         XCTAssertFalse(question(50).exists)
         XCTAssertFalse(fake.historyWaiting())
         let anchor = app.staticTexts["Answer 54"]
-        XCTAssertTrue(anchor.waitForExistence(timeout: wait))
-        while !fake.historyWaiting() {
-            let y = anchor.frame.minY
+        for _ in 0 ..< 15 where !fake.historyWaiting() {
+            let y = anchor.exists ? anchor.frame.minY : nil
             app.scrollViews.firstMatch.swipeDown(velocity: .fast)
-            if anchor.frame.minY <= y { break }
+            if let y, anchor.exists, anchor.frame.minY <= y { break }
         }
         eventually("one history page requested") { fake.historyWaiting() }
         let jump = app.buttons["Jump to latest"]
         XCTAssertTrue(jump.wait(for: \.isHittable, toEqual: true, timeout: wait))
         jump.tap()
         XCTAssertTrue(question(59).wait(for: \.isHittable, toEqual: true, timeout: wait))
-        while !anchor.isHittable {
-            let y = anchor.frame.minY
+        for _ in 0 ..< 15 where !anchor.isHittable {
+            let y = anchor.exists ? anchor.frame.minY : nil
             app.scrollViews.firstMatch.swipeDown(velocity: .fast)
-            if anchor.frame.minY <= y { break }
+            if let y, anchor.exists, anchor.frame.minY <= y { break }
         }
         XCTAssertTrue(anchor.isHittable)
         let y = anchor.frame.minY
         fake.releaseHistory()
-        XCTAssertTrue(question(50).waitForExistence(timeout: wait))
         eventually("the retained answer stays in place") { anchor.isHittable && abs(anchor.frame.minY - y) <= 1 }
         XCTAssertFalse(question(0).exists)
         fake.deliver(session: "old", reply: "Delivered after paging.")
-        XCTAssertTrue(app.staticTexts["Delivered after paging."].waitForExistence(timeout: wait))
+        for _ in 0 ..< 15 where !question(50).exists {
+            app.scrollViews.firstMatch.swipeDown(velocity: .fast)
+        }
         XCTAssertTrue(question(50).exists)
+        XCTAssertFalse(question(0).exists)
+        XCTAssertTrue(jump.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        jump.tap()
+        XCTAssertTrue(app.staticTexts["Delivered after paging."].waitForExistence(timeout: wait))
         XCTAssertTrue(question(59).exists)
     }
 
@@ -160,8 +164,8 @@ final class SessionUITests: XCTestCase {
             let nav = app.navigationBars.firstMatch
             let bar = composerBar(app)
             let draft = field.value as? String ?? ""
-            while !reached() {
-                let y = anchor.frame.minY
+            for _ in 0 ..< 20 where !reached() {
+                let y = anchor.exists ? anchor.frame.minY : nil
                 let typing = keyboard.exists
                 // The scroll view extends behind the keyboard. Recompute the
                 // visible strip on each drag as the keyboard slides away.
@@ -173,7 +177,7 @@ final class SessionUITests: XCTestCase {
                 start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: bottom - top)),
                             withVelocity: .fast, thenHoldForDuration: 0)
                 XCTAssertEqual(field.value as? String ?? "", draft, "scrolling must not type into the draft")
-                if anchor.frame.minY <= y, typing == keyboard.exists { break }
+                if let y, anchor.exists, anchor.frame.minY <= y, typing == keyboard.exists { break }
             }
         }
 
@@ -201,6 +205,11 @@ final class SessionUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Earlier messages"].exists)
         scrollBack(from: 1) { reply(1).isHittable }
         XCTAssertTrue(reply(1).wait(for: \.isHittable, toEqual: true, timeout: wait))
+        let jump = app.buttons["Jump to latest"]
+        XCTAssertTrue(jump.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        jump.tap()
+        XCTAssertTrue(reply(15).wait(for: \.isHittable, toEqual: true, timeout: wait))
+        scrollBack(from: 15) { reply(11).isHittable }
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Run 11 passed.'")).count, 1)
     }
 
@@ -479,6 +488,19 @@ final class SessionUITests: XCTestCase {
             )
             XCTAssertGreaterThan(fake.tails(session: "s1"), tails, "from its cursor, not a replay")
             XCTAssertEqual(fake.followers(session: "s1"), 1, "followed again")
+        }
+    }
+
+    /// A lazy multi-turn transcript still opens at its newest reply even at
+    /// AX5, once its Markdown finishes laying out.
+    func testMultiTurnSessionOpensAtBottomAtLargeTextSize() {
+        let app = launch(forgetting: false, textSize: .accessibilityExtraExtraExtraLarge, mockup: "04-session-history")
+        let last = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Run 15 passed.'")).firstMatch
+        XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        let bar = composerBar(app)
+        eventually("the latest reply settles above the composer") {
+            let frame = last.frame
+            return !frame.isEmpty && frame.maxY <= bar.frame.minY
         }
     }
 }

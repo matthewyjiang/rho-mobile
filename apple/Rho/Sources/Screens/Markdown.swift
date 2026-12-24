@@ -13,24 +13,27 @@ struct Markdown: View {
     /// The message it is, whose images it shows; nil for text that shows
     /// none, as a request's.
     var entry: UInt32?
-    var isPrompt = false
     @Environment(\.pictureSource) private var source
     /// Opens when the message first shows, so the loader can wait without
-    /// changing this view's identity. The transcript isn't lazy
-    /// (`SessionView`), so a message below the screen does not fetch its
+    /// changing this view's identity. Even in a lazy stack, off-screen rows
+    /// near the viewport can be prefetched; a message does not fetch its
     /// images until it comes into view.
     @State private var visible = PictureVisibility()
 
     var body: some View {
-        // A sent prompt with no image keeps the identity it first drew
-        // with. Visibility still opens in case a rewind replaces the
-        // text at this entry.
-        let mayLoad = entry != nil && (!isPrompt || text.utf8.contains("![".utf8))
+        // Keep plain Markdown off `Pictures` observation and visibility
+        // tracking; for messages with inline images, identity depends only
+        // on retry count so first sight never destroys and rebuilds
+        // `StructuredText`.
+        let hasPictures = entry != nil && text.utf8.contains("![".utf8)
+        let identity = hasPictures
+            ? "\(source.map { $0.pictures.retries[$0.session] ?? 0 } ?? 0)"
+            : "plain"
         StructuredText(text, parser: MessageParser())
             .textual.structuredTextStyle(RhoMarkdownStyle())
             .textual.textSelection(.enabled)
             .textual.imageAttachmentLoader(
-                PictureLoader(source: mayLoad ? source : nil, entry: entry, visible: mayLoad ? visible : nil)
+                PictureLoader(source: hasPictures ? source : nil, entry: entry, visible: hasPictures ? visible : nil)
             )
             .environment(\.openURL, OpenURLAction { url in
                 if let src = PictureLink.src(of: url) {
@@ -50,15 +53,17 @@ struct Markdown: View {
             })
             // Its pictures read again once its session's unread ones are
             // asked for again. First sight does not rebuild the text.
-            .id("\(source.map { $0.pictures.retries[$0.session] ?? 0 } ?? 0)")
-            .onScrollVisibilityChange(threshold: 0.01) { shown in
-                if shown { visible.show() }
-            }
+            .id(identity)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(entry == nil ? "" : "Message")
             .background(alignment: .bottom) {
-                if let source, let entry {
-                    PictureMentions(pictures: source.pictures, mentions: source.pictures.mentioned(in: source.session, entry: entry))
+                if hasPictures {
+                    Color.clear.onScrollVisibilityChange(threshold: 0.01) { shown in
+                        if shown { visible.show() }
+                    }
+                    if let source, let entry {
+                        PictureMentions(pictures: source.pictures, mentions: source.pictures.mentioned(in: source.session, entry: entry))
+                    }
                 }
             }
     }

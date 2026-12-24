@@ -39,47 +39,91 @@ struct TranscriptView: View {
     @ScaledLayout private var layout
 
     var body: some View {
-        ForEach(timeline.rows[timeline.preamble].enumerated(), id: \.element.entry) { ix, _ in row(ix) }
-        ForEach(turns) { turn($0.index) }
-        // A turn whose prompt hasn't come back from the daemon yet.
-        if let running = timeline.state.runningTurn, running.index == nil {
-            WorkingHeader(turn: running, clock: clock)
+        let split = splitItems
+        if !split.earlier.isEmpty {
+            LazyVStack(alignment: .leading, spacing: layout[Space.group]) {
+                ForEach(split.earlier) { itemView($0) }
+            }
+        }
+        if !split.latest.isEmpty {
+            VStack(alignment: .leading, spacing: layout[Space.group]) {
+                ForEach(split.latest) { itemView($0) }
+            }
+            .accessibilityElement(children: .contain)
         }
         TurnLine(state: timeline.state, showingInput: showingInput)
     }
 
-    private struct TurnPosition: Identifiable {
-        let id: UInt32
-        let index: Int
-    }
-
-    private var turns: [TurnPosition] {
-        timeline.turns.enumerated().map { index, turn in
-            TurnPosition(id: timeline.rows[Int(turn.rows.start)].entry, index: index)
+    @ViewBuilder private func itemView(_ item: Item) -> some View {
+        switch item {
+        case let .row(_, ix):
+            row(ix)
+        case let .working(_, turn):
+            WorkingHeader(turn: turn, clock: clock)
+        case let .fold(fold, label):
+            FoldButton(open: $folds[fold]) {
+                TurnHeader(label: label, open: folds[fold])
+            }
         }
     }
 
-    @ViewBuilder private func turn(_ index: Int) -> some View {
-        let turn = timeline.turns[index]
-        let running = timeline.state.runningTurn.flatMap { $0.index == UInt32(index) ? $0 : nil }
-        let rows = turn.rows.indices
-        if let prompt = rows.first {
+    private enum Item: Identifiable {
+        case row(entry: UInt32, index: Int)
+        case working(entry: UInt32?, turn: RunningTurn)
+        case fold(Fold, label: String)
+
+        enum ID: Hashable {
+            case row(UInt32)
+            case working(UInt32?)
+            case fold(Fold)
+        }
+
+        var id: ID {
+            switch self {
+            case let .row(entry, _): .row(entry)
+            case let .working(entry, _): .working(entry)
+            case let .fold(fold, _): .fold(fold)
+            }
+        }
+    }
+
+    /// Earlier turns live in a `LazyVStack` so long threads don't build every
+    /// off-screen row up front; the latest turn stays eager in the outer
+    /// `VStack` so a tall newly-arrived surface or streaming reply isn't
+    /// unmounted by `LazyVStack` when scrolled to the bottom above the keyboard.
+    private var splitItems: (earlier: [Item], latest: [Item]) {
+        var earlier: [Item] = []
+        var latest: [Item] = []
+        let lastTurn = timeline.turns.indices.last
+        earlier.reserveCapacity(timeline.rows.count + timeline.turns.count)
+        for ix in timeline.preamble {
+            earlier.append(.row(entry: timeline.rows[ix].entry, index: ix))
+        }
+        for (index, turn) in timeline.turns.enumerated() {
+            let running = timeline.state.runningTurn.flatMap { $0.index == UInt32(index) ? $0 : nil }
+            let rows = turn.rows.indices
+            guard let prompt = rows.first else { continue }
+            let promptEntry = timeline.rows[prompt].entry
             let fold = timeline.fold(of: turn)
-            row(prompt)
-            if let running {
-                WorkingHeader(turn: running, clock: clock)
-            } else if turn.working != nil {
-                FoldButton(open: $folds[fold]) {
-                    TurnHeader(label: worked(turn), open: folds[fold])
-                }
+            let isLatest = index == lastTurn
+            func append(_ item: Item) {
+                if isLatest { latest.append(item) } else { earlier.append(item) }
             }
-            ForEach(timeline.rows[rows.dropFirst()].enumerated(), id: \.element.entry) { offset, _ in
-                let ix = prompt + 1 + offset
-                if running != nil || folds[fold] || !isFolded(ix, in: turn) {
-                    row(ix)
-                }
+            append(.row(entry: promptEntry, index: prompt))
+            if let running {
+                append(.working(entry: promptEntry, turn: running))
+            } else if turn.working != nil {
+                append(.fold(fold, label: worked(turn)))
+            }
+            for ix in rows.dropFirst() where running != nil || folds[fold] || !isFolded(ix, in: turn) {
+                append(.row(entry: timeline.rows[ix].entry, index: ix))
             }
         }
+        // A turn whose prompt hasn't come back from the daemon yet.
+        if let running = timeline.state.runningTurn, running.index == nil {
+            latest.append(.working(entry: nil, turn: running))
+        }
+        return (earlier, latest)
     }
 
     /// Whether row `ix` of finished `turn` folds behind its header: those
@@ -116,7 +160,7 @@ struct TranscriptView: View {
                 VStack(alignment: .trailing, spacing: layout[Space.compact]) {
                     PictureTiles(images: images, label: "Attached image", alignment: .trailing)
                     if !text.isEmpty {
-                        Markdown(text: text, entry: entry, isPrompt: true)
+                        Markdown(text: text, entry: entry)
                             .font(.subheadline)
                             .padding(.horizontal, layout[TranscriptLayout.promptHorizontalInset])
                             .padding(.vertical, layout[TranscriptLayout.promptVerticalInset])
