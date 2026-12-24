@@ -9,10 +9,10 @@ use std::{path::PathBuf, sync::Mutex};
 use rho_ui_core::{
     fake_bridge::FakeBridge,
     fake_daemon::{
-        Answers, Delivered, DeviceMethods, FakeDaemon, Pose, Script, SessionLists, Started,
-        LEAD_CARDS,
+        Answers, Delivered, DeviceMethods, FakeDaemon, MeshMethods, Pose, Script, SessionLists,
+        Started, LEAD_CARDS,
     },
-    Origin, SessionId,
+    AwayReason, LinkState, Origin, SessionId, VouchSetting,
 };
 
 use crate::{client::Machine, lock};
@@ -124,6 +124,55 @@ impl FakeMachine {
             devices: DeviceMethods::NoPush,
             ..Script::default()
         })
+    }
+
+    /// Starts one that supports join-once pairing and names itself `name`.
+    ///
+    /// # Panics
+    ///
+    /// If the OS refuses a temporary directory, a socket or a thread.
+    #[uniffi::constructor]
+    pub fn start_join_once(name: &str) -> Self {
+        let machine = Self::with(Script {
+            mesh: MeshMethods::JoinOnce,
+            ..Script::default()
+        });
+        machine.daemon.name_machine(name);
+        machine
+    }
+
+    /// Links this machine with `other` both ways.
+    pub fn link_with(&self, other: &Self) {
+        self.daemon.link_with(&other.daemon);
+    }
+
+    /// Marks `other` as asleep on this machine's links.
+    pub fn set_link_asleep(&self, other: &Self) {
+        self.daemon.set_link(
+            &other.daemon,
+            &LinkState::Asleep {
+                since: 1,
+                reason: AwayReason::Sleep,
+            },
+            None,
+        );
+    }
+
+    /// Marks `other` as online on this machine's links.
+    pub fn set_link_online(&self, other: &Self) {
+        self.daemon.set_link(
+            &other.daemon,
+            &LinkState::Online {
+                since: 2,
+                rtt_ms: None,
+            },
+            None,
+        );
+    }
+
+    /// Configures this machine to refuse vouched pairings.
+    pub fn set_vouch_refuse(&self) {
+        self.daemon.set_vouch_setting(VouchSetting::Refuse);
     }
 
     /// Saves session `id`, titled `title`, in a folder of its own that

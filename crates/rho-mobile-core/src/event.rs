@@ -7,6 +7,7 @@ use rho_ui_core::{
 };
 
 use crate::{
+    join::JoinRow,
     session_list::SessionListing,
     snapshot::InputPrompt,
     surface::Surface,
@@ -141,6 +142,14 @@ pub enum ClientEvent {
         session: String,
         /// Why.
         reason: DetachReason,
+    },
+    /// The linked-machine join through `machine` changed, or was dismissed
+    /// (empty `rows`). Carries no tokens or secrets.
+    JoinChanged {
+        /// The vouching machine.
+        machine: String,
+        /// Its join's rows as they stand, or empty once dismissed.
+        rows: Vec<JoinRow>,
     },
 }
 
