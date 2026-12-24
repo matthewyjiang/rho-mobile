@@ -28,6 +28,8 @@ struct MachineSummary: Identifiable, Hashable {
     var pushRecord = PushRecord()
     /// Whether its daemon takes attachments in a steer.
     var steersWithAttachments = false
+    /// Whether its daemon links with other machines (`mesh`).
+    var linksMachines = false
 }
 
 /// One daemon write's machine and pairing: a replacement under the same
@@ -87,6 +89,12 @@ final class Store {
     @ObservationIgnored private var closing: [SessionKey: UUID] = [:]
     /// Each machine's paired devices, once a screen read them.
     var devices: [String: DeviceList]
+    /// Active linked-machine joins, keyed by vouching machine ID.
+    var joins: [String: [JoinRow]]
+    /// Why starting or retrying a join failed, by vouching machine ID.
+    var joinProblems: [String: String] = [:]
+    /// Vouching machines whose last join start found no linked machines to add.
+    var joinEmpty: Set<String> = []
     /// The agents of each session followed that has any, as rho-ui's
     /// desktop lists them in its Agents tab (`Client.agents`), again with
     /// each list the client sends.
@@ -130,6 +138,7 @@ final class Store {
         timelines: [SessionKey: LoadedTimeline] = [:],
         detached: [SessionKey: DetachReason] = [:],
         devices: [String: DeviceList] = [:],
+        joins: [String: [JoinRow]] = [:],
         agents: [SessionKey: AgentsListing] = [:],
         pushCenter: PushCenter = .shared,
         startChoices: [String: StartChoices] = [:],
@@ -143,6 +152,7 @@ final class Store {
         self.timelines = timelines
         self.detached = detached
         self.devices = devices
+        self.joins = joins
         self.agents = agents
         self.pushCenter = pushCenter
         startFixtures = startChoices
@@ -268,6 +278,15 @@ final class Store {
             history[key] = nil
             detached[key] = reason
             follows[key]?.writeID = nil
+        case let .joinChanged(machine, rows):
+            guard retiring[machine] == nil else { return }
+            if rows.isEmpty {
+                joins[machine] = nil
+            } else {
+                joins[machine] = rows
+                joinEmpty.remove(machine)
+            }
+            storeJoinedMachines(from: machine)
         }
     }
 
@@ -281,6 +300,7 @@ final class Store {
             // hello's answers until the next one.
             machines[index].steersWithAttachments = client?.steersWithAttachments(machine: machine) == true
             machines[index].canPush = client?.sendsPush(machine: machine) == true
+            machines[index].linksMachines = client?.linksMachines(machine: machine) == true
         }
         if case let .failed(failure) = state, case .refused(.token) = failure {
             retirePushAfterTokenRefusal(machine: machine, pairing: pairing)
@@ -708,12 +728,18 @@ final class Store {
         } catch {
             throw .refused(.Failed(message: "\(error)"))
         }
-        let saved: SavedMachine
         do {
-            saved = try MachineBook.keep(paired) { id in self.machine(id)?.pushRecord }
+            try keepAndConnect(paired)
         } catch {
             throw .notKept(error.localizedDescription)
         }
+    }
+
+    /// Keeps `paired` in `MachineBook` and Keychain, updates `machines`, and
+    /// connects to it — the same storage path for ordinary and joined pairings.
+    private func keepAndConnect(_ paired: PairedMachine) throws {
+        guard let client else { return }
+        let saved = try MachineBook.keep(paired) { id in self.machine(id)?.pushRecord }
         let summary = MachineSummary(saved, state: .connecting)
         // Its devices are read afresh: this device may be another now.
         drafts = drafts.filter { $0.key.machine != saved.id }
@@ -739,6 +765,67 @@ final class Store {
         list = client.sessions()
     }
 
+    /// Stores and connects any newly joined machines queued in the core for
+    /// vouching machine `machine`.
+    private func storeJoinedMachines(from machine: String) {
+        guard let client else { return }
+        for joined in client.takeJoinedMachines(machine: machine) {
+            do {
+                try keepAndConnect(joined.machine)
+            } catch {
+                client.reportJoinSaveFailed(
+                    machine: machine,
+                    linkedMachine: joined.id,
+                    reason: words(of: error)
+                )
+            }
+        }
+    }
+
+    /// Starts joining the machines vouching machine `machine` is linked with.
+    func startJoin(machine: String, deviceName: String) async {
+        joinProblems[machine] = nil
+        joinEmpty.remove(machine)
+        guard let client else { return }
+        do {
+            try MachineBook.checkReadable()
+            let clientId = try PairingIdentity.clientId()
+            let rows = try await client.startJoin(
+                machine: machine,
+                deviceName: deviceName,
+                clientId: clientId
+            )
+            if rows.isEmpty {
+                joins[machine] = nil
+                joinEmpty.insert(machine)
+            } else {
+                joins[machine] = rows
+                storeJoinedMachines(from: machine)
+            }
+        } catch {
+            joinProblems[machine] = words(of: error)
+        }
+    }
+
+    /// Asks the core to retry adding `linkedMachine` through `machine`.
+    func retryJoin(machine: String, linkedMachine: String) {
+        joinProblems[machine] = nil
+        guard let client else { return }
+        do {
+            try client.retryJoin(machine: machine, linkedMachine: linkedMachine)
+        } catch {
+            joinProblems[machine] = words(of: error)
+        }
+    }
+
+    /// Dismisses the join for vouching machine `machine`.
+    func dismissJoin(machine: String) {
+        joins[machine] = nil
+        joinProblems[machine] = nil
+        joinEmpty.remove(machine)
+        client?.dismissJoin(machine: machine)
+    }
+
     /// Forgets `machine`, its token, push key and sessions, and disconnects
     /// it at once. Its old connection unregisters in the background without
     /// blocking that durable forget, and the pairing check keeps the late
@@ -760,6 +847,9 @@ final class Store {
         }
         history = history.filter { $0.key.machine != machine }
         devices[machine] = nil
+        joins[machine] = nil
+        joinProblems[machine] = nil
+        joinEmpty.remove(machine)
         drafts = drafts.filter { $0.key.machine != machine }
         clearPushProblems(machine: machine)
         timelines = timelines.filter { $0.key.machine != machine }

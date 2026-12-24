@@ -13,8 +13,31 @@ enum Fixtures {
     static let devbox = "devbox"
 
     static let machines = [
-        MachineSummary(id: workstation, label: "workstation", address: "wss://workstation.tail1234.ts.net/ws", state: .connected, canPush: true, pushOn: true),
+        MachineSummary(id: workstation, label: "workstation", address: "wss://workstation.tail1234.ts.net/ws", state: .connected, canPush: true, pushOn: true, linksMachines: true),
         MachineSummary(id: devbox, label: "devbox", address: "ws://100.75.54.239:8767/ws", state: .connected, canPush: true),
+    ]
+
+    static let joinMixed: [JoinRow] = [
+        JoinRow(id: "00000000-0000-4000-8000-000000000001", name: "mac-studio", step: .added),
+        JoinRow(id: "00000000-0000-4000-8000-000000000002", name: "build-box", step: .adding),
+        JoinRow(id: "00000000-0000-4000-8000-000000000003", name: "lab-gpu-1", step: .notAdded(reason: .asleep)),
+        JoinRow(id: "00000000-0000-4000-8000-000000000004", name: "vault", step: .notAdded(reason: .pairDirectly)),
+    ]
+
+    static let joinFailures: [JoinRow] = [
+        JoinRow(
+            id: "00000000-0000-4000-8000-000000000005",
+            name: "nas",
+            step: .notAdded(reason: .unreachable(address: "wss://nas.tail1234.ts.net/ws", reason: "Connection refused"))
+        ),
+        JoinRow(id: "00000000-0000-4000-8000-000000000006", name: "mini", step: .notAdded(reason: .expired)),
+        JoinRow(id: "00000000-0000-4000-8000-000000000007", name: "vps", step: .notAdded(reason: .needsUpdate)),
+        JoinRow(id: "00000000-0000-4000-8000-000000000008", name: "edge", step: .notAdded(reason: .vouchBlocked)),
+        JoinRow(
+            id: "00000000-0000-4000-8000-000000000009",
+            name: "pi",
+            step: .notAdded(reason: .failed(reason: "the connection closed"))
+        ),
     ]
 
     static let flaky = SessionKey(machine: workstation, id: "s-flaky")

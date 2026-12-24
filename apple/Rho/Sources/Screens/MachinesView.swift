@@ -134,6 +134,9 @@ struct MachineView: View {
                     NavigationLink("Devices", value: Route.devices(machine: id))
                         .frame(minHeight: Control.hitArea.points)
                 }
+                LinkedJoinSection(machine: machine) {
+                    pairing = PairView.Start()
+                }
                 Section {
                     Button("Remove", role: .destructive) { removing = true }
                         .frame(minHeight: Control.hitArea.points)
