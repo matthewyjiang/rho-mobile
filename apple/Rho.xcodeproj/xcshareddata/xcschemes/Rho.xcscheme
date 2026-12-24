@@ -30,9 +30,9 @@
             buildForAnalyzing = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "1D2656105603C9C9B98D9E5C"
-               BuildableName = "RhoTests.xctest"
-               BlueprintName = "RhoTests"
+               BlueprintIdentifier = "9E9E458F7DB1267900549E89"
+               BuildableName = "RhoScreenTests.xctest"
+               BlueprintName = "RhoScreenTests"
                ReferencedContainer = "container:Rho.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -44,9 +44,9 @@
             buildForAnalyzing = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "385201C0D1121F40F705DC11"
-               BuildableName = "RhoUITests.xctest"
-               BlueprintName = "RhoUITests"
+               BlueprintIdentifier = "1D2656105603C9C9B98D9E5C"
+               BuildableName = "RhoTests.xctest"
+               BlueprintName = "RhoTests"
                ReferencedContainer = "container:Rho.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -84,9 +84,9 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "385201C0D1121F40F705DC11"
-               BuildableName = "RhoUITests.xctest"
-               BlueprintName = "RhoUITests"
+               BlueprintIdentifier = "9E9E458F7DB1267900549E89"
+               BuildableName = "RhoScreenTests.xctest"
+               BlueprintName = "RhoScreenTests"
                ReferencedContainer = "container:Rho.xcodeproj">
             </BuildableReference>
          </TestableReference>
