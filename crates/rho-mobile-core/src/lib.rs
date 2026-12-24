@@ -19,6 +19,7 @@ mod devices;
 mod event;
 mod handoff;
 mod image;
+mod join;
 mod link;
 mod outgoing;
 mod pairing;
@@ -38,6 +39,7 @@ pub use devices::{PairedDevice, PairedDevices, PairingCode};
 pub use event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume};
 pub use handoff::{tokens_text, HandoffMode, HandoffModel, HandoffRow, HandoffStage};
 pub use image::{ImageError, ImageRef};
+pub use join::{JoinRow, JoinStep, JoinedMachine, NotAdded};
 pub use outgoing::{
     attachment_limits, byte_count, encoded_image_bytes, AttachmentLimits, OutgoingAttachment,
 };

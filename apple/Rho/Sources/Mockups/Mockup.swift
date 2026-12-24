@@ -85,6 +85,13 @@ struct Mockup: Identifiable {
             $0.machines[1].canPush = false
         },
         Mockup(id: "02-machine-refused", path: [.machines, .machine("nas")]) { $0.machines = failures },
+        Mockup(id: "02-machine-join-offer", path: [.machines, .machine(Fixtures.workstation)]),
+        Mockup(id: "02-machine-join-mixed", path: [.machines, .machine(Fixtures.workstation)]) {
+            $0.joins[Fixtures.workstation] = Fixtures.joinMixed
+        },
+        Mockup(id: "02-machine-join-failures", path: [.machines, .machine(Fixtures.workstation)]) {
+            $0.joins[Fixtures.workstation] = Fixtures.joinFailures
+        },
     ]
 
     // MARK: 3. Session list

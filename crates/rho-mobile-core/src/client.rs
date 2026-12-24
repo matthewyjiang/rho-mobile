@@ -20,8 +20,8 @@ use std::{
 
 use rho_ui_core::{
     session_list::Activity, Answer, BridgeAddress, BridgeTarget, Capability, Continuity, Cursor,
-    Daemon, DaemonError, DaemonEvent, DaemonTarget, Delay, Detached, Form, Kind, NewSessionMark,
-    RunState, Session, SessionId, SessionKey, SurfaceActionError, TurnInstant,
+    Daemon, DaemonError, DaemonEvent, DaemonId, DaemonTarget, Delay, Detached, Form, Kind,
+    NewSessionMark, RunState, Session, SessionId, SessionKey, SurfaceActionError, TurnInstant,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch, Mutex as AsyncMutex, Notify},
@@ -32,6 +32,7 @@ use crate::{
     event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume},
     handoff::Listed,
     image::{self, ImageError, ImageRef},
+    join::{self, Joins},
     link::{self, Command},
     lock,
     outgoing::{prompt_for, OutgoingAttachment},
@@ -152,7 +153,7 @@ impl fmt::Debug for InputReply {
 /// Every machine the app connects to, and what their sessions do.
 #[derive(uniffi::Object)]
 pub struct Client {
-    inner: Arc<Inner>,
+    pub(crate) inner: Arc<Inner>,
     events: AsyncMutex<mpsc::UnboundedReceiver<Delivery>>,
     /// Shut down without waiting when the client goes.
     runtime: Option<tokio::runtime::Runtime>,
@@ -207,9 +208,12 @@ impl Client {
                 entries: BTreeMap::new(),
                 retiring: Vec::new(),
                 sessions: Sessions::default(),
+                joins: Joins::default(),
+                known_daemons: BTreeMap::new(),
                 focus: Focus::Focused,
             }),
             timing: Mutex::new(link::Timing::default()),
+            join_poll: Mutex::new(join::DEFAULT_POLL_INTERVAL),
         });
         runtime.spawn(tick(Arc::downgrade(&inner)));
         Self {
@@ -262,6 +266,7 @@ impl Client {
         // Bound first, so the machines lock is released before retiring.
         let removed = {
             let mut machines = lock(&self.inner.machines);
+            machines.known_daemons.remove(id);
             let removed = machines.remove(id);
             machines.events.send(ClientEvent::MachineRemoved {
                 machine: id.to_owned(),
@@ -1051,9 +1056,22 @@ impl Client {
         };
     }
 
+    /// Changes how often an active join polls the vouching machine's links:
+    /// for tests.
+    #[cfg(feature = "test-support")]
+    pub fn set_join_poll(&self, interval: std::time::Duration) {
+        *lock(&self.inner.join_poll) = interval;
+    }
+
     /// The connection to machine `id`, for a call to its daemon.
     pub(crate) fn daemon(&self, id: &str) -> Result<Daemon, ClientError> {
         self.inner.machine(id)?.daemon(id)
+    }
+
+    /// The connection to machine `id`, together with its pairing generation.
+    pub(crate) fn daemon_with_pairing(&self, id: &str) -> Result<(u64, Daemon), ClientError> {
+        let link = self.inner.machine(id)?;
+        Ok((link.pairing, link.daemon(id)?))
     }
 
     pub(crate) fn daemon_for_write(&self, id: &str) -> Result<(Daemon, WriteLease), ClientError> {
@@ -1159,6 +1177,7 @@ impl Client {
             Entry {
                 link: machine,
                 list_state: None,
+                daemon_id: None,
             },
         );
         drop(machines);
@@ -1234,9 +1253,16 @@ async fn tick(inner: Weak<Inner>) {
 /// What the client's background work shares.
 pub(crate) struct Inner {
     handle: tokio::runtime::Handle,
-    machines: Mutex<Machines>,
+    pub(crate) machines: Mutex<Machines>,
     next_pairing: AtomicU64,
     pub(crate) timing: Mutex<link::Timing>,
+    join_poll: Mutex<Duration>,
+}
+
+impl Inner {
+    pub(crate) fn join_poll_interval(&self) -> Duration {
+        *lock(&self.join_poll)
+    }
 }
 
 #[expect(
@@ -1252,10 +1278,10 @@ enum Delivery {
 /// sent only through the data the lock guards, while it is held: two
 /// producers can't send what they saw in another order than they saw it.
 /// The channel never blocks.
-struct Events(mpsc::UnboundedSender<Delivery>);
+pub(crate) struct Events(mpsc::UnboundedSender<Delivery>);
 
 impl Events {
-    fn send(&self, event: ClientEvent) {
+    pub(crate) fn send(&self, event: ClientEvent) {
         let _ = self.0.send(Delivery::Event(event));
     }
 }
@@ -1263,13 +1289,17 @@ impl Events {
 /// Every machine, and the session list of all of them, whose events go
 /// out under this lock. Taken before a machine's own state lock, never
 /// while that is held.
-struct Machines {
-    events: Events,
+pub(crate) struct Machines {
+    pub(crate) events: Events,
     entries: BTreeMap<String, Entry>,
     /// A token belongs to its last writer on the bridge. A pairing must
     /// wait for retiring writers even if it gets a new local machine ID.
     retiring: Vec<(BridgeAddress, watch::Receiver<()>)>,
     sessions: Sessions,
+    pub(crate) joins: Joins,
+    /// Persisted or learned daemon IDs for paired machines, keyed by local
+    /// machine ID, including machines that have not connected in this process.
+    pub(crate) known_daemons: BTreeMap<String, DaemonId>,
     /// Whether the app is in front ([`Client::set_focus`]).
     focus: Focus,
 }
@@ -1285,6 +1315,7 @@ struct Seen {
 struct Entry {
     link: Arc<MachineLink>,
     list_state: Option<ListState>,
+    daemon_id: Option<DaemonId>,
 }
 
 impl Machines {
@@ -1301,10 +1332,40 @@ impl Machines {
     /// [`MachineLink::retire`] it once this lock is released.
     fn remove(&mut self, id: &str) -> Option<Arc<MachineLink>> {
         let Entry { link, .. } = self.entries.remove(id)?;
+        self.joins.dismiss(id);
+        self.known_daemons.remove(id);
         link.silence();
         self.sessions.remove_machine(id);
         self.emit_list();
         Some(link)
+    }
+
+    pub(crate) fn contains(&self, id: &str) -> bool {
+        self.entries.contains_key(id)
+    }
+
+    pub(crate) fn has_pairing(&self, id: &str, pairing: u64) -> bool {
+        self.entries
+            .get(id)
+            .is_some_and(|entry| entry.link.pairing == pairing)
+    }
+
+    pub(crate) fn known_daemon_ids(&self) -> Vec<DaemonId> {
+        let mut ids: Vec<DaemonId> = self.known_daemons.values().cloned().collect();
+        for entry in self.entries.values() {
+            if let Some(id) = &entry.daemon_id {
+                if !ids.contains(id) {
+                    ids.push(id.clone());
+                }
+            }
+        }
+        ids
+    }
+
+    pub(crate) fn connected_daemon(&self, id: &str) -> Option<Daemon> {
+        self.entries
+            .get(id)
+            .and_then(|entry| entry.link.daemon(id).ok())
     }
 
     /// Whether `link` is machine `link.id`'s, not one removed or replaced.
@@ -2606,8 +2667,17 @@ impl MachineLink {
             if !machines.on_connection(&machine, generation) {
                 return;
             }
+            if let Some(entry) = machines.entries.get_mut(&machine.id) {
+                entry.daemon_id = identity.map(|id| id.id.clone());
+            }
+            if let Some(identity) = identity {
+                machines
+                    .known_daemons
+                    .insert(machine.id.clone(), identity.id.clone());
+            }
             machines.sessions.connected(&machine.id, identity);
             machines.emit_list();
+            machines.joins.notify_all();
         }
         let attaches = open.into_iter().map(|(id, cursor, how)| {
             let (inner, machine, daemon) = (&inner, &machine, &daemon);

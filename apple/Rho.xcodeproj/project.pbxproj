@@ -39,12 +39,14 @@
 		539FD6E752047C81E1D6BCE0 /* SurfaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B375EE567110999DB56A9B7 /* SurfaceView.swift */; };
 		572C36D6FA4DC17F321EB9D4 /* Composer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAF0C7743508D42555B1FA69 /* Composer.swift */; };
 		584B1DA604A1A024B5CDE416 /* Harness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF9429A54941AD00B83745F /* Harness.swift */; };
+		58C86676C0A8C50E1B6CAC51 /* JoinTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83D4EF3CB50ED0AE493DD699 /* JoinTests.swift */; };
 		5E40F5EBC711C856D939D341 /* PushTestVector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39F9881036BB8320C31AD6B1 /* PushTestVector.swift */; };
 		5FBC79B0A9F487C621E3480D /* PairView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 481CAFA1ED2DE10B7C2427E3 /* PairView.swift */; };
 		683BDD37D4468D07950909A3 /* InputCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F0C44C67480F70B6B0A7D9A /* InputCard.swift */; };
 		6972A601F03EA484BA572914 /* SurfaceControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BA7085F6897100A73012612 /* SurfaceControls.swift */; };
 		722C04D62A3C10FB63B22935 /* PushContentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9218EBB00F539D9DF302D2CC /* PushContentTests.swift */; };
 		73AC6ED34F1189579C72B9B2 /* ListFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B6199DAE68FE520353F89D6 /* ListFixtures.swift */; };
+		7624420FE9FBB40EFF7A31E0 /* LinkedJoinSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85718BCA8D06325EDF4D9995 /* LinkedJoinSection.swift */; };
 		7BBD03312735B082614C2835 /* MachinesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34E84FDAEA3A2DDE5FDA13C5 /* MachinesView.swift */; };
 		7CD4AFFA1F2E33CC6E9E8721 /* SessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCC809285CB951995E071A50 /* SessionView.swift */; };
 		7F0AB5FBA3A99215D006E062 /* RhoMobileCore in Frameworks */ = {isa = PBXBuildFile; productRef = 74266200AAE69F2E02EBBB6B /* RhoMobileCore */; };
@@ -173,6 +175,8 @@
 		72C43186B268B3766259148E /* MockupCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockupCatalog.swift; sourceTree = "<group>"; };
 		7D2FC47A2F5F0729E1A3F7B4 /* DevicesUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesUITests.swift; sourceTree = "<group>"; };
 		7DBF35CF054AB1C9AD272346 /* WorkRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkRowView.swift; sourceTree = "<group>"; };
+		83D4EF3CB50ED0AE493DD699 /* JoinTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JoinTests.swift; sourceTree = "<group>"; };
+		85718BCA8D06325EDF4D9995 /* LinkedJoinSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkedJoinSection.swift; sourceTree = "<group>"; };
 		859FDAEC97C4EFF59D3F7A19 /* ProjectPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectPicker.swift; sourceTree = "<group>"; };
 		8A69CE77D9FABCEA19740F0D /* PlanSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanSheet.swift; sourceTree = "<group>"; };
 		8B3C69B81F68D8C8285CE654 /* RhoTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = RhoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -278,6 +282,7 @@
 				9BC5FF8EFF5BF433B5623E89 /* Fold.swift */,
 				A85B793A308C631A66437790 /* HandoffRowView.swift */,
 				8F0C44C67480F70B6B0A7D9A /* InputCard.swift */,
+				85718BCA8D06325EDF4D9995 /* LinkedJoinSection.swift */,
 				34E84FDAEA3A2DDE5FDA13C5 /* MachinesView.swift */,
 				6EBCBBFEE7EC7703C5CD46A5 /* Markdown.swift */,
 				4D1078AFD4D7938BB78F2709 /* MessageRow.swift */,
@@ -428,6 +433,7 @@
 			isa = PBXGroup;
 			children = (
 				27479A70AC26979A0E28C713 /* ClientTests.swift */,
+				83D4EF3CB50ED0AE493DD699 /* JoinTests.swift */,
 				9218EBB00F539D9DF302D2CC /* PushContentTests.swift */,
 				5C751EC8E5EAEDB8A4BC6395 /* PushKeychainTests.swift */,
 				290351A580EE8F0E397422FF /* PushProblemTests.swift */,
@@ -624,6 +630,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				97F8504C108A786F681EB0FE /* ClientTests.swift in Sources */,
+				58C86676C0A8C50E1B6CAC51 /* JoinTests.swift in Sources */,
 				DAECF55E0A23A3032856217B /* PushContent.swift in Sources */,
 				722C04D62A3C10FB63B22935 /* PushContentTests.swift in Sources */,
 				927DCFA18FC74B986472231B /* PushKeychain.swift in Sources */,
@@ -675,6 +682,7 @@
 				2DB9BBF33E77BE5425C0A3D4 /* HandoffRowView.swift in Sources */,
 				683BDD37D4468D07950909A3 /* InputCard.swift in Sources */,
 				3478E3C2984853F339BF28ED /* Keychain.swift in Sources */,
+				7624420FE9FBB40EFF7A31E0 /* LinkedJoinSection.swift in Sources */,
 				73AC6ED34F1189579C72B9B2 /* ListFixtures.swift in Sources */,
 				A6542F7557440EF8426B70B7 /* MachineBook.swift in Sources */,
 				7BBD03312735B082614C2835 /* MachinesView.swift in Sources */,
