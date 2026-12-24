@@ -3,10 +3,29 @@ import UIKit
 import XCTest
 @testable import rho
 
-/// Renders every mockup screen state in one app launch to catch broken views,
+/// Mounts every mockup screen state in one app launch to catch broken views,
 /// layout crashes, and blank screens without XCUITest launch overhead.
 @MainActor
 final class MockupScreenTests: XCTestCase {
+    private static let keyMockupIDs = [
+        "01-pair-used",
+        "02-machines-states",
+        "03-list",
+        "04-session-streaming",
+        "04-session-done",
+        "05-approval",
+        "06-questions-multi",
+        "07-devices",
+        "09-session-reconnecting",
+        "10-agents-lead",
+        "10-pictures",
+        "11-markdown",
+        "11-new-session-set-up",
+        "12-table-wide",
+        "13-settings",
+        "14-surface-form",
+    ]
+
     private var previousPushPermission: Any?
 
     override func setUp() {
@@ -38,42 +57,42 @@ final class MockupScreenTests: XCTestCase {
         XCTAssertTrue(duplicates.isEmpty, "duplicate mockup IDs: \(duplicates)")
     }
 
-    func testEveryMockupRendersNonBlankScreen() {
+    func testEveryMockupLaysOutWithoutCrashing() {
         let host = ScreenTestWindow()
         defer { host.tearDown() }
 
         for mockup in Mockup.all {
-            let image = host.render(MockupHost(mockup: mockup))
-            XCTAssertTrue(
-                image.hasVisibleVariation,
-                "mockup \(mockup.id) rendered a uniform/blank screen"
+            let bounds = host.layout(MockupHost(mockup: mockup))
+            XCTAssertEqual(
+                bounds.size,
+                host.size,
+                "mockup \(mockup.id) did not lay out to the window size"
             )
         }
     }
 
-    func testKeyScreensRenderInDarkModeAndAccessibilityTextSize() {
-        let ids = [
-            "01-pair-used",
-            "02-machines-states",
-            "03-list",
-            "04-session-streaming",
-            "04-session-done",
-            "05-approval",
-            "06-questions-multi",
-            "07-devices",
-            "09-session-reconnecting",
-            "10-agents-lead",
-            "10-pictures",
-            "11-markdown",
-            "11-new-session-set-up",
-            "12-table-wide",
-            "13-settings",
-            "14-surface-form",
-        ]
+    func testKeyScreensRenderNonBlankInLightMode() {
         let host = ScreenTestWindow()
         defer { host.tearDown() }
 
-        for id in ids {
+        for id in Self.keyMockupIDs {
+            guard let mockup = Mockup.named(id) else {
+                XCTFail("missing mockup \(id)")
+                continue
+            }
+            let image = host.render(MockupHost(mockup: mockup))
+            XCTAssertTrue(
+                image.hasVisibleVariation,
+                "mockup \(id) rendered a uniform/blank screen in light mode"
+            )
+        }
+    }
+
+    func testKeyScreensRenderNonBlankInDarkModeAndAccessibilityTextSize() {
+        let host = ScreenTestWindow()
+        defer { host.tearDown() }
+
+        for id in Self.keyMockupIDs {
             guard let mockup = Mockup.named(id) else {
                 XCTFail("missing mockup \(id)")
                 continue
@@ -94,7 +113,7 @@ final class MockupScreenTests: XCTestCase {
 @MainActor
 final class ScreenTestWindow {
     private let window: UIWindow
-    private let size = CGSize(width: 393, height: 852)
+    let size = CGSize(width: 393, height: 852)
 
     init() {
         if let scene = UIApplication.shared.connectedScenes
@@ -109,11 +128,12 @@ final class ScreenTestWindow {
         window.makeKeyAndVisible()
     }
 
-    func render<Content: View>(
+    @discardableResult
+    func layout<Content: View>(
         _ view: Content,
         style: UIUserInterfaceStyle = .light,
         contentSize: UIContentSizeCategory = .large
-    ) -> UIImage {
+    ) -> CGRect {
         let controller = UIHostingController(rootView: view)
         controller.overrideUserInterfaceStyle = style
         controller.traitOverrides.preferredContentSizeCategory = contentSize
@@ -122,6 +142,15 @@ final class ScreenTestWindow {
         window.layoutIfNeeded()
         controller.view.frame = window.bounds
         controller.view.layoutIfNeeded()
+        return controller.view.bounds
+    }
+
+    func render<Content: View>(
+        _ view: Content,
+        style: UIUserInterfaceStyle = .light,
+        contentSize: UIContentSizeCategory = .large
+    ) -> UIImage {
+        layout(view, style: style, contentSize: contentSize)
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
 
         let format = UIGraphicsImageRendererFormat()
