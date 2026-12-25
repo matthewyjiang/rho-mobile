@@ -126,12 +126,13 @@ jobs:
             android/app/build/outputs/androidTest-results
           retention-days: 14
 
-  # The Swift bindings end to end: the XCFramework with the test hooks, the
-  # app's XCTest in the Simulator, where the real Client reaches rho-ui-core's
-  # fake daemon and bridge in the test's process, and its UI tests, where
-  # the ordinary app pairs with them in the runner's process. One leg runs
-  # them on the newest iOS; the deployment target's iOS 26 leg runs on the
-  # macos-26 image, whose Xcode 26.6 carries the iOS 26.5 simulator.
+  # The Swift bindings and screen tests end to end in the Simulator:
+  # - `RhoTests`: the real Client against rho-ui-core's fake daemon and
+  #   bridge in the test's process (no host app).
+  # - `RhoScreenTests`: every mockup screen state and live Store +
+  #   FakeMachine flows rendered in one app launch (no XCUITest per case).
+  # One leg runs on the newest iOS; the deployment target's iOS 26 leg runs
+  # on macos-26, whose Xcode 26.6 carries the iOS 26.5 simulator.
   apple:
     name: ${{ matrix.check-name }}
     runs-on: ${{ matrix.runs-on }}
@@ -151,11 +152,7 @@ jobs:
             developer-dir: /Applications/Xcode_26.6.app/Contents/Developer
             ios-version: "26.5"
             runtime-identifier: com.apple.CoreSimulator.SimRuntime.iOS-26-5
-    # The current xcode-27 image can spend half an hour before XCTest, and
-    # the tests then take 50 to 60 minutes: without a cached core, runs
-    # have ended at 75 minutes with the last tests still going. The test
-    # timeouts still bound a hang.
-    timeout-minutes: 95
+    timeout-minutes: 30
     env:
       DEVELOPER_DIR: ${{ matrix.developer-dir }}
     steps:
@@ -164,8 +161,7 @@ jobs:
       # step uses CoreSimulator. The image carries a dozen, and on some of
       # its machines SimLaunchHost crashes as an xcodebuild unloads one it
       # loaded ("Malformed Mach-o file"), taking a booted iPhone down with
-      # it: xcodebuild then boots it again, cold, mid-run, and the next UI
-      # test's launch outlasts what XCUIApplication waits for.
+      # it.
       - name: Delete the Simulator runtimes the tests don't use
         shell: bash
         run: |
@@ -174,31 +170,23 @@ jobs:
               if r['state'] == 'Ready' and r['runtimeIdentifier'] != '${{ matrix.runtime-identifier }}':
                   print(id)" |
             while read -r id; do xcrun simctl runtime delete "$id"; done
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-        with:
-          install_args: rust
-      # Git's index includes paths, modes and blobs for both crates, the
-      # lock, tool pins, generator script and this workflow. The Apple app
-      # consumes the outputs and is always built from scratch below; the
-      # Android one has no part in them.
+      # Hash only the inputs that affect `scripts/build-xcframework.sh
+      # --test-support`, so changes to docs, workflows or Apple sources hit
+      # the cached XCFramework without installing Rust.
       - name: Key the test-support package
         id: package
         if: github.event_name != 'schedule'
         shell: bash
         run: |
           {
-            git ls-files -sz -- . ':!android' ':!apple'
+            git ls-files -sz -- Cargo.toml Cargo.lock crates mise.toml rust-toolchain.toml scripts/build-xcframework.sh
             echo "$RUNNER_ARCH $ImageOS $ImageVersion $DEVELOPER_DIR"
             printf '%s\0' "${RUSTFLAGS-}" "${CARGO_ENCODED_RUSTFLAGS-}" "${CFLAGS-}" "${CXXFLAGS-}"
-            rustc -vV
-            cargo -V
             xcodebuild -version
-            for sdk in iphoneos iphonesimulator macosx; do
-              xcrun --sdk "$sdk" --show-sdk-build-version
-            done
+            xcrun --sdk iphonesimulator --show-sdk-build-version
           } > "$RUNNER_TEMP/package-inputs"
           digest=$(shasum -a 256 "$RUNNER_TEMP/package-inputs")
-          echo "key=test-support-${digest%% *}" >> "$GITHUB_OUTPUT"
+          echo "key=test-support-sim-${digest%% *}" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v5
         id: restore
         if: steps.package.outputs.key != ''
@@ -207,7 +195,7 @@ jobs:
           path: &test-package |
             apple/RhoMobileCore/RhoMobileCore.xcframework
             apple/RhoMobileCore/Sources/RhoMobileCore/RhoMobileCore.swift
-      - name: Check both slices and their Swift bindings
+      - name: Check the Simulator slice and its Swift bindings
         id: bindings
         working-directory: apple/RhoMobileCore
         env:
@@ -217,12 +205,11 @@ jobs:
           swift=Sources/RhoMobileCore/RhoMobileCore.swift
           complete() {
             [[ -s "$swift" && -s "$framework/Info.plist" ]] || return 1
-            for slice in ios-arm64 ios-arm64-simulator; do
-              [[ -s "$framework/$slice/librho_mobile_core.a" &&
-                 -s "$framework/$slice/Headers/module.modulemap" ]] || return 1
-              for header in "$framework/$slice/Headers/"*.h; do
-                [[ -s "$header" ]] || return 1
-              done
+            slice=ios-arm64-simulator
+            [[ -s "$framework/$slice/librho_mobile_core.a" &&
+               -s "$framework/$slice/Headers/module.modulemap" ]] || return 1
+            for header in "$framework/$slice/Headers/"*.h; do
+              [[ -s "$header" ]] || return 1
             done
           }
           if [[ "$EXACT" == true ]] && complete; then
@@ -230,6 +217,10 @@ jobs:
           else
             rm -rf "$framework" "$swift"
           fi
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        if: steps.bindings.outputs.ready != 'true'
+        with:
+          install_args: rust
       - uses: Swatinem/rust-cache@v2
         if: steps.bindings.outputs.ready != 'true'
         with:
@@ -253,26 +244,12 @@ jobs:
             -destination "platform=iOS Simulator,id=$SIMULATOR" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" | xcbeautify
           exit "${PIPESTATUS[0]}"
-      # Booted, through its first boot's setup, and the app launched once,
-      # so the UI tests start on a settled device with the app's cold first
-      # launch behind them: that launch has taken 93 s here, past the 60 s
-      # XCUIApplication gives Xcode to start the app. simctl's launch
-      # returns before that launch finishes, so leave this instance running:
-      # terminating it here can cut the warm-up short, and the first UI
-      # test terminates it before launching its own. XCTest reads its
-      # application-state timeout once, through the runner's undocumented
-      # XCUIApplicationStateTimeout default; give it 180 s before the runner
-      # starts.
-      - name: Boot the Simulator and launch the app once
-        timeout-minutes: 10
-        run: |
-          xcrun simctl bootstatus "$SIMULATOR" -b
-          app="$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/rho.app"
-          id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
-          xcrun simctl install "$SIMULATOR" "$app"
-          xcrun simctl launch "$SIMULATOR" "$id"
-          xcrun simctl spawn "$SIMULATOR" defaults write "$id.uitests.xctrunner" XCUIApplicationStateTimeout -float 180
-      - name: XCTest and UI tests in the Simulator
+      # Boot after building so the Simulator's first-boot data migration
+      # doesn't contend with cargo and xcodebuild for CPU and disk I/O.
+      - name: Boot the Simulator
+        timeout-minutes: 5
+        run: xcrun simctl bootstatus "$SIMULATOR" -b
+      - name: XCTest and screen tests in the Simulator
         id: tests
         run: |
           xcodebuild test-without-building -project apple/Rho.xcodeproj -scheme Rho \
@@ -282,7 +259,7 @@ jobs:
             -test-timeouts-enabled YES | xcbeautify
           exit "${PIPESTATUS[0]}"
       - uses: actions/cache/save@v5
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true'
+        if: steps.package.outputs.key != '' && steps.restore.outputs.cache-hit != 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
         with:
           key: ${{ steps.package.outputs.key }}
           path: *test-package
@@ -295,6 +272,72 @@ jobs:
           name: Rho.xcresult-ios-${{ matrix.ios-version }}-${{ github.run_attempt }}
           # The bundle's folder, which Xcode opens, not its contents, and
           # CoreSimulator's log, for a failure before the tests began.
+          path: |
+            ${{ runner.temp }}/*.xcresult
+            ~/Library/Logs/CoreSimulator/CoreSimulator.log
+          retention-days: 14
+
+  # Full XCUITest suite on the daily schedule only — not a PR or push gate.
+  apple-ui:
+    name: Swift UI tests (scheduled, iOS 26)
+    if: github.event_name == 'schedule'
+    runs-on: macos-26
+    timeout-minutes: 95
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+      - name: Delete the Simulator runtimes the tests don't use
+        shell: bash
+        run: |
+          xcrun simctl runtime list -j | python3 -c "import json, sys
+          for id, r in json.load(sys.stdin).items():
+              if r['state'] == 'Ready' and r['runtimeIdentifier'] != 'com.apple.CoreSimulator.SimRuntime.iOS-26-5':
+                  print(id)" |
+            while read -r id; do xcrun simctl runtime delete "$id"; done
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - name: Build the XCFramework, with the test hooks
+        run: ./scripts/build-xcframework.sh --test-support
+      - name: Find the Simulator
+        run: |
+          udid=$(xcrun simctl list devices 'iOS 26.5' -j | python3 -c "import json, sys
+          d = json.load(sys.stdin)['devices']
+          print(next(x['udid'] for r in d.values() for x in r if x['name'] == 'iPhone 17' and x.get('isAvailable')))") ||
+            { xcrun simctl list devices available; exit 1; }
+          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
+      - name: Build for UI testing
+        run: |
+          xcodebuild build-for-testing -project apple/Rho.xcodeproj -scheme RhoUITests \
+            -destination "platform=iOS Simulator,id=$SIMULATOR" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" | xcbeautify
+          exit "${PIPESTATUS[0]}"
+      - name: Boot the Simulator and launch app once
+        timeout-minutes: 10
+        run: |
+          xcrun simctl bootstatus "$SIMULATOR" -b
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/rho.app"
+          id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+          xcrun simctl install "$SIMULATOR" "$app"
+          xcrun simctl launch "$SIMULATOR" "$id"
+          xcrun simctl spawn "$SIMULATOR" defaults write "$id.uitests.xctrunner" XCUIApplicationStateTimeout -float 180
+      - name: UI tests in the Simulator
+        run: |
+          xcodebuild test-without-building -project apple/Rho.xcodeproj -scheme RhoUITests \
+            -destination "platform=iOS Simulator,id=$SIMULATOR" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -resultBundlePath "$RUNNER_TEMP/RhoUITests.xcresult" \
+            -test-timeouts-enabled YES | xcbeautify
+          exit "${PIPESTATUS[0]}"
+      - name: Keep the test results
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: RhoUITests.xcresult-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/*.xcresult
             ~/Library/Logs/CoreSimulator/CoreSimulator.log

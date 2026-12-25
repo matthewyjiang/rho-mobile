@@ -175,6 +175,21 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(RHO_BUNDLE_ID_PREFIX).rho.tests
         GENERATE_INFOPLIST_FILE: YES
+  # Every mockup screen and in-process Store + FakeMachine flows, hosted in
+  # the app in one launch rather than one XCUITest launch per case.
+  RhoScreenTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [RhoScreenTests]
+    dependencies:
+      - target: Rho
+      - package: RhoMobileCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(RHO_BUNDLE_ID_PREFIX).rho.screentests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/rho.app/rho
+        BUNDLE_LOADER: $(TEST_HOST)
   # The ordinary app, driven as the user drives it. The runner starts the
   # fake machine (FakeMachine, a --test-support core) on 127.0.0.1, and the
   # app reaches it over a real socket.
@@ -196,6 +211,13 @@ schemes:
       targets:
         Rho: all
         RhoTests: [test]
+        RhoScreenTests: [test]
+    test:
+      targets: [RhoTests, RhoScreenTests]
+  RhoUITests:
+    build:
+      targets:
+        Rho: all
         RhoUITests: [test]
     test:
-      targets: [RhoTests, RhoUITests]
+      targets: [RhoUITests]
