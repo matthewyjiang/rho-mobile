@@ -7,13 +7,15 @@ use rho_ui_core::{
 };
 
 use crate::{
+    join::JoinRow,
     session_list::SessionListing,
     snapshot::InputPrompt,
+    surface::Surface,
     timeline::{Composing, SessionTimeline, TimelineChange, TimelinePage, TurnState},
 };
 
 /// Something that changed, for the app to show.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum ClientEvent {
     /// A machine's connection moved to `state`.
     Connection {
@@ -118,6 +120,18 @@ pub enum ClientEvent {
         /// The request, as [`InputPrompt::id`] named it.
         input: u64,
     },
+    /// A surface of an attached session came, changed or went, as a `ui`
+    /// call shows it, the person edits it, or its action is answered. It
+    /// comes before the row that draws it. Keep the one of the greatest
+    /// [`Surface::revision`].
+    SurfaceChanged {
+        /// The machine.
+        machine: String,
+        /// The session.
+        session: String,
+        /// The surface as it stands.
+        surface: Surface,
+    },
     /// An attached session isn't followed any more, though the app didn't
     /// detach it: its timeline stands as last told, and
     /// [`crate::Client::timeline`] no longer has it.
@@ -128,6 +142,14 @@ pub enum ClientEvent {
         session: String,
         /// Why.
         reason: DetachReason,
+    },
+    /// The linked-machine join through `machine` changed, or was dismissed
+    /// (empty `rows`). Carries no tokens or secrets.
+    JoinChanged {
+        /// The vouching machine.
+        machine: String,
+        /// Its join's rows as they stand, or empty once dismissed.
+        rows: Vec<JoinRow>,
     },
 }
 
@@ -391,6 +413,12 @@ pub enum ClientError {
     #[error("{message}")]
     InvalidAnswer {
         /// What doesn't fit.
+        message: String,
+    },
+    /// A surface's button can't be pressed, or its action can't run.
+    #[error("{message}")]
+    SurfaceRefused {
+        /// Why.
         message: String,
     },
     /// An attachment can't go to the daemon as picked.

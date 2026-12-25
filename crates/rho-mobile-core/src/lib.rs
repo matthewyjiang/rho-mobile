@@ -1,21 +1,25 @@
 //! The rho app's Rust core: one [`Client`] over rho-ui-core, built with the
-//! bridge transport alone, for the iOS app now and the Android app later.
+//! bridge transport alone, for the iOS and Android apps.
 //!
 //! The app pairs with a machine by its pairing string ([`pair`]),
 //! connects to each machine's WebSocket bridge with the token it keeps,
 //! reads one stream of events ([`Client::next_event`]), and acts with
 //! plain async methods, among them listing, pairing and revoking each
 //! machine's devices ([`Client::devices`]). Every type here is owned and
-//! `Send + Sync`, and binds to Swift through UniFFI's proc macros: the
+//! `Send + Sync`, and binds to Swift and Kotlin through UniFFI's proc macros: the
 //! [`Client`], [`PromptKey`] and [`WriteLease`] as objects, the rest as
 //! records and enums.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+#[cfg(target_os = "android")]
+mod android;
 mod client;
 mod devices;
 mod event;
+mod handoff;
 mod image;
+mod join;
 mod link;
 mod outgoing;
 mod pairing;
@@ -23,6 +27,7 @@ mod push;
 mod session_list;
 mod snapshot;
 mod start;
+mod surface;
 #[cfg(feature = "test-support")]
 mod testing;
 mod timeline;
@@ -32,16 +37,19 @@ mod words;
 pub use client::{Client, Focus, InputReply, Machine, PromptKey, PushOwnership, WriteLease};
 pub use devices::{PairedDevice, PairedDevices, PairingCode};
 pub use event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume};
+pub use handoff::{tokens_text, HandoffMode, HandoffModel, HandoffRow, HandoffStage};
 pub use image::{ImageError, ImageRef};
+pub use join::{JoinRow, JoinStep, JoinedMachine, NotAdded};
 pub use outgoing::{
     attachment_limits, byte_count, encoded_image_bytes, AttachmentLimits, OutgoingAttachment,
 };
-pub use pairing::{pair, pairing_needs_client_id, PairFailure, PairedMachine};
+pub use pairing::{pair, pairing_address, pairing_needs_client_id, PairFailure, PairedMachine};
 pub use push::{PushEnvironment, PushRegistration};
 /// rho-ui-core's own, which the app sees as they are (`event.rs`,
-/// `session_list.rs`, `start.rs`, `timeline.rs`).
+/// `session_list.rs`, `start.rs`, `surface.rs`, `timeline.rs`).
 pub use rho_ui_core::{
     session_list::{shelf::Shelf, StreamKind},
+    surface::{Align, ButtonVariant, ChoiceStyle, ImageFit, ImageSize, Justify, MediaKind},
     BridgeRefusal, CertificateProblem, Checkout, ChildRole, ConnectionFailure, KeychainError, Kind,
     Lead, NoticeTone, Origin, OutputKind, RestartCost, RetryReason, RhoNotice, Runtime, Summary,
     ToolFact, ToolKind, Urgency,
@@ -57,6 +65,11 @@ pub use snapshot::{
 pub use start::{
     prompt_hint, start_title, Folders, ModelPick, NewSession, Opened, Project, RuntimeChoice,
     StartChoices, Subfolder,
+};
+pub use surface::{
+    Surface, SurfaceButton, SurfaceChild, SurfaceEdit, SurfaceFailure, SurfaceField,
+    SurfaceFieldKind, SurfaceInput, SurfaceLabel, SurfaceMoment, SurfaceMomentKind, SurfaceNode,
+    SurfaceOption, SurfaceTarget, SurfaceWidth,
 };
 #[cfg(feature = "test-support")]
 pub use testing::{FakeDevice, FakeMachine};

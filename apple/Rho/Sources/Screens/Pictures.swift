@@ -10,10 +10,12 @@ struct PictureKey: Hashable, Sendable {
 }
 
 private extension ImageRef {
-    /// The transcript entry whose image it is.
-    var entry: UInt32 {
+    /// The transcript entry whose image it is; none for a surface's, which
+    /// its hash tells from any other.
+    var entry: UInt32? {
         switch self {
         case let .held(entry, _, _, _), let .file(entry, _): entry
+        case .surface: nil
         }
     }
 }
@@ -179,7 +181,7 @@ final class Pictures {
     /// place and file name. Reads of them under way are cancelled.
     func forgetEntries(in session: SessionKey, from entry: UInt32) {
         let gone = { (key: PictureKey) in
-            key.session == session && key.image.entry >= entry
+            key.session == session && key.image.entry.map { $0 >= entry } == true
         }
         var forgot = false
         for key in outcomes.keys.filter(gone) {
@@ -495,8 +497,26 @@ struct PictureProblem: View {
 /// to pan, Close to go back. It shows the transcript's decode at once, and
 /// the larger one once it is in.
 struct PictureViewer: View {
-    let viewing: Viewing
-    let pictures: Pictures
+    private let name: String
+    private let initial: CGImage?
+    private let load: @MainActor () async -> CGImage?
+
+    init(viewing: Viewing, pictures: Pictures) {
+        name = viewing.name
+        initial = pictures.cached(viewing.key)?.image
+        load = { await pictures.full(viewing.key) }
+    }
+
+    init(name: String, preview: CGImage, data: Data) {
+        self.name = name
+        initial = preview
+        load = {
+            await Task.detached(priority: .userInitiated) {
+                Pictures.decode(data, fitting: Pictures.fullPixels)?.image
+            }.value
+        }
+    }
+
     @Environment(\.dismiss) private var dismiss
     @State private var full: CGImage?
 
@@ -504,18 +524,18 @@ struct PictureViewer: View {
         NavigationStack {
             ZStack {
                 Color.black.ignoresSafeArea()
-                if let image = full ?? pictures.cached(viewing.key)?.image {
+                if let image = full ?? initial {
                     ZoomableImage(image: image)
                         .ignoresSafeArea()
                         .accessibilityElement()
-                        .accessibilityLabel(viewing.name)
+                        .accessibilityLabel(name)
                         .accessibilityAddTraits(.isImage)
                         .accessibilityIdentifier("Full screen picture")
                 } else {
                     ProgressView()
                 }
             }
-            .navigationTitle(viewing.name)
+            .navigationTitle(name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
@@ -525,7 +545,7 @@ struct PictureViewer: View {
             }
         }
         .environment(\.colorScheme, .dark)
-        .task { full = await pictures.full(viewing.key) }
+        .task { full = await load() }
     }
 }
 

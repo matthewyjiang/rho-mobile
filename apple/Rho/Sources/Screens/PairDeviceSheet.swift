@@ -26,6 +26,8 @@ struct PairDeviceSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var mint: Mint
+    @State private var copyReceipt: UUID?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledLayout private var layout
 
     init(machine: String, start: Start) {
@@ -76,6 +78,10 @@ struct PairDeviceSheet: View {
             .frame(maxWidth: PairLayout.qrMaxWidth.points)
             .padding()
             .background(.white, in: .rect(cornerRadius: Radius.card.points))
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.card.points)
+                    .strokeBorder(Color(uiColor: .separator), lineWidth: Stroke.hairline.points)
+            }
         // No text selection: the system's Copy would skip the local-only,
         // expiring copy below. Share sends it where the user picks, as to
         // the new device: that copy leaves the phone, as the user chose.
@@ -85,23 +91,31 @@ struct PairDeviceSheet: View {
             .truncationMode(.middle)
             .multilineTextAlignment(.center)
             .accessibilityIdentifier("Pairing string")
-        HStack {
+        let actions = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+        actions {
             ShareLink(item: code.pairing) {
                 Label("Share", systemImage: "square.and.arrow.up")
             }
             .buttonStyle(.glass)
-            Button("Copy", systemImage: "doc.on.doc") {
+            Button(copyReceipt == nil ? "Copy" : "Copied", systemImage: copyReceipt == nil ? "doc.on.doc" : "checkmark") {
                 // The code is a secret until redeemed: keep it off other
                 // devices, and gone once it expires.
                 UIPasteboard.general.setItems(
-                    [[UTType.plainText.identifier: code.pairing]],
+                    [[UTType.utf8PlainText.identifier: code.pairing]],
                     options: [
                         .localOnly: true,
                         .expirationDate: Date(timeIntervalSince1970: TimeInterval(code.expiresAt)),
                     ]
                 )
+                copyReceipt = UUID()
             }
             .buttonStyle(.glassProminent)
+            .sensoryFeedback(.success, trigger: copyReceipt) { _, receipt in receipt != nil }
+            .task(id: copyReceipt) {
+                guard copyReceipt != nil else { return }
+                try? await Task.sleep(for: .seconds(2))
+                if !Task.isCancelled { copyReceipt = nil }
+            }
         }
         .controlSize(.large)
         Text("Expires in \(Duration.seconds(left), format: .time(pattern: .minuteSecond))")
@@ -119,6 +133,7 @@ struct PairDeviceSheet: View {
         } actions: {
             Button("New Code", systemImage: "arrow.clockwise") {
                 // Minting at once, so a second tap finds no button.
+                copyReceipt = nil
                 mint = .minting
                 Task { await mintCode() }
             }

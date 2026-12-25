@@ -61,6 +61,7 @@ final class PairingUITests: XCTestCase {
             XCTAssertTrue(bar.buttons["Settings"].wait(for: \.isHittable, toEqual: true, timeout: wait))
             XCTAssertFalse(bar.buttons["Machines"].exists)
             XCTAssertFalse(bar.buttons["New"].exists)
+            XCTAssertFalse(app.searchFields.firstMatch.exists)
             pair(app, fake.pairingCode(name: "devbox"))
             pairingClosed(app)
             openSettings(app)
@@ -120,36 +121,66 @@ final class PairingUITests: XCTestCase {
     /// without waiting for a removal acknowledgement.
     func testAMissingTokenRePairConnects() {
         withFakeMachine { fake in
-            let app = launch(forgetting: true)
-            pair(app, fake.pairingCode(name: "devbox"))
-            openMachine(app, "devbox")
+            let app = openRecovery(fake)
+            submit(app, fake.pairingCode(name: "devbox"))
+            pairingClosed(app)
             expectConnected(app)
-
-            app.terminate()
-            XCTAssertTrue(app.wait(for: .notRunning, timeout: wait), "the running app terminated")
-            app.launchArguments = ["-forget-tokens", "YES"]
-            app.launch()
-            openMachine(app, "devbox")
-            XCTAssertTrue(
-                app.staticTexts["Status, No token for this machine. Pair again."].waitForExistence(timeout: wait),
-                "the machine stays listed without its token"
-            )
-
-            app.navigationBars.buttons.firstMatch.tap()
-            pairAgain(app, fake.pairingCode(name: "devbox"))
-            let row = app.staticTexts["devbox"]
-            XCTAssertTrue(row.waitForExistence(timeout: wait), "the machine is listed again")
-            row.tap()
-            expectConnected(app)
+            XCTAssertFalse(app.buttons["Pair again"].exists)
         }
     }
 
-    /// Pairs again from the Machines list, where a machine is already
-    /// paired and the toolbar's Pair button replaces the empty state's.
-    private func pairAgain(_ app: XCUIApplication, _ pairing: String) {
-        let open = app.buttons["Pair"]
-        XCTAssertTrue(open.waitForExistence(timeout: wait), "the Machines list")
-        open.tap()
+    func testRecoveryRejectsAnotherBridgeBeforeRedemption() async throws {
+        let target = FakeMachine.start()
+        let other = FakeMachine.start()
+        let code = other.pairingCode(name: "devbox")
+        let app = openRecovery(target)
+        submit(app, code)
+        XCTAssertTrue(app.staticTexts["Use a pairing code for this machine."].waitForExistence(timeout: wait))
+        XCTAssertEqual(target.paired().count, 1)
+        XCTAssertTrue(other.paired().isEmpty)
+        _ = try await RhoMobileCore.pair(paste: code, deviceName: "Test phone", clientId: "test-phone")
+        XCTAssertEqual(other.paired().map(\.name), ["Test phone"])
+    }
+
+    func testCameraUnavailableAndBlankPaste() {
+        let app = launch(forgetting: true)
+        app.buttons["Pair a machine"].tap()
+        XCTAssertTrue(app.staticTexts["Camera unavailable"].waitForExistence(timeout: wait))
+        let paste = app.buttons["Paste"]
+        let submit = app.buttons["pair-submit"]
+        UIPasteboard.general.string = "example"
+        XCTAssertTrue(paste.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        paste.tap()
+        XCTAssertTrue(submit.wait(for: \.isEnabled, toEqual: true, timeout: wait))
+        UIPasteboard.general.string = "   \n "
+        paste.tap()
+        XCTAssertTrue(submit.wait(for: \.isEnabled, toEqual: false, timeout: wait))
+    }
+
+    private func openRecovery(_ fake: FakeMachine) -> XCUIApplication {
+        let app = launch(forgetting: true)
+        pair(app, fake.pairingCode(name: "devbox"))
+        openMachine(app, "devbox")
+        expectConnected(app)
+
+        app.terminate()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: wait), "the running app terminated")
+        app.launchArguments = ["-forget-tokens", "YES"]
+        app.launch()
+        let warning = app.buttons.matching(NSPredicate(format: "label CONTAINS 'No token for this machine'")).firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: wait))
+        warning.tap()
+        XCTAssertTrue(app.navigationBars["devbox"].waitForExistence(timeout: wait))
+        XCTAssertTrue(
+            app.staticTexts["Status, No token for this machine. Pair again."].waitForExistence(timeout: wait),
+            "the machine stays listed without its token"
+        )
+
+        app.buttons["Pair again"].tap()
+        return app
+    }
+
+    private func submit(_ app: XCUIApplication, _ pairing: String) {
         let field = app.textFields["Pairing code"]
         XCTAssertTrue(field.waitForExistence(timeout: wait), "the pairing sheet")
         UIPasteboard.general.string = pairing
@@ -159,7 +190,6 @@ final class PairingUITests: XCTestCase {
         let pair = app.buttons["pair-submit"]
         XCTAssertTrue(pair.wait(for: \.isEnabled, toEqual: true, timeout: wait), "the pasted string")
         pair.tap()
-        pairingClosed(app)
     }
 
     /// An expired code says so, and the sheet stays up.

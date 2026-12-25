@@ -19,12 +19,13 @@ use std::{
 use futures::FutureExt as _;
 use rho_mobile_core::{
     AgentItem, AgentPart, AgentsListing, BridgeRefusal, ChildRole, Client, ClientError,
-    ClientEvent, Composing, ConnectionFailure, ConnectionState, DetachReason, Focus, Heard,
-    ImageError, ImageRef, InboxActivity, InputForm, InputReply, Lead, ListFold, ListItem,
-    ListState, ListToggle, Machine, MarkKind, NoticeLine, NoticeTone, OptionKind, Origin,
-    OutgoingAttachment, PromptKey, Resume, RhoNotice, RowSpan, SearchLine, SectionHeader,
-    SessionListing, SessionMove, SessionOrigin, SessionTimeline, SessionWriter, Shelf, Snooze,
-    StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn, TurnState, Urgency, WorkStep,
+    ClientEvent, Composing, ConnectionFailure, ConnectionState, DetachReason, Focus, HandoffMode,
+    HandoffModel, HandoffRow, HandoffStage, Heard, ImageError, ImageRef, InboxActivity, InputForm,
+    InputReply, Lead, ListFold, ListItem, ListState, ListToggle, Machine, MarkKind, NoticeLine,
+    NoticeTone, OptionKind, Origin, OutgoingAttachment, PromptKey, Resume, RhoNotice, RowSpan,
+    SearchLine, SectionHeader, SessionListing, SessionMove, SessionOrigin, SessionTimeline,
+    SessionWriter, Shelf, Snooze, StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn,
+    TurnState, Urgency, WorkStep,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -33,9 +34,9 @@ use rho_ui_core::{
         TuiJob, COMPACTED, LEAD_CARDS, TUI_SESSION,
     },
     Attachment, BridgeTarget, Daemon, DaemonEvent, DaemonId, DaemonIdentity, DaemonTarget, Image,
-    ImageFormat, LinkedPullRequest, MachineStarter, ModelRef, NewSessionMark, OptionChange, Prompt,
-    PullRequestLinkOrigin, PullRequestRollup, PullRequestState, SessionId, SessionMark,
-    MAX_PROMPT_ATTACHMENT_BYTES,
+    ImageFormat, LinkedPullRequest, MachineStarter, ModelRef, NewSessionMark, OptionChange,
+    PermissionMode, Prompt, PullRequestLinkOrigin, PullRequestRollup, PullRequestState, SessionId,
+    SessionMark, MAX_PROMPT_ATTACHMENT_BYTES,
 };
 use smol::block_on;
 
@@ -210,9 +211,10 @@ fn shape(rows: &[TimelineRow]) -> Vec<(&'static str, u32)> {
             TimelineRow::Agent { entry, .. } => ("agent", *entry),
             TimelineRow::Notice { entry, .. } => ("notice", *entry),
             TimelineRow::Compaction { entry, .. } => ("compaction", *entry),
+            TimelineRow::Handoff(handoff) => ("handoff", handoff.entry),
             TimelineRow::Child { entry, .. } => ("child", *entry),
             TimelineRow::Wake { entry, .. } => ("wake", *entry),
-            TimelineRow::Surface { entry } => ("surface", *entry),
+            TimelineRow::Surface { entry, .. } => ("surface", *entry),
             TimelineRow::Work(work) => ("work", work.entry),
         })
         .collect()
@@ -1280,12 +1282,53 @@ fn a_wake_turns_time_outlasts_a_restart() {
     });
 }
 
-/// A model change rho hands off shows as rho-ui's desktop shows it: nothing
-/// while the summary is written, then the compaction it is, with the
-/// context's size before and after. It changes in place, through the
-/// events the app draws from.
+/// A model of the fake daemon's: its provider signs in under `OpenAI`, as
+/// `rho/provider/list` says, so it takes that logo.
+fn fake_model(name: &str) -> HandoffModel {
+    HandoffModel {
+        name: name.to_owned(),
+        logo: Some("openai".to_owned()),
+    }
+}
+
+/// Waits until row `row` of `s1`, as the app rebuilds it from `shown`, is a
+/// handoff of these, whatever its entry.
+async fn until_handoff(
+    client: &Client,
+    shown: &mut Option<Shown>,
+    row: usize,
+    from: Option<HandoffModel>,
+    to: HandoffModel,
+    stage: HandoffStage,
+) -> HandoffRow {
+    until(client, &format!("{stage:?}"), |event| {
+        rebuild(shown, "s1", event);
+        match shown.as_ref()?.0.get(row)? {
+            TimelineRow::Handoff(handoff)
+                if (&handoff.from, &handoff.to, &handoff.stage) == (&from, &to, &stage) =>
+            {
+                Some(handoff.clone())
+            }
+            _ => None,
+        }
+    })
+    .await
+}
+
+/// What a handoff the fake daemon completes comes to.
+fn handed_off(mode: Option<HandoffMode>) -> HandoffStage {
+    HandoffStage::Done {
+        before: COMPACTED.previous_tokens,
+        after: COMPACTED.current_tokens,
+        mode,
+    }
+}
+
+/// A model switch that hands off shows while its summary is written, and
+/// its row changes in place once it is done, through the events the app
+/// draws from. It still shows once later turns finished and folded.
 #[test]
-fn a_finished_handoff_shows_as_its_compaction() {
+fn a_handoff_shows_running_then_done_in_place() {
     let machine = Machine1::start(Script::default());
     let id = SessionId::from("s1");
     block_on(async {
@@ -1294,41 +1337,224 @@ fn a_finished_handoff_shows_as_its_compaction() {
         // The row after the turn's.
         let row = timeline.rows.len();
         let mut shown = Some((timeline.rows, timeline.turns));
+        let (small, large) = (fake_model("Small"), fake_model("Large"));
         machine.fake.hand_off_model_changes(&id);
         machine.fake.script_handoff(&id, NextHandoff::Holds);
         let other = machine.other_client().await;
-        let (changed, ()) = futures::join!(
+        let (changed, running) = futures::join!(
             other.set_option(&id, OptionChange::Model(ModelRef::new("fake", "large"))),
             async {
-                let running = until(&client, "the running handoff's row", |event| {
-                    rebuild(&mut shown, "s1", event);
-                    shown.as_ref()?.0.get(row).cloned()
-                })
+                let running = until_handoff(
+                    &client,
+                    &mut shown,
+                    row,
+                    Some(small.clone()),
+                    large.clone(),
+                    HandoffStage::Running,
+                )
                 .await;
-                assert!(
-                    matches!(
-                        &running,
-                        TimelineRow::Notice { lines, detail: None, .. } if lines.is_empty()
-                    ),
-                    "a running handoff shows nothing yet: {running:?}"
-                );
                 machine.fake.finish_handoff(&id);
+                running
             }
         );
         changed.expect("the finished handoff switches the model");
-        let (before, after) = until(&client, "the finished handoff's row", |event| {
+        let done = until_handoff(
+            &client,
+            &mut shown,
+            row,
+            Some(small),
+            large,
+            handed_off(None),
+        )
+        .await;
+        assert_eq!(done.entry, running.entry);
+
+        machine.fake.deliver(&id, "Delivered.");
+        idle_reply(&client, "s1").await;
+        let after = client.timeline("devbox", "s1").expect("attached");
+        assert_eq!(after.rows[row], TimelineRow::Handoff(done));
+        let row = u32::try_from(row).expect("a row");
+        assert!(
+            after.turns.iter().all(|turn| {
+                let folds = |span: RowSpan| (span.start..span.end).contains(&row);
+                !turn.working.is_some_and(folds) || turn.pinned.contains(&row)
+            }),
+            "{:?}",
+            after.turns
+        );
+    });
+}
+
+/// A handoff that fails says why, and which model the session is still on.
+#[test]
+fn a_failed_handoff_says_why_and_what_the_session_is_still_on() {
+    let machine = Machine1::start(Script::default());
+    let id = SessionId::from("s1");
+    block_on(async {
+        let client = Client::new();
+        let timeline = run_a_turn(&client, &machine, "s1").await;
+        let row = timeline.rows.len();
+        let mut shown = Some((timeline.rows, timeline.turns));
+        machine.fake.hand_off_model_changes(&id);
+        machine
+            .fake
+            .script_handoff(&id, NextHandoff::Fails("rate limited".to_owned()));
+        let other = machine.other_client().await;
+        other
+            .set_option(&id, OptionChange::Model(ModelRef::new("fake", "huge")))
+            .await
+            .expect_err("the handoff failed");
+        until_handoff(
+            &client,
+            &mut shown,
+            row,
+            Some(fake_model("Small")),
+            fake_model("Huge"),
+            HandoffStage::Failed {
+                reason: "rate limited".to_owned(),
+                kept: fake_model("Small"),
+            },
+        )
+        .await;
+    });
+}
+
+/// `/handoff` keeps the model, so its row names it once.
+#[test]
+fn a_handoff_to_the_same_model_names_it_once() {
+    let machine = Machine1::start(Script::default());
+    block_on(async {
+        let client = Client::new();
+        let timeline = run_a_turn(&client, &machine, "s1").await;
+        let mut shown = Some((timeline.rows, timeline.turns));
+        client
+            .prompt("devbox", "s1", "/handoff", Vec::new(), &PromptKey::new())
+            .await
+            .expect("the prompt starts a turn");
+        let handoff = until(&client, "the handoff", |event| {
             rebuild(&mut shown, "s1", event);
-            match shown.as_ref()?.0.get(row)? {
-                TimelineRow::Compaction { before, after, .. } => Some((*before, *after)),
+            shown.as_ref()?.0.iter().find_map(|row| match row {
+                TimelineRow::Handoff(handoff)
+                    if handoff.stage == handed_off(None) && handoff.to.logo.is_some() =>
+                {
+                    Some(handoff.clone())
+                }
                 _ => None,
-            }
+            })
         })
         .await;
-        assert_eq!(
-            (before, after),
-            (COMPACTED.previous_messages, COMPACTED.current_messages),
-            "the context's size before and after, as the daemon counts it"
-        );
+        assert_eq!((handoff.from, handoff.to), (None, fake_model("Small")));
+    });
+}
+
+/// A handoff to another runtime names both sides' runtimes, and their
+/// models as the machine's picker lists them, since the session's options
+/// list only the model it is on, by its ID. A mode the runtime can't run
+/// says so.
+#[test]
+fn a_handoff_to_another_runtime_names_both_and_the_mode_it_changed() {
+    let machine = Machine1::start(Script::default());
+    let id = SessionId::from("s1");
+    block_on(async {
+        let client = Client::new();
+        let timeline = run_a_turn(&client, &machine, "s1").await;
+        let row = timeline.rows.len();
+        let mut shown = Some((timeline.rows, timeline.turns));
+        machine
+            .fake
+            .script_handoff(&id, NextHandoff::MovesMode(PermissionMode::Supervised));
+        let other = machine.other_client().await;
+        other
+            .set_option(
+                &id,
+                OptionChange::Model(ModelRef::new("claude-code", "sonnet")),
+            )
+            .await
+            .expect("the handoff switches the runtime");
+        until_handoff(
+            &client,
+            &mut shown,
+            row,
+            Some(fake_model("Rho · Small")),
+            HandoffModel {
+                name: "Claude Code · Sonnet".to_owned(),
+                logo: Some("claude".to_owned()),
+            },
+            handed_off(Some(HandoffMode {
+                from: "Auto".to_owned(),
+                to: "Supervised".to_owned(),
+                runtime: Some("Claude Code".to_owned()),
+            })),
+        )
+        .await;
+    });
+}
+
+/// A session handed off before the app opened it names both sides as the
+/// picker does too, though its handoff comes in the attach's replay.
+#[test]
+fn a_replayed_handoff_names_both_runtimes() {
+    let machine = Machine1::start(Script::default());
+    let id = SessionId::from("s1");
+    block_on(async {
+        let first = Client::new();
+        run_a_turn(&first, &machine, "s1").await;
+        let other = machine.other_client().await;
+        other
+            .set_option(
+                &id,
+                OptionChange::Model(ModelRef::new("claude-code", "sonnet")),
+            )
+            .await
+            .expect("the handoff switches the runtime");
+
+        let client = Client::new();
+        client
+            .connect(&machine.machine(TOKEN))
+            .expect("a valid machine");
+        connected(&client).await;
+        client.attach("devbox", "s1").await.expect("it attaches");
+        let mut shown = None;
+        until(&client, "the picker's names", |event| {
+            rebuild(&mut shown, "s1", event);
+            shown.as_ref()?.0.iter().find_map(|row| match row {
+                TimelineRow::Handoff(handoff) => (handoff.from == Some(fake_model("Rho · Small"))
+                    && handoff.to.name == "Claude Code · Sonnet")
+                    .then_some(()),
+                _ => None,
+            })
+        })
+        .await;
+    });
+}
+
+/// Compacting the context is no handoff: its row counts messages.
+#[test]
+fn a_compaction_shows_as_one() {
+    let machine = Machine1::start(Script::default());
+    block_on(async {
+        let client = Client::new();
+        run_a_turn(&client, &machine, "s1").await;
+        client
+            .prompt("devbox", "s1", "/compact", Vec::new(), &PromptKey::new())
+            .await
+            .expect("the prompt starts a turn");
+        until(&client, "the compaction", |event| match event {
+            ClientEvent::TimelineChanged { change, .. } => {
+                change.rows.into_iter().find_map(|row| match row {
+                    TimelineRow::Compaction { before, after, .. } => {
+                        assert_eq!(
+                            (before, after),
+                            (COMPACTED.previous_messages, COMPACTED.current_messages)
+                        );
+                        Some(())
+                    }
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+        .await;
     });
 }
 
@@ -4564,7 +4790,9 @@ fn images_reach_the_app_whole() {
                 bytes,
                 hash: hash ^ 1,
             },
-            ImageRef::File { .. } => unreachable!("the prompt's image is held"),
+            ImageRef::File { .. } | ImageRef::Surface { .. } => {
+                unreachable!("the prompt's image is held")
+            }
         };
         assert!(
             matches!(fetch(moved).await, Err(ImageError::Unread { .. })),

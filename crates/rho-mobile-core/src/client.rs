@@ -20,8 +20,8 @@ use std::{
 
 use rho_ui_core::{
     session_list::Activity, Answer, BridgeAddress, BridgeTarget, Capability, Continuity, Cursor,
-    Daemon, DaemonError, DaemonEvent, DaemonTarget, Delay, Detached, Form, Kind, NewSessionMark,
-    RunState, Session, SessionId, SessionKey, TurnInstant,
+    Daemon, DaemonError, DaemonEvent, DaemonId, DaemonTarget, Delay, Detached, Form, Kind,
+    NewSessionMark, RunState, Session, SessionId, SessionKey, SurfaceActionError, TurnInstant,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch, Mutex as AsyncMutex, Notify},
@@ -30,7 +30,9 @@ use tokio::{
 
 use crate::{
     event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume},
+    handoff::Listed,
     image::{self, ImageError, ImageRef},
+    join::{self, Joins},
     link::{self, Command},
     lock,
     outgoing::{prompt_for, OutgoingAttachment},
@@ -39,6 +41,7 @@ use crate::{
         Sessions,
     },
     snapshot::InputPrompt,
+    surface::{Surface, SurfaceEdit, SurfaceTarget, Surfaces},
     timeline::{Composing, ContextUse, SessionTimeline, SessionWriter, TurnState},
     transcript::Transcript,
 };
@@ -150,7 +153,7 @@ impl fmt::Debug for InputReply {
 /// Every machine the app connects to, and what their sessions do.
 #[derive(uniffi::Object)]
 pub struct Client {
-    inner: Arc<Inner>,
+    pub(crate) inner: Arc<Inner>,
     events: AsyncMutex<mpsc::UnboundedReceiver<Delivery>>,
     /// Shut down without waiting when the client goes.
     runtime: Option<tokio::runtime::Runtime>,
@@ -205,9 +208,12 @@ impl Client {
                 entries: BTreeMap::new(),
                 retiring: Vec::new(),
                 sessions: Sessions::default(),
+                joins: Joins::default(),
+                known_daemons: BTreeMap::new(),
                 focus: Focus::Focused,
             }),
             timing: Mutex::new(link::Timing::default()),
+            join_poll: Mutex::new(join::DEFAULT_POLL_INTERVAL),
         });
         runtime.spawn(tick(Arc::downgrade(&inner)));
         Self {
@@ -260,6 +266,7 @@ impl Client {
         // Bound first, so the machines lock is released before retiring.
         let removed = {
             let mut machines = lock(&self.inner.machines);
+            machines.known_daemons.remove(id);
             let removed = machines.remove(id);
             machines.events.send(ClientEvent::MachineRemoved {
                 machine: id.to_owned(),
@@ -652,6 +659,8 @@ impl Client {
             Err(rho_ui_core::HistoryError::Moved) => return Err(ClientError::HistoryMoved),
         };
         if let Some(added) = open.session.prepend_history(page) {
+            open.surfaces.sync(&mut open.session);
+            note_surfaces(events, machine, session, open);
             let page = open.transcript.prepend(&open.session, added, key);
             open.shown_state = Some(page.state.clone());
             events.send(ClientEvent::TimelinePrepended {
@@ -659,6 +668,11 @@ impl Client {
                 session: session.to_owned(),
                 page,
             });
+        }
+        let handed_off = open.transcript.handed_off();
+        drop(state);
+        if handed_off {
+            link.read_models(&self.inner);
         }
         Ok(())
     }
@@ -876,6 +890,93 @@ impl Client {
         Ok(())
     }
 
+    /// Changes control `target` of surface `surface` of attached `session`
+    /// as `edit` says, in the app alone: the session hears of it with the
+    /// next button that sends it. Returns the surface as it then stands,
+    /// checks and all, which also comes as [`ClientEvent::SurfaceChanged`];
+    /// `None` if nothing changed, as when the control went or doesn't take
+    /// the edit.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NotAttached`].
+    pub fn edit_surface(
+        &self,
+        machine: &str,
+        session: &str,
+        surface: &str,
+        target: &SurfaceTarget,
+        edit: SurfaceEdit,
+    ) -> Result<Option<Surface>, ClientError> {
+        let link = self.inner.machine(machine)?;
+        let mut state = link.state();
+        let (events, open) = state.followed(session)?;
+        open.surfaces.edit(surface, target, edit);
+        let changed = note_surfaces(events, machine, session, open);
+        Ok(changed.into_iter().find(|changed| changed.id == surface))
+    }
+
+    /// Presses button `target` of surface `surface` of attached `session`,
+    /// and returns the links it opens, already checked. An event goes to
+    /// the session: this returns once the daemon took it, and the surface's
+    /// buttons wait meanwhile. One the daemon refuses because the session no
+    /// longer has the surface leaves the surface stale. It is sent once: if
+    /// the connection closes before the answer, the session may have it,
+    /// and only the person can say whether to press again.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::SurfaceRefused`] if it can't be pressed now or its
+    /// action can't run, [`ClientError::Closed`] if the connection closed
+    /// before the answer, [`ClientError::Busy`] or
+    /// [`ClientError::NotAttached`] for a subagent's session the client
+    /// observes, or as the daemon refuses.
+    pub async fn press_surface(
+        &self,
+        machine: &str,
+        session: &str,
+        surface: &str,
+        target: &SurfaceTarget,
+    ) -> Result<Vec<String>, ClientError> {
+        let link = self.inner.machine(machine)?;
+        let (pressed, writable, serial) = {
+            let mut state = link.state();
+            let writable = state.writable(session);
+            let (events, open) = state.followed(session)?;
+            let serial = open.serial;
+            let pressed = open.surfaces.press(surface, target);
+            note_surfaces(events, machine, session, open);
+            (pressed?, writable, serial)
+        };
+        let Some(sending) = pressed.send else {
+            return Ok(pressed.open);
+        };
+        let sent = async {
+            let mut changes = link.changes.subscribe();
+            let (daemon, _write) = link
+                .send_ready(machine, session, writable?, &mut changes)
+                .await?;
+            let id = SessionId::from(session);
+            match daemon.surface_action(&id, &sending.action).await {
+                Ok(()) => Ok(None),
+                Err(SurfaceActionError::Stale(said)) => Ok(Some(said)),
+                Err(SurfaceActionError::Failed(error)) => Err(error.into()),
+            }
+        }
+        .await;
+        let refusal = sent.as_ref().ok().cloned().flatten();
+        let mut state = link.state();
+        // Not for a later follow of the session, whose surfaces are others.
+        if let Some((events, open)) = state
+            .session(session)
+            .filter(|(_, open)| open.serial == serial)
+        {
+            open.surfaces.sent(sending, refusal);
+            note_surfaces(events, machine, session, open);
+        }
+        sent.map(|_| pressed.open)
+    }
+
     /// The bytes of image `image` of attached `session`, as a row names
     /// it, for the app to decode at the size it shows: one an entry holds
     /// at once, and a file a message names read on the machine, from the
@@ -911,6 +1012,9 @@ impl Client {
                     bytes,
                     hash,
                 );
+            }
+            ImageRef::Surface { surface, hash } => {
+                return link.state().open(session)?.surfaces.picture(&surface, hash);
             }
             // The entry only tells one message's file from another's.
             ImageRef::File { src, .. } => src,
@@ -952,9 +1056,22 @@ impl Client {
         };
     }
 
+    /// Changes how often an active join polls the vouching machine's links:
+    /// for tests.
+    #[cfg(feature = "test-support")]
+    pub fn set_join_poll(&self, interval: std::time::Duration) {
+        *lock(&self.inner.join_poll) = interval;
+    }
+
     /// The connection to machine `id`, for a call to its daemon.
     pub(crate) fn daemon(&self, id: &str) -> Result<Daemon, ClientError> {
         self.inner.machine(id)?.daemon(id)
+    }
+
+    /// The connection to machine `id`, together with its pairing generation.
+    pub(crate) fn daemon_with_pairing(&self, id: &str) -> Result<(u64, Daemon), ClientError> {
+        let link = self.inner.machine(id)?;
+        Ok((link.pairing, link.daemon(id)?))
     }
 
     pub(crate) fn daemon_for_write(&self, id: &str) -> Result<(Daemon, WriteLease), ClientError> {
@@ -1060,6 +1177,7 @@ impl Client {
             Entry {
                 link: machine,
                 list_state: None,
+                daemon_id: None,
             },
         );
         drop(machines);
@@ -1135,9 +1253,16 @@ async fn tick(inner: Weak<Inner>) {
 /// What the client's background work shares.
 pub(crate) struct Inner {
     handle: tokio::runtime::Handle,
-    machines: Mutex<Machines>,
+    pub(crate) machines: Mutex<Machines>,
     next_pairing: AtomicU64,
     pub(crate) timing: Mutex<link::Timing>,
+    join_poll: Mutex<Duration>,
+}
+
+impl Inner {
+    pub(crate) fn join_poll_interval(&self) -> Duration {
+        *lock(&self.join_poll)
+    }
 }
 
 #[expect(
@@ -1153,10 +1278,10 @@ enum Delivery {
 /// sent only through the data the lock guards, while it is held: two
 /// producers can't send what they saw in another order than they saw it.
 /// The channel never blocks.
-struct Events(mpsc::UnboundedSender<Delivery>);
+pub(crate) struct Events(mpsc::UnboundedSender<Delivery>);
 
 impl Events {
-    fn send(&self, event: ClientEvent) {
+    pub(crate) fn send(&self, event: ClientEvent) {
         let _ = self.0.send(Delivery::Event(event));
     }
 }
@@ -1164,13 +1289,17 @@ impl Events {
 /// Every machine, and the session list of all of them, whose events go
 /// out under this lock. Taken before a machine's own state lock, never
 /// while that is held.
-struct Machines {
-    events: Events,
+pub(crate) struct Machines {
+    pub(crate) events: Events,
     entries: BTreeMap<String, Entry>,
     /// A token belongs to its last writer on the bridge. A pairing must
     /// wait for retiring writers even if it gets a new local machine ID.
     retiring: Vec<(BridgeAddress, watch::Receiver<()>)>,
     sessions: Sessions,
+    pub(crate) joins: Joins,
+    /// Persisted or learned daemon IDs for paired machines, keyed by local
+    /// machine ID, including machines that have not connected in this process.
+    pub(crate) known_daemons: BTreeMap<String, DaemonId>,
     /// Whether the app is in front ([`Client::set_focus`]).
     focus: Focus,
 }
@@ -1186,6 +1315,7 @@ struct Seen {
 struct Entry {
     link: Arc<MachineLink>,
     list_state: Option<ListState>,
+    daemon_id: Option<DaemonId>,
 }
 
 impl Machines {
@@ -1202,10 +1332,40 @@ impl Machines {
     /// [`MachineLink::retire`] it once this lock is released.
     fn remove(&mut self, id: &str) -> Option<Arc<MachineLink>> {
         let Entry { link, .. } = self.entries.remove(id)?;
+        self.joins.dismiss(id);
+        self.known_daemons.remove(id);
         link.silence();
         self.sessions.remove_machine(id);
         self.emit_list();
         Some(link)
+    }
+
+    pub(crate) fn contains(&self, id: &str) -> bool {
+        self.entries.contains_key(id)
+    }
+
+    pub(crate) fn has_pairing(&self, id: &str, pairing: u64) -> bool {
+        self.entries
+            .get(id)
+            .is_some_and(|entry| entry.link.pairing == pairing)
+    }
+
+    pub(crate) fn known_daemon_ids(&self) -> Vec<DaemonId> {
+        let mut ids: Vec<DaemonId> = self.known_daemons.values().cloned().collect();
+        for entry in self.entries.values() {
+            if let Some(id) = &entry.daemon_id {
+                if !ids.contains(id) {
+                    ids.push(id.clone());
+                }
+            }
+        }
+        ids
+    }
+
+    pub(crate) fn connected_daemon(&self, id: &str) -> Option<Daemon> {
+        self.entries
+            .get(id)
+            .and_then(|entry| entry.link.daemon(id).ok())
     }
 
     /// Whether `link` is machine `link.id`'s, not one removed or replaced.
@@ -1687,6 +1847,11 @@ struct LinkState {
     daemon: Option<Daemon>,
     sessions: BTreeMap<String, Open>,
     next_follow: u64,
+    /// What the machine lists that names its sessions' handoffs. Empty
+    /// until a session with one is open ([`MachineLink::read_models`]).
+    listed: Arc<Listed>,
+    /// The connection `listed` was last asked on, once it was.
+    listed_on: Option<u64>,
     /// A subscription ended without a recovery action. Its absence is not
     /// permission for a loose write. Only a new replay can lift the block.
     detached: HashSet<String>,
@@ -1713,6 +1878,8 @@ impl LinkState {
             daemon: None,
             sessions: BTreeMap::new(),
             next_follow: 0,
+            listed: Arc::default(),
+            listed_on: None,
             detached: HashSet::new(),
             suspending: false,
             suspend_close_sent: false,
@@ -1763,7 +1930,7 @@ impl LinkState {
             return Ok(None);
         }
         self.next_follow += 1;
-        let open = Open::new(session, role, self.next_follow);
+        let open = Open::new(session, role, self.next_follow, Arc::clone(&self.listed));
         self.sessions.insert(session.to_owned(), open);
         Ok(self.daemon.clone().map(|daemon| {
             (
@@ -1781,6 +1948,14 @@ impl LinkState {
     fn session(&mut self, session: &str) -> Option<(&Events, &mut Open)> {
         let open = self.sessions.get_mut(session)?;
         Some((&self.events, open))
+    }
+
+    /// [`Self::session`], or that it isn't followed.
+    fn followed(&mut self, session: &str) -> Result<(&Events, &mut Open), ClientError> {
+        self.session(session)
+            .ok_or_else(|| ClientError::NotAttached {
+                session: session.to_owned(),
+            })
     }
 
     fn open(&mut self, session: &str) -> Result<&mut Open, ClientError> {
@@ -2189,12 +2364,16 @@ impl MachineLink {
             open.resume.is_some() && open.attached_on == Some(generation) && open.caught_up();
         note_changes(events, &self.id, session, open);
         let changed = open.caught_up() && open.live_changed();
+        let handed_off = open.transcript.handed_off();
         if fresh {
             state.detached.remove(session);
         }
         drop(state);
         if changed {
             inner.feed(self, session);
+        }
+        if handed_off {
+            self.read_models(inner);
         }
     }
 
@@ -2488,8 +2667,17 @@ impl MachineLink {
             if !machines.on_connection(&machine, generation) {
                 return;
             }
+            if let Some(entry) = machines.entries.get_mut(&machine.id) {
+                entry.daemon_id = identity.map(|id| id.id.clone());
+            }
+            if let Some(identity) = identity {
+                machines
+                    .known_daemons
+                    .insert(machine.id.clone(), identity.id.clone());
+            }
             machines.sessions.connected(&machine.id, identity);
             machines.emit_list();
+            machines.joins.notify_all();
         }
         let attaches = open.into_iter().map(|(id, cursor, how)| {
             let (inner, machine, daemon) = (&inner, &machine, &daemon);
@@ -2571,6 +2759,9 @@ impl MachineLink {
         self.apply_change(inner, session, state, |open| {
             open.workspace = Some(attached.workspace().to_path_buf());
             let continuity = open.session.attached(attached);
+            if matches!(continuity, Continuity::Replaced { kept: 0, .. }) {
+                open.surfaces.replaced();
+            }
             open.resume = Some(match continuity {
                 _ if open.resume == Some(Resume::Rewind) => Resume::Rewind,
                 Continuity::Replaced { kept: 0, .. } => Resume::Rewind,
@@ -2671,6 +2862,47 @@ impl MachineLink {
             self.touch();
             (cursor, how) = (observed_from, Follow::Observe);
         }
+    }
+
+    /// Reads what the machine lists that names a handoff's models, once on
+    /// each connection that shows a handoff: a session's own options
+    /// name neither the models of another runtime nor, on an agent's, its
+    /// own but by ID.
+    /// The rows it names change once it is read; until then, and if it
+    /// can't be, they name models as the session's options do, or by ID.
+    fn read_models(self: &Arc<Self>, inner: &Inner) {
+        let (daemon, generation) = {
+            let mut state = self.state();
+            if state.listed_on == Some(state.generation) {
+                return;
+            }
+            let Some(daemon) = state.daemon.clone() else {
+                return;
+            };
+            state.listed_on = Some(state.generation);
+            (daemon, state.generation)
+        };
+        let link = Arc::clone(self);
+        inner.spawn(async move {
+            let Ok(read) = Listed::read(&daemon).await else {
+                return;
+            };
+            let mut state = link.state();
+            if state.generation != generation {
+                return;
+            }
+            let LinkState {
+                events,
+                sessions,
+                listed,
+                ..
+            } = &mut *state;
+            *listed = Arc::new(read);
+            for (id, open) in sessions.iter_mut() {
+                open.listed = Arc::clone(listed);
+                note_changes(events, &link.id, id, open);
+            }
+        });
     }
 
     /// Tells the app `session` couldn't attach, while keeping it wanted for
@@ -2794,14 +3026,19 @@ impl MachineLink {
 }
 
 /// Tells the app what changed in open `session` of `machine`, once an
-/// attach's replay caught up: its whole timeline after the attach, then
-/// the rows and turns that changed, its turn's state, and its requests.
+/// attach's replay caught up: its surfaces, its whole timeline after the
+/// attach, then the rows and turns that changed, its turn's state, and its
+/// requests.
 /// Under the machine's state lock, which holds `open`.
 fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) {
     if !open.caught_up() {
         return;
     }
+    // Before the rows that draw them, which then show at their height.
+    open.surfaces.sync(&mut open.session);
+    note_surfaces(events, machine, session, open);
     let now = TurnInstant::now();
+    open.transcript.name_models(&open.session, &open.listed);
     let changed = open.transcript.sync(&mut open.session, now);
     open.waiting_since = match (open.session.waits_on_person(), open.waiting_since) {
         (false, _) => None,
@@ -2866,6 +3103,21 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
     open.shown_inputs = open_now;
 }
 
+/// Tells the app of open `session`'s surfaces that changed since it was last
+/// told, and returns them. Under the machine's state lock, which holds
+/// `open`.
+fn note_surfaces(events: &Events, machine: &str, session: &str, open: &mut Open) -> Vec<Surface> {
+    let changed = open.surfaces.take_changed();
+    for surface in &changed {
+        events.send(ClientEvent::SurfaceChanged {
+            machine: machine.to_owned(),
+            session: session.to_owned(),
+            surface: surface.clone(),
+        });
+    }
+    changed
+}
+
 /// Makes `writer` the writer of open `session` of `machine`, and tells the
 /// app what that changes of what the person can send it. Every change of
 /// who writes it goes through here; set `join_refused` first, which the
@@ -2902,8 +3154,12 @@ struct Open {
     /// Distinguishes a fresh follow of the same session on the same connection.
     serial: u64,
     session: Session,
+    /// Its machine's [`LinkState::listed`].
+    listed: Arc<Listed>,
     /// Its rows and turns.
     transcript: Transcript,
+    /// What its `ui` calls showed.
+    surfaces: Surfaces,
     loading: Weak<()>,
     /// Where its events left off when the connection ended.
     cursor: Option<Cursor>,
@@ -2947,9 +3203,10 @@ struct Open {
 }
 
 impl Open {
-    fn new(session: &str, role: Role, serial: u64) -> Self {
+    fn new(session: &str, role: Role, serial: u64, listed: Arc<Listed>) -> Self {
         Self {
             serial,
+            listed,
             role,
             writer: match role {
                 Role::Own => Writer::Person,
@@ -2960,6 +3217,7 @@ impl Open {
             shown_composing: None,
             session: Session::new(SessionId::from(session)),
             transcript: Transcript::default(),
+            surfaces: Surfaces::default(),
             loading: Weak::new(),
             cursor: None,
             resume: None,

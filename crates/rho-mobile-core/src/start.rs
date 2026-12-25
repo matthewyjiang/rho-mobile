@@ -24,6 +24,7 @@ use crate::{client::Client, event::ClientError};
 
 mod choices;
 
+pub(crate) use choices::runtimes;
 pub use choices::{ModelPick, Project, RuntimeChoice, StartChoices};
 
 // rho-ui-core's own, restated for UniFFI as `event.rs` restates its

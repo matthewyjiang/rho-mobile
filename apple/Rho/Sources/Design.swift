@@ -190,6 +190,10 @@ enum Pill {
 /// token model: the button's circle sits `cornerInset` from the field's
 /// rounded end, so the circle and the field end are concentric.
 enum ComposerLayout {
+    /// Match the scrolling text view’s default line fragment padding and
+    /// vertical text container inset in the sizing text and placeholder.
+    static let linePadding = LayoutLength(5, scalesWithText: false)
+    static let textInset = LayoutLength(8, scalesWithText: false)
     /// The action's filled circle, scaled relative to `.title` independently
     /// of the composer's body text.
     static let buttonGlyph = LayoutLength(30)
@@ -201,8 +205,8 @@ enum ComposerLayout {
     /// The composer's end corner as a share of its end square: half makes
     /// the end a semicircle concentric with the circular button inside it.
     static let endCornerRatio: CGFloat = 0.5
-    /// Physical minimum for a thumbnail or file chip. Chips grow with the
-    /// end controls and can expand to fit their text and touch targets.
+    /// Physical minimum for a thumbnail. Pictures grow with the
+    /// end controls; file chips fit their text and remove target.
     static let attachmentHeight = LayoutLength(64, scalesWithText: false)
     /// A file attachment chip's widest width: enough for its icon and a
     /// useful part of the file's name before the row scrolls sideways.
@@ -224,6 +228,9 @@ enum TranscriptLayout {
     /// The width a prompt leaves at its leading edge, aligning it with the
     /// person's side of the conversation rather than the agent's column.
     static let promptOuterMargin = LayoutLength(48)
+    /// A provider's logo beside its model's name in a handoff: about the
+    /// height of the footnote text's capitals and descenders together.
+    static let modelLogo = LayoutLength(14)
     /// From a child-session card's edge to its label.
     static let childCardInset = LayoutLength(12)
     /// From a notice detail card's edge to its Markdown horizontally.
@@ -245,6 +252,30 @@ enum StatusLayout {
     /// The usage ring's stroke, growing with it rather than fixed as a
     /// hairline because it is the ring's own shape.
     static let usageRingLine = LayoutLength(2)
+}
+
+/// A surface a `ui` call shows. Its picture boxes are rho-ui's, in rems.
+enum SurfaceLayout {
+    /// The widest a card grows, rho-ui's 36 rem: a form reads badly
+    /// stretched over a phone on its side.
+    static let cardMaxWidth = LayoutLength(576)
+    /// The least an input in a row takes before the row wraps, rho-ui's
+    /// ten rem.
+    static let leastFill = LayoutLength(160)
+    /// The same for a date and a time: the system's compact picker, which
+    /// doesn't shrink, and its Clear button.
+    static let leastMoment = LayoutLength(280)
+    /// An upright divider's least height: one line of the text beside it.
+    static let uprightDivider = LayoutLength(16)
+    /// Picture boxes, by the size a surface names.
+    static let iconSide = LayoutLength(20)
+    static let avatarSide = LayoutLength(28)
+    static let smallWidth = LayoutLength(128)
+    static let smallHeight = LayoutLength(80)
+    static let mediumWidth = LayoutLength(256)
+    static let mediumHeight = LayoutLength(160)
+    static let largeWidth = LayoutLength(448)
+    static let largeHeight = LayoutLength(256)
 }
 
 /// A request card above the composer.
@@ -315,10 +346,6 @@ enum ProjectLayout {
 enum PairLayout {
     /// The scanner's square shape: the camera preview is as tall as it is wide.
     static let scannerAspectRatio: CGFloat = 1
-    /// The scanner placeholder's glyph, large enough to read as the camera
-    /// frame it stands for. Fixed because it is a stand-in for the camera's
-    /// own frame, not a length of text.
-    static let scannerGlyph = LayoutLength(160, scalesWithText: false)
     /// The QR card's greatest width: a fixed scanning target rather than a
     /// text length, so larger type doesn't push it off the sheet.
     static let qrMaxWidth = LayoutLength(280, scalesWithText: false)
@@ -473,7 +500,8 @@ struct InboxMark: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: Self.gear.points, height: Self.gear.points)
-                .foregroundStyle(.primary)
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(Color.primary)
                 .background(.background, in: Circle())
         }
         .accessibilityHidden(true)

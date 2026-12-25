@@ -31,8 +31,8 @@ final class PushUITests: XCTestCase {
             app.navigationBars.buttons.firstMatch.tap()
             eventually("the session was dismissed") { fake.followers(session: "s1") == 0 }
             openSession(app, titled: "first")
-            XCTAssertTrue(app.textFields["Composer"].waitForExistence(timeout: wait), "the composer reopened")
-            XCTAssertNotEqual(app.textFields["Composer"].value as? String, "discard this")
+            XCTAssertTrue(app.textViews["Composer"].waitForExistence(timeout: wait), "the composer reopened")
+            XCTAssertNotEqual(app.textViews["Composer"].value as? String, "discard this")
             XCTAssertFalse(app.buttons["Remove Pasted image"].exists)
         }
     }
@@ -55,7 +55,7 @@ final class PushUITests: XCTestCase {
         launchPush(app, extra: ["-forget-machines", "YES", "-test-push-navigation", "YES"])
         pair(app, first.pairingCode(name: "devbox"))
         pairingClosed(app)
-        let composer = app.textFields["Composer"]
+        let composer = app.textViews["Composer"]
         let removeImage = app.buttons["Remove Pasted image"]
 
         func notify(_ name: String) {

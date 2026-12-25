@@ -22,7 +22,7 @@ struct Mockup: Identifiable {
     }
 
     static let all: [Mockup] = pair + machines + list + session + approval + questions + devices + notification + connection
-        + agents + start + pictures + markdown + tables + settings
+        + agents + start + pictures + markdown + tables + settings + surfaces
 
     static func named(_ name: String) -> Mockup? { all.first { $0.id == name } }
 
@@ -85,6 +85,13 @@ struct Mockup: Identifiable {
             $0.machines[1].canPush = false
         },
         Mockup(id: "02-machine-refused", path: [.machines, .machine("nas")]) { $0.machines = failures },
+        Mockup(id: "02-machine-join-offer", path: [.machines, .machine(Fixtures.workstation)]),
+        Mockup(id: "02-machine-join-mixed", path: [.machines, .machine(Fixtures.workstation)]) {
+            $0.joins[Fixtures.workstation] = Fixtures.joinMixed
+        },
+        Mockup(id: "02-machine-join-failures", path: [.machines, .machine(Fixtures.workstation)]) {
+            $0.joins[Fixtures.workstation] = Fixtures.joinFailures
+        },
     ]
 
     // MARK: 3. Session list
@@ -205,9 +212,14 @@ struct Mockup: Identifiable {
         Mockup(id: "04-session-step", path: [tally], seed: Seed(folds: Folds(
             open: steps.open.union([.step(edits.steps[0].entry)])
         )), change: done),
+        // Lines too long for the phone, each cut to one, its facts whole.
+        Mockup(id: "04-session-long-steps", path: [tally], seed: Seed(folds: Folds(
+            open: [.row(Fixtures.longSteps.rows[1].entry)]
+        ))) { $0.timelines[Fixtures.tally] = Fixtures.longSteps },
         Mockup(id: "04-session-keyboard", path: [tally], seed: Seed(draft: jsonFlag, focusComposer: true), change: done),
         // Long enough to cross the navigation bar: at its newest rows,
         // scrolled up, and each with the keyboard up.
+        Mockup(id: "04-session-paste", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.tallyPaste },
         Mockup(id: "04-session-long", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.tallyLong },
         Mockup(id: "04-session-long-scrolled", path: [tally], seed: Seed(transcriptY: 420)) {
             $0.timelines[Fixtures.tally] = Fixtures.tallyLong
@@ -237,6 +249,34 @@ struct Mockup: Identifiable {
         ), change: done),
         // The running turn waits to ask the provider again.
         Mockup(id: "04-session-retrying", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.tallyRetrying },
+        Mockup(id: "04-session-handoff-running", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(from: Fixtures.opus, to: Fixtures.gpt, .running)) },
+        Mockup(id: "04-session-handoff-done", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(from: Fixtures.opus, to: Fixtures.gpt, Fixtures.handedOff())) },
+        Mockup(id: "04-session-handoff-failed", path: [tally]) {
+            $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(
+                from: Fixtures.opus, to: Fixtures.gpt, .failed(reason: "rate limited", kept: Fixtures.opus)
+            ))
+        },
+        // One provider on both sides, then /handoff, which keeps the model.
+        Mockup(id: "04-session-handoff-same-provider", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(from: Fixtures.sonnet, to: Fixtures.opus, Fixtures.handedOff())) },
+        Mockup(id: "04-session-handoff-restart", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(from: nil, to: Fixtures.opus, Fixtures.handedOff())) },
+        Mockup(id: "04-session-handoff-unknown-provider", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(from: Fixtures.opus, to: Fixtures.custom, Fixtures.handedOff())) },
+        Mockup(id: "04-session-handoff-long-name", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(from: Fixtures.opus, to: Fixtures.longName, Fixtures.handedOff())) },
+        Mockup(id: "04-session-handoff-long-failure", path: [tally]) {
+            $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(
+                from: Fixtures.opus, to: Fixtures.longName,
+                .failed(reason: "the provider answered 529 overloaded three times in a row", kept: Fixtures.opus)
+            ))
+        },
+        // To another runtime, which can't run the session's mode.
+        Mockup(id: "04-session-handoff-runtime", path: [tally]) {
+            $0.timelines[Fixtures.tally] = Fixtures.afterATurn(Fixtures.handoff(
+                from: HandoffModel(name: "Rho · GPT-5.5", logo: "openai"),
+                to: HandoffModel(name: "Antigravity · Gemini 4 Neon", logo: "antigravity"),
+                Fixtures.handedOff(HandoffMode(from: "Auto", to: "Supervised", runtime: "Antigravity"))
+            ))
+        },
+        // A compaction and a handoff stay showing in a folded turn.
+        Mockup(id: "04-session-handoff-folded", path: [tally]) { $0.timelines[Fixtures.tally] = Fixtures.handedOffMidTurn },
         Mockup(id: "04-session-deleted", path: [tally]) { store in
             done(store)
             store.detached[Fixtures.tally] = .deleted
@@ -303,6 +343,13 @@ struct Mockup: Identifiable {
 
     static let approval = [
         Mockup(id: "05-approval", path: [flaky]),
+        Mockup(id: "05-approval-composing", path: [flaky], seed: Seed(draft: "Try the reconnect test", focusComposer: true)),
+        Mockup(id: "05-approval-literal", path: [flaky]) { store in
+            var input = Fixtures.approval
+            input.title = "Run `echo '[docs](https://example.org)'`?"
+            input.description = "**Review** [target](https://example.org)"
+            store.timelines[Fixtures.flaky]?.inputs = [input]
+        },
         Mockup(id: "05-approval-deny-reason", path: [flaky], seed: Seed(cards: [Fixtures.approval: denyReason])),
         Mockup(id: "05-approval-failed", path: [flaky], seed: Seed(cards: [
             Fixtures.approval: CardState(problem: "devbox isn't connected"),
@@ -439,7 +486,7 @@ extension Mockup {
         })),
         Mockup(id: "11-new-session-projects", seed: starting(with(newSession) { $0.pages = [.projects] })),
         Mockup(id: "11-new-session-browse", seed: starting(with(newSession) {
-            $0.pages = [.projects, .folder(nil), .folder("\(Fixtures.home)/Projects")]
+            $0.pages = [.projects, .folder("\(Fixtures.home)/Projects")]
         })),
         Mockup(id: "11-new-session-starting", seed: starting(with(newSession) {
             $0.prompt = fixFlake
@@ -517,6 +564,26 @@ extension Mockup {
     ]
 }
 
+extension Mockup {
+    // MARK: 14. Surfaces
+
+    /// The tally session's timeline, and the surface it shows.
+    private static func showing(_ surface: Surface, in timeline: LoadedTimeline) -> @MainActor (Store) -> Void {
+        { store in
+            store.timelines[Fixtures.tally] = timeline
+            store.surfaces[Fixtures.tally] = [surface.id: surface]
+        }
+    }
+
+    static let surfaces = [
+        Mockup(id: "14-surface-form", path: [tally], change: showing(Fixtures.deployForm, in: Fixtures.surfaceAsked)),
+        Mockup(id: "14-surface-invalid", path: [tally], change: showing(Fixtures.deployInvalid, in: Fixtures.surfaceAsked)),
+        Mockup(id: "14-surface-closed", path: [tally], change: showing(Fixtures.deployClosed, in: Fixtures.surfaceAsked)),
+        Mockup(id: "14-surface-inputs", path: [tally], seed: Seed(transcriptY: 0), change: showing(Fixtures.everyInput, in: Fixtures.surfaceShown)),
+        Mockup(id: "14-surface-report", path: [tally], change: showing(Fixtures.buildReport, in: Fixtures.surfaceShown)),
+    ]
+}
+
 /// The screens iOS draws, which the notification mockups compose.
 enum SystemScreen {
     case lockScreen, lockScreenActions, lockScreenSealed, banner
@@ -561,5 +628,6 @@ struct MockupHost: View {
 #Preview("New session") { MockupHost(mockup: .named("11-new-session-set-up")!) }
 #Preview("New lead") { MockupHost(mockup: .named("11-new-lead")!) }
 #Preview("Pictures") { MockupHost(mockup: .named("10-pictures")!) }
+#Preview("Surface") { MockupHost(mockup: .named("14-surface-form")!) }
 #Preview("Markdown") { MockupHost(mockup: .named("11-markdown")!) }
 #endif

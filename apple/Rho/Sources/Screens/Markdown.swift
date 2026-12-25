@@ -13,6 +13,7 @@ struct Markdown: View {
     /// The message it is, whose images it shows; nil for text that shows
     /// none, as a request's.
     var entry: UInt32?
+    var isPrompt = false
     @Environment(\.pictureSource) private var source
     /// Whether any of it has shown in the transcript's scroll view. The
     /// transcript isn't lazy (`SessionView`), so the loader is: a message
@@ -22,7 +23,11 @@ struct Markdown: View {
     @State private var inView = false
 
     var body: some View {
-        let loading = entry == nil || inView ? source : nil
+        // Rebuilding a long prompt on first sight lays it out twice. Keep
+        // its identity unless it can have an image to load. Visibility still
+        // latches in case a rewind replaces the text at this entry.
+        let loadPictures = inView && (!isPrompt || text.utf8.contains("![".utf8))
+        let loading = entry == nil || loadPictures ? source : nil
         StructuredText(text, parser: MessageParser())
             .textual.structuredTextStyle(RhoMarkdownStyle())
             .textual.textSelection(.enabled)
@@ -45,7 +50,7 @@ struct Markdown: View {
             })
             // Its pictures load once it first shows, and read again once
             // its session's unread ones are asked for again.
-            .id("\(inView)-\(source.map { $0.pictures.retries[$0.session] ?? 0 } ?? 0)")
+            .id("\(loadPictures)-\(source.map { $0.pictures.retries[$0.session] ?? 0 } ?? 0)")
             .onScrollVisibilityChange(threshold: 0.01) { visible in
                 if visible { inView = true }
             }

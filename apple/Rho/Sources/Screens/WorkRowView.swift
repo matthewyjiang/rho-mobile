@@ -26,7 +26,7 @@ struct WorkRowView: View {
             } label: {
                 let latest = live && !listed ? row.steps.last : nil
                 WorkLine(open: listed, title: Text(latest?.line ?? row.summary.text), preview: latest != nil) {
-                    if live { ProgressView().controlSize(.small) } else { summaryIcon }
+                    if live { RunningIcon() } else { summaryIcon }
                 }
                 .fontWeight(.medium)
             }
@@ -81,7 +81,7 @@ private struct StepView: View {
         WorkLine(
             open: open,
             title: heading(open: open),
-            preview: open == false || showsTitleBelow,
+            preview: open != true || showsTitleBelow,
             facts: facts
         ) { icon }
     }
@@ -122,7 +122,7 @@ private struct StepView: View {
         case .thought: LeadIcon(lead: .tool(.think))
         case let .tool(tool):
             switch tool.status {
-            case .pending, .running: ProgressView().controlSize(.small)
+            case .pending, .running: RunningIcon()
             case .done: LeadIcon(lead: tool.lead)
             case .failed: EndedIcon(ending: .failed)
             case .cancelled: EndedIcon(ending: .cancelled)
@@ -148,13 +148,16 @@ private extension DisclosureGroupStyle where Self == WorkLineDisclosure {
     static var workLine: WorkLineDisclosure { WorkLineDisclosure() }
 }
 
-/// Limit previews, never a summary or the only copy of an expanded label.
+/// A preview is one line, as the desktop cuts a step's, its facts beside the
+/// title it truncates (below it at accessibility sizes, which leave no room
+/// beside). A summary, or the only copy of an expanded label, is never cut.
 private struct WorkLine<Icon: View>: View {
     let open: Bool?
     let title: Text
     let preview: Bool
     var facts: Text? = nil
     @ViewBuilder let icon: Icon
+    @Environment(\.dynamicTypeSize) private var size
     @ScaledLayout private var layout
 
     var body: some View {
@@ -172,13 +175,17 @@ private struct WorkLine<Icon: View>: View {
     }
 
     @ViewBuilder private var content: some View {
-        let label = title.lineLimit(preview ? 2 : nil)
+        let label = title.lineLimit(preview ? 1 : nil)
         if let facts {
             let detail = facts.font(.caption).monospacedDigit()
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: layout[Space.compact]) { label; detail }
                     .fixedSize(horizontal: true, vertical: false)
-                VStack(alignment: .leading, spacing: layout[Row.detail]) { label; detail }
+                if preview && !size.isAccessibilitySize {
+                    HStack(spacing: layout[Space.compact]) { label; detail.fixedSize() }
+                } else {
+                    VStack(alignment: .leading, spacing: layout[Row.detail]) { label; detail }
+                }
             }
         } else {
             label
@@ -207,6 +214,17 @@ private struct LeadIcon: View {
         case .tool(.fetch): "globe"
         case .tool(.other): "wrench.and.screwdriver"
         }
+    }
+}
+
+/// A spinner where the line's other icons sit. Aligned by its own baseline
+/// guide it hangs below the title and makes the line two tall, so a hidden
+/// symbol supplies the one the other icons use.
+private struct RunningIcon: View {
+    var body: some View {
+        Image(systemName: "circle")
+            .hidden()
+            .overlay { ProgressView().controlSize(.small) }
     }
 }
 

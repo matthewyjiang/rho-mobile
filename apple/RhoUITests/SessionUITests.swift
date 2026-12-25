@@ -33,6 +33,53 @@ final class SessionUITests: XCTestCase {
         }
     }
 
+    /// `/handoff` starts the session over on its model: its row names the
+    /// model once, for VoiceOver too, and is no compaction.
+    func testAHandoffShowsAsOne() {
+        withFakeMachine { fake in
+            let app = follow(fake)
+            send(app, "move")
+            XCTAssertTrue(app.staticTexts["Moved."].waitForExistence(timeout: wait), "the reply: \(app.debugDescription)")
+            send(app, "/handoff")
+            let row = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Handed off to Small, 247k to 54k tokens'")).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: wait), "the handoff: \(app.debugDescription)")
+            let compaction = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Context compacted'")).firstMatch
+            XCTAssertFalse(compaction.exists)
+        }
+    }
+
+    /// A finished turn's working folds, but not the compaction and the
+    /// handoff in it.
+    func testAHandoffStaysShowingInAFoldedTurn() {
+        let app = launch(forgetting: false, mockup: "04-session-handoff-folded")
+        func labelled(_ label: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+        }
+        XCTAssertTrue(labelled("Handed off from Claude Opus 5.5 to GPT-5.5, 247k to 54k tokens").waitForExistence(timeout: wait))
+        XCTAssertTrue(labelled("Context compacted · 84 → 12 messages").exists)
+        let work = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'str_replace'")).firstMatch
+        XCTAssertFalse(work.exists, "the work folds")
+    }
+
+    func testLongPromptOpensAtItsLastParagraph() {
+        for size in [UIContentSizeCategory.large, .accessibilityLarge] {
+            let app = launch(forgetting: false, textSize: size, mockup: "04-session-paste")
+            let last = app.staticTexts["Compare all 120 phases."]
+            XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: wait))
+            XCTAssertTrue(app.staticTexts["Phase 1 — latency 🔎"].exists)
+            let working = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label BEGINSWITH 'Working for'")
+            ).firstMatch
+            let bar = composerBar(app)
+            var previous = CGRect.null
+            eventually("the running header settles below the prompt and above the composer") {
+                let frame = working.frame
+                defer { previous = frame }
+                return frame == previous && !frame.isEmpty && frame.minY >= last.frame.maxY && frame.maxY <= bar.frame.minY
+            }
+        }
+    }
+
     func testHistoryJoinsARealPageAtTheReadingPosition() {
         let fake = FakeMachine.startHistory()
         fake.holdHistory()
@@ -52,6 +99,15 @@ final class SessionUITests: XCTestCase {
             if anchor.frame.minY <= y { break }
         }
         eventually("one history page requested") { fake.historyWaiting() }
+        let jump = app.buttons["Jump to latest"]
+        XCTAssertTrue(jump.wait(for: \.isHittable, toEqual: true, timeout: wait))
+        jump.tap()
+        XCTAssertTrue(question(59).wait(for: \.isHittable, toEqual: true, timeout: wait))
+        while !anchor.isHittable {
+            let y = anchor.frame.minY
+            app.scrollViews.firstMatch.swipeDown(velocity: .fast)
+            if anchor.frame.minY <= y { break }
+        }
         XCTAssertTrue(anchor.isHittable)
         let y = anchor.frame.minY
         fake.releaseHistory()
@@ -94,7 +150,7 @@ final class SessionUITests: XCTestCase {
 
     func testHistoryKeepsTheOpenTurnWhenEarlierMessagesArrive() {
         let app = launch(forgetting: false, textSize: .large, mockup: "04-session-history")
-        let field = app.textFields["Composer"]
+        let field = app.textViews["Composer"]
         func reply(_ run: Int) -> XCUIElement {
             app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Run \(run) passed.")).firstMatch
         }
@@ -159,7 +215,7 @@ final class SessionUITests: XCTestCase {
     private func checkComposerFocus(afterScrollingBack: Bool) {
         let app = launch(forgetting: false, textSize: .large, mockup: "04-session-long")
         let bar = composerBar(app)
-        let field = app.textFields["Composer"]
+        let field = app.textViews["Composer"]
         let keyboard = app.keyboards.firstMatch
         let nav = app.navigationBars.firstMatch
         func paragraph(_ number: Int) -> XCUIElement {
@@ -204,6 +260,15 @@ final class SessionUITests: XCTestCase {
         waitUntilVisible(target)
         XCTAssertTrue(field.hasKeyboardFocus && keyboard.frame.intersects(app.frame))
         XCTAssertLessThanOrEqual(bar.frame.maxY, keyboard.frame.minY)
+        let jump = app.buttons["Jump to latest"]
+        if afterScrollingBack {
+            XCTAssertTrue(jump.wait(for: \.isHittable, toEqual: true, timeout: wait))
+            XCTAssertLessThanOrEqual(jump.frame.maxY, bar.frame.minY)
+            jump.tap()
+            waitUntilVisible(last)
+            XCTAssertTrue(field.hasKeyboardFocus)
+        }
+        XCTAssertTrue(jump.waitForNonExistence(timeout: wait))
     }
 
     func testLongSenderMessageFoldsAboveItsAttachments() {
@@ -319,7 +384,7 @@ final class SessionUITests: XCTestCase {
             withFakeMachine { fake in
                 let app = follow(fake, textSize: size)
                 let bar = composerBar(app)
-                let field = app.textFields["Composer"]
+                let field = app.textViews["Composer"]
                 let opening = "flaky"
                 compose(app, opening)
                 var sendButton = onlyAction("Send", in: bar, "\(size)")

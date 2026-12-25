@@ -79,14 +79,19 @@ struct InputCard: View {
         .sheet(isPresented: $state.sheetOpen) { sheet }
     }
 
+    private var approval: Bool {
+        if case .choices(_, _, false) = input.form { true } else { false }
+    }
+
     private var title: some View {
         Label {
             // As is, as the desktop shows it: the title quotes the
             // command or tool to approve, and Markdown in it could hide
             // part of what runs. Whole, for the same reason: the header
             // scrolls instead, when it is too tall.
-            Text(input.title)
-                .fontWeight(.semibold)
+            Text(verbatim: input.title)
+                .font(approval ? .system(.subheadline, design: .monospaced) : .body.weight(.semibold))
+                .lineLimit(nil)
                 .fixedSize(horizontal: false, vertical: true)
         } icon: {
             Image(systemName: icon).foregroundStyle(Color.rhoWarning)
@@ -105,7 +110,11 @@ struct InputCard: View {
                         // the server's config, which the agent may have
                         // written: shown as is, with no link text to hide
                         // it behind.
-                        Text(description)
+                        Text(verbatim: description)
+                    } else if approval {
+                        Text(verbatim: description)
+                            .monospaced()
+                            .fixedSize(horizontal: false, vertical: true)
                     } else if plan != nil {
                         // The plan's start; the whole of it is in its sheet.
                         Text(Markdown.inline(description)).lineLimit(previewLines)

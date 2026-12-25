@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/rho-mobile-core", "crates/uniffi-bindgen-swift"]
+members = ["crates/rho-mobile-core", "crates/uniffi-bindgen-kotlin", "crates/uniffi-bindgen-swift"]
 resolver = "2"
 
 [workspace.package]
@@ -21,9 +21,10 @@ rust-version = "1.100"
 # pull request from chore/track-rho-ui (README).
 rho-ui-core = { git = "https://github.com/matthewyjiang/rho-ui", branch = "main", default-features = false }
 
-# The app's bindings: Swift now, Kotlin later, from proc macros (no UDL).
-# 0.33.0 is the release of 2026-11-25. `crates/uniffi-bindgen-swift` must
-# build the same version, as the bindings check the library's checksums.
+# The apps' bindings, Swift and Kotlin, from proc macros (no UDL). 0.33.0
+# is the release of 2026-11-25. `crates/uniffi-bindgen-swift` and
+# `crates/uniffi-bindgen-kotlin` must build the same version, as the
+# bindings check the library's checksums.
 uniffi = "=0.33.0"
 
 # Lints from BeautifulRust's lints.toml, as rho-ui sets them. CI-strict form:
@@ -84,8 +85,8 @@ must_use_candidate = "allow"
 module_inception = "allow"
 enum_glob_use = "allow"
 
-# The static library the app links (`scripts/build-xcframework.sh`): small
-# over fast to build. Measured in the M2 PR.
+# The library the apps link (`scripts/build-xcframework.sh`,
+# `scripts/build-android.sh`): small over fast to build. Measured in the M2 PR.
 [profile.release]
 lto = "fat"
 codegen-units = 1

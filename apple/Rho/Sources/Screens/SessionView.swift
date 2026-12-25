@@ -30,10 +30,12 @@ final class SessionDraft {
 struct SessionView: View {
     let key: SessionKey
     @Environment(Store.self) private var store
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable private var draft: SessionDraft
     private var attachments: ComposerAttachments { draft.attachments }
     @FocusState private var composing: Bool
+    /// The field of a surface being typed in, if one is.
+    @FocusedValue(\.surfaceFieldFocus) private var surfaceField
     @State private var folds: Folds
     @State private var position: ScrollPosition
     @State private var scrolling = false
@@ -90,6 +92,7 @@ struct SessionView: View {
     private var machine: MachineSummary? { store.machine(key.machine) }
     /// The request the card shows: the first waiting on a person.
     private var asking: InputPrompt? { timeline?.inputs.first(where: \.forPerson) }
+    private var activeRequest: InputPrompt? { writable && personWrites ? asking : nil }
     private var connected: Bool { machine?.state.isConnected ?? false }
     /// Why the session's runtime takes no attachments, once it has said.
     private var attachRefused: String? { store.attachmentsRefused(for: key) }
@@ -105,7 +108,8 @@ struct SessionView: View {
                 if let timeline {
                     if timeline.earlier != nil { historyButton }
                     TranscriptView(
-                        timeline: timeline, machine: key.machine, folds: transcriptFolds, clock: store.clock,
+                        timeline: timeline, session: key, folds: transcriptFolds, clock: store.clock,
+                        showingInput: activeRequest != nil && !composing,
                         marker: TranscriptMarker(
                             target: marker(in: timeline), page: timeline.earlier,
                             retained: restoring?.entry, restoration: restoring?.key, measure: measure
@@ -193,9 +197,11 @@ struct SessionView: View {
         .onChange(of: timeline?.rows.last) { followBottom() }
         .scrollDismissesKeyboard(.interactively)
         // Interactive dismissal can put the keyboard away without clearing
-        // the composer's focus. Keep the focus with the drag that did it.
+        // the focus. Keep the focus with the drag that did it.
         .simultaneousGesture(DragGesture().onEnded { drag in
-            if composing, drag.translation.height > Control.hitArea.points { composing = false }
+            guard drag.translation.height > Control.hitArea.points else { return }
+            if composing { composing = false }
+            surfaceField?.wrappedValue = false
         })
         .overlay {
             if timeline == nil, connected, store.detached[key] == nil {
@@ -221,7 +227,9 @@ struct SessionView: View {
                     .accessibilityHidden(subtitle.isEmpty)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal)
+                    .padding(.vertical, layout[Space.part])
                     .background(.bar)
+                    .overlay(alignment: .bottom) { Divider() }
             }
         }
         // Not `safeAreaBar`: in a `safeAreaBar` (iOS 26.5), a field the
@@ -229,11 +237,19 @@ struct SessionView: View {
         // keyboard and nothing could put the keyboard away for it.
         .safeAreaInset(edge: .bottom) {
             VStack {
-                if writable, personWrites, let input = asking, !composing {
-                    InputCard(key: key, input: input, state: card(input), headerHeight: height * CardLayout.headerHeightShare)
-                    // A fresh card for each request: focus doesn't carry to
-                    // the next.
-                    .id(input)
+                if let input = activeRequest {
+                    if composing {
+                        Button("Review request", systemImage: "exclamationmark.circle") { composing = false }
+                            .buttonStyle(.glass)
+                            .controlSize(.large)
+                    } else {
+                        InputCard(key: key, input: input, state: card(input), headerHeight: height * CardLayout.headerHeightShare)
+                            .id(input)
+                            .transition(AnyTransition.asymmetric(
+                                insertion: reduceMotion ? .identity : .opacity.animation(.smooth),
+                                removal: .identity
+                            ))
+                    }
                 }
                 if let problem = draft.problem {
                     ProblemLabel(problem)
@@ -242,6 +258,23 @@ struct SessionView: View {
                         .glassEffect(.regular, in: .rect(cornerRadius: Radius.card.points))
                 }
                 composerArea
+            }
+            .overlay(alignment: .top) {
+                if !bottomVisible, !atBottom, timeline != nil {
+                    Button("Jump to latest", systemImage: "arrow.down") {
+                        // Keep an in-flight page's marker in case the reader scrolls back before it joins.
+                        restoring = nil
+                        atBottom = true
+                        position.scrollTo(edge: .bottom)
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
+                    .fixedSize()
+                    .padding(.bottom, layout[Space.sibling])
+                    .frame(height: Space.joined.points, alignment: .bottom)
+                }
             }
             .padding([.horizontal, .bottom])
             .padding(.top, layout[Space.paneInset])
@@ -285,23 +318,6 @@ struct SessionView: View {
                             store.move(key, to: step)
                         }
                     }
-                }
-            }
-            let others = store.needsYou(except: key)
-            if others > 0 {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        HStack(spacing: layout[Space.part]) {
-                            Image(systemName: "exclamationmark.circle.fill")
-                            Text("\(others)").monospacedDigit()
-                        }
-                        .foregroundStyle(Color.rhoWarning)
-                        .font(.subheadline.weight(.semibold))
-                        .imageScale(.small)
-                    }
-                    .accessibilityLabel("\(others) other sessions need you")
                 }
             }
         }
@@ -531,8 +547,10 @@ struct SessionView: View {
         }
     }
 
+    // Not under a surface's field: its keyboard, and rows below it, would
+    // scroll it away as the person types.
     private func followBottom() {
-        if !scrolling, atBottom, restoring == nil { position.scrollTo(edge: .bottom) }
+        if !scrolling, atBottom, surfaceField == nil, restoring == nil { position.scrollTo(edge: .bottom) }
     }
 
     /// Sends the draft, which stays until its turn began or the steer was

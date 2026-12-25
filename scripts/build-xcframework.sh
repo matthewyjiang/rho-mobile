@@ -12,16 +12,26 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 features=()
+profile_args=(--release)
+profile_dir=release
+targets=(aarch64-apple-ios aarch64-apple-ios-sim)
 case "${1:-}" in
   "") ;;
-  --test-support) features=(--features test-support) ;;
+  --test-support)
+    # Test builds run only in the Simulator and never ship: skip the device
+    # slice and fat LTO so CI and local test runs build in a fraction of the
+    # release build's time.
+    features=(--features test-support)
+    profile_args=(--config profile.dev.debug=0)
+    profile_dir=debug
+    targets=(aarch64-apple-ios-sim)
+    ;;
   *)
     echo "usage: $0 [--test-support]" >&2
     exit 2
     ;;
 esac
 
-targets=(aarch64-apple-ios aarch64-apple-ios-sim)
 lib=librho_mobile_core.a
 package=apple/RhoMobileCore
 framework=$package/RhoMobileCore.xcframework
@@ -34,15 +44,15 @@ export IPHONEOS_DEPLOYMENT_TARGET=26.0
 # both, cargo can't run LTO and leaves bitcode in every object instead
 # (409 MB of XCFramework against the size below).
 for target in "${targets[@]}"; do
-  cargo rustc --locked --release -p rho-mobile-core --lib --crate-type staticlib \
+  cargo rustc --locked ${profile_args[@]+"${profile_args[@]}"} -p rho-mobile-core --lib --crate-type staticlib \
     --target "$target" ${features[@]+"${features[@]}"}
 done
 
-# The bindings, from the device library: UniFFI reads them from the
+# The bindings, from the first built library: UniFFI reads them from the
 # metadata the library carries, which is the same for both targets.
 rm -rf "$generated"
 cargo run --locked --quiet -p uniffi-bindgen-swift -- \
-  "target/aarch64-apple-ios/release/$lib" "$generated" \
+  "target/${targets[0]}/$profile_dir/$lib" "$generated" \
   --swift-sources --headers --modulemap \
   --module-name RhoMobileCoreFFI --modulemap-filename module.modulemap
 # Not `--xcframework`, whose `framework module` fits a framework bundle:
@@ -54,16 +64,18 @@ rm -rf "$headers"
 mkdir -p "$headers"
 cp "$generated"/*.h "$generated/module.modulemap" "$headers/"
 
+xcframework_args=()
+for target in "${targets[@]}"; do
+  xcframework_args+=(-library "target/$target/$profile_dir/$lib" -headers "$headers")
+done
+
 rm -rf "$framework"
-xcodebuild -create-xcframework \
-  -library "target/aarch64-apple-ios/release/$lib" -headers "$headers" \
-  -library "target/aarch64-apple-ios-sim/release/$lib" -headers "$headers" \
-  -output "$framework" > /dev/null
+xcodebuild -create-xcframework "${xcframework_args[@]}" -output "$framework" > /dev/null
 
 mkdir -p "$package/Sources/RhoMobileCore"
 cp "$generated/RhoMobileCore.swift" "$package/Sources/RhoMobileCore/"
 
 echo "$framework: $(du -sh "$framework" | cut -f1)"
 for target in "${targets[@]}"; do
-  echo "  $target: $(du -h "target/$target/release/$lib" | cut -f1)"
+  echo "  $target: $(du -h "target/$target/$profile_dir/$lib" | cut -f1)"
 done

@@ -13,8 +13,31 @@ enum Fixtures {
     static let devbox = "devbox"
 
     static let machines = [
-        MachineSummary(id: workstation, label: "workstation", address: "wss://workstation.tail1234.ts.net/ws", state: .connected, canPush: true, pushOn: true),
+        MachineSummary(id: workstation, label: "workstation", address: "wss://workstation.tail1234.ts.net/ws", state: .connected, canPush: true, pushOn: true, linksMachines: true),
         MachineSummary(id: devbox, label: "devbox", address: "ws://100.75.54.239:8767/ws", state: .connected, canPush: true),
+    ]
+
+    static let joinMixed: [JoinRow] = [
+        JoinRow(id: "00000000-0000-4000-8000-000000000001", name: "mac-studio", step: .added),
+        JoinRow(id: "00000000-0000-4000-8000-000000000002", name: "build-box", step: .adding),
+        JoinRow(id: "00000000-0000-4000-8000-000000000003", name: "lab-gpu-1", step: .notAdded(reason: .asleep)),
+        JoinRow(id: "00000000-0000-4000-8000-000000000004", name: "vault", step: .notAdded(reason: .pairDirectly)),
+    ]
+
+    static let joinFailures: [JoinRow] = [
+        JoinRow(
+            id: "00000000-0000-4000-8000-000000000005",
+            name: "nas",
+            step: .notAdded(reason: .unreachable(address: "wss://nas.tail1234.ts.net/ws", reason: "Connection refused"))
+        ),
+        JoinRow(id: "00000000-0000-4000-8000-000000000006", name: "mini", step: .notAdded(reason: .expired)),
+        JoinRow(id: "00000000-0000-4000-8000-000000000007", name: "vps", step: .notAdded(reason: .needsUpdate)),
+        JoinRow(id: "00000000-0000-4000-8000-000000000008", name: "edge", step: .notAdded(reason: .vouchBlocked)),
+        JoinRow(
+            id: "00000000-0000-4000-8000-000000000009",
+            name: "pi",
+            step: .notAdded(reason: .failed(reason: "the connection closed"))
+        ),
     ]
 
     static let flaky = SessionKey(machine: workstation, id: "s-flaky")
@@ -52,6 +75,23 @@ enum Fixtures {
         took: tallyTook
     )
 
+    /// Steps whose lines outrun the phone's width: a row of them, then a
+    /// live one showing its newest.
+    static let longSteps = timeline([
+        user("Why does the session reconnect twice?"),
+        work("Made 1 edit, ran 1 command, and performed 1 other action", lead: .tool(.edit), [
+            thought("Tracing the second reconnect through the heartbeat and its stall timer", "**Tracing the second reconnect through the heartbeat and its stall timer**\n\nThe heartbeat declares a stall while the first redial is still running."),
+            tool("read_file(crates/rho-mobile-core/src/connection/heartbeat.rs:120-184)", .read, facts: [.stat("65 lines")]),
+            tool("str_replace(crates/rho-mobile-core/src/connection/heartbeat.rs)", .edit, facts: [.changed(added: 128, removed: 46)], diffs: [sortDiff]),
+            tool("cargo test --locked -p rho-mobile-core --test client redials_after_a_stall", .execute, body: .text(text: "test result: ok. 1 passed; 0 failed")),
+        ]),
+        agent("The redial now holds the stall timer. Running the rest of the tests."),
+        work("Ran 1 command and searched code 1 time", lead: .tool(.execute), [
+            tool("grep(stall_timer, crates)", .search, facts: [.stat("3 matches")]),
+            tool("cargo test --locked --workspace --all-targets -- --nocapture reconnect", .execute, status: .running),
+        ]),
+    ], state: .running, since: 31)
+
     // The initial window cuts through a work run, with no later prompt.
     static func workHistory(from first: Int) -> LoadedTimeline {
         let steps = (max(1, first) ... 4).map { tool("read_file(part-\($0).rs)", .read) }
@@ -84,6 +124,21 @@ enum Fixtures {
         state: .idle,
         took: [39]
     )
+
+    static let tallyPaste = timeline([
+        user((1 ... 120).map { n in
+            """
+            ## Phase \(n) — latency 🔎
+            Review the following table and explain how to reproduce the results in the app. café → 東京.
+            | widget | before | after |
+            |---|---:|---:|
+            | Selection | 125 ms | 12 ms |
+            ```swift
+            let values = (1...100).map { $0 * 2 }
+            ```
+            """
+        }.joined(separator: "\n\n") + "\n\nCompare all 120 phases."),
+    ], state: .running, since: 1)
 
     /// How long the tally turns worked, by the daemon's times.
     static let tallyTook: [TimeInterval?] = [8.4, 39]
@@ -483,10 +538,16 @@ extension Fixtures {
         let turns = prompts.enumerated().map { n, prompt in
             let end = n + 1 < prompts.count ? prompts[n + 1] : rows.count
             let lastWork = (prompt + 1 ..< end).last { if case .work = rows[$0] { true } else { false } }
+            let pinned = (prompt + 1 ..< (lastWork ?? prompt) + 1).filter {
+                switch rows[$0] {
+                case .compaction, .handoff, .surface: true
+                default: false
+                }
+            }
             return Turn(
                 rows: RowSpan(start: UInt32(prompt), end: UInt32(end)),
                 working: lastWork.map { RowSpan(start: UInt32(prompt + 1), end: UInt32($0 + 1)) },
-                pinned: [],
+                pinned: pinned.map(UInt32.init),
                 took: n < took.count ? took[n] : nil
             )
         }
@@ -536,8 +597,15 @@ extension Fixtures {
                 return .notice(entry: take(), lines: lines, detail: detail)
             case let .wake(_, returned, explained):
                 return .wake(entry: take(), returned: returned, explained: explained)
-            case .compaction, .child, .surface:
-                preconditionFailure("the fixtures write messages, notices, wakes and work alone")
+            case let .compaction(_, before, after):
+                return .compaction(entry: take(), before: before, after: after)
+            case var .handoff(handoff):
+                handoff.entry = take()
+                return .handoff(handoff)
+            case let .surface(_, surface, call):
+                return .surface(entry: take(), surface: surface, call: call)
+            case .child:
+                preconditionFailure("the fixtures write no children's cards")
             }
         }
     }
@@ -599,7 +667,7 @@ private extension ImageRef {
     func held(by entry: UInt32) -> ImageRef {
         switch self {
         case let .held(_, index, bytes, hash): .held(entry: entry, index: index, bytes: bytes, hash: hash)
-        case .file: self
+        case .file, .surface: self
         }
     }
 }
