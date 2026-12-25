@@ -730,17 +730,6 @@ dependencies = [
 
 [[package]]
 name = "fancy-regex"
-version = "0.16.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "998b056554fbe42e03ae0e152895cd1a7e1002aec800fdc6635d20270260c46f"
-dependencies = [
- "bit-set",
- "regex-automata",
- "regex-syntax",
-]
-
-[[package]]
-name = "fancy-regex"
 version = "0.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0a2e16b9a584b602f1e0e5e22c30ca0906786088c27500653e432d086def8b53"
@@ -1356,7 +1345,7 @@ dependencies = [
  "bytecount",
  "data-encoding",
  "email_address",
- "fancy-regex 0.20.2",
+ "fancy-regex",
  "fraction",
  "getrandom 0.3.4",
  "itoa",
@@ -1904,12 +1893,12 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rho-a2ui"
-version = "0.1.1"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ae1065c10640e0ed550c5e51a8a65fab9ca9c4582464ad616b04393627ad214"
+checksum = "dc8594351f356148aff6f795afb3367c9006de5135261e4ad6c61ea7ea6993d3"
 dependencies = [
  "chrono",
- "fancy-regex 0.16.2",
+ "fancy-regex",
  "jsonschema",
  "serde_json",
  "thiserror 2.0.21",
@@ -1937,9 +1926,9 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.32.0"
+version = "1.34.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "85d4fa588183b6e02c60636a7fc4085c5ce376bf36e742c1c118f4dabcf54515"
+checksum = "192ff173d5e5c42a530132f07e5845d941beb9aff7afd10a8860a34620925098"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -1958,7 +1947,7 @@ dependencies = [
 [[package]]
 name = "rho-ui-core"
 version = "0.23.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#574b17aea0980ce486dd826445bd77a1c8745e33"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#a8f7b2aa4e678b5b2cce288aa5ddf8a968c89ff4"
 dependencies = [
  "base64 0.22.1",
  "blocking",
