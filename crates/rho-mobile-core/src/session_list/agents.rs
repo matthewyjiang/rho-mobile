@@ -289,6 +289,7 @@ impl Stage {
                 | Status::Background
                 | Status::Watching
                 | Status::Queued(_)
+                | Status::Failed
                 | Status::Done,
             )
             | None => Stage::InProgress,
@@ -332,7 +333,7 @@ fn stream_lines<'l>(
             id: format!("worker-{}", line_key(worker)),
             item: AgentItem::Worker {
                 row: rows.at(worker),
-                mark: rollup_mark(worker.rollup(pr_state(pull_requests, &worker.id))),
+                mark: rollup_mark(list.session_rollup(worker, pr_state(pull_requests, &worker.id))),
             },
         }
     });

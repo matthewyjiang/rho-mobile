@@ -40,8 +40,10 @@ pub enum Runtime {
     /// Antigravity, running rho's built-in session agent for it.
     Antigravity,
     /// Devin, in Devin Cloud, running rho's built-in session agent for it
-    /// (rho 3.18). A preview runtime: [`Self::label`] says so.
+    /// (rho 3.18).
     Devin,
+    /// Kiro, through its CLI, running rho's built-in session agent for it.
+    Kiro,
 }
 
 /// Whether a session is a lead: one opened as rho's [`LEAD_AGENT`], which
@@ -262,7 +264,10 @@ impl Client {
             .await
             .map_err(host_error)?;
         let projects: Vec<PathBuf> = projects.into_iter().map(PathBuf::from).collect();
-        match daemon.new_lead(&dir, &projects).await {
+        match daemon
+            .new_lead(&dir, &projects, rho_ui_core::OpenWith::default())
+            .await
+        {
             Ok(setup) => Ok(Opened {
                 session: setup.id().as_str().to_owned(),
                 folder: Some(path_text(&dir)),
@@ -327,8 +332,8 @@ fn host_error(error: HostError) -> ClientError {
         HostError::Unknown => ClientError::Daemon {
             message: "rho there answered in a way this app doesn't know; update the app".to_owned(),
         },
-        unnamable @ HostError::Unnamable(_) => ClientError::Daemon {
-            message: unnamable.to_string(),
+        other @ (HostError::Unnamable(_) | HostError::TooLong { .. }) => ClientError::Daemon {
+            message: other.to_string(),
         },
     }
 }

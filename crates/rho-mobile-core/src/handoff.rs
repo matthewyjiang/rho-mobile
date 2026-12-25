@@ -303,7 +303,7 @@ mod tests {
             .join("../../apple/Rho/Resources/Logos.xcassets/Logos");
         for mark in marks![
             Anthropic Codex Gemini GithubCopilot Kimi Meta Minimax Mistral Moonshot Ollama OpenAi
-            OpenCode OpenRouter Poolside Qwen TypeSafe Xai Claude Antigravity Devin
+            OpenCode OpenRouter Poolside Qwen TypeSafe Xai Claude Antigravity Devin Kiro
         ] {
             let name = mark.name();
             let set = logos.join(format!("{name}.imageset"));
