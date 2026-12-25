@@ -39,6 +39,15 @@ final class Pictures {
         case unread(String)
     }
 
+    /// What a message image needs to size itself once: the decoded picture,
+    /// its header size while it decodes, or why it can't show.
+    enum Prepared: Sendable {
+        case shown(Thumbnail)
+        case sized(CGSize)
+        case refused(String)
+        case unread(String)
+    }
+
     /// How a picture's last fetch went, without the picture: what VoiceOver
     /// says of it.
     enum Outcome: Hashable {
@@ -61,12 +70,16 @@ final class Pictures {
     private(set) var retries: [SessionKey: Int] = [:]
     /// How each picture's last fetch went; none while it is fetched.
     private(set) var outcomes: [PictureKey: Outcome] = [:]
+    /// Each picture's own size, once its header has been read: the
+    /// transcript lays a message image out at this size while it decodes.
+    private(set) var pixels: [PictureKey: CGSize] = [:]
     /// The pictures messages' texts name, in the order they were asked for.
     private(set) var mentions: [Mention] = []
 
     @ObservationIgnored private let fetch: @Sendable (PictureKey) async throws -> Data
     @ObservationIgnored private let thumbnails: ThumbnailCache
     @ObservationIgnored private var loading: [PictureKey: Task<Load, Never>] = [:]
+    @ObservationIgnored private var preparedWaiters: [PictureKey: [UUID: CheckedContinuation<Prepared?, Never>]] = [:]
 
     /// The longest side a picture is decoded to in the transcript: the
     /// widest iPhone's screen in pixels (440 pt at 3x), so it is sharp at
@@ -95,6 +108,7 @@ final class Pictures {
             mentions.append(Mention(key: key, name: name))
         }
         if let shown = thumbnails.object(forKey: KeyBox(key)) {
+            pixels[key] = shown.thumbnail.pixels
             outcomes[key] = .shown(shown.thumbnail.fingerprint)
             return .shown(shown.thumbnail)
         }
@@ -103,27 +117,99 @@ final class Pictures {
         case let .unread(why)?: return .unread(why)
         case .shown?, nil: break
         }
-        if let task = loading[key] { return await task.value }
+        return await startLoad(key).value
+    }
+
+    /// Waits until `key` has a decoded picture, a header size, or a failure,
+    /// starting the fetch if needed. Throws `CancellationError` if cancelled
+    /// or forgotten while waiting.
+    func prepare(_ key: PictureKey, name: String) async throws -> Prepared {
+        if !mentions.contains(where: { $0.key == key }) {
+            mentions.append(Mention(key: key, name: name))
+        }
+        if let shown = thumbnails.object(forKey: KeyBox(key)) {
+            pixels[key] = shown.thumbnail.pixels
+            outcomes[key] = .shown(shown.thumbnail.fingerprint)
+            return .shown(shown.thumbnail)
+        }
+        switch outcomes[key] {
+        case let .refused(why)?: return .refused(why)
+        case let .unread(why)?: return .unread(why)
+        case .shown?, nil: break
+        }
+        _ = startLoad(key)
+        if let size = pixels[key] {
+            return .sized(size)
+        }
+        try Task.checkCancellation()
+        let id = UUID()
+        let prepared: Prepared? = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(returning: nil)
+                } else {
+                    preparedWaiters[key, default: [:]][id] = continuation
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                self.cancelPreparedWaiter(key: key, id: id)
+            }
+        }
+        guard let prepared else { throw CancellationError() }
+        return prepared
+    }
+
+    private func startLoad(_ key: PictureKey) -> Task<Load, Never> {
+        if let task = loading[key] { return task }
         let fetch = fetch
         let task = Task {
-            let load = await Self.read(key, fetch: fetch)
+            let load = await Self.read(key, fetch: fetch) { size in
+                guard !Task.isCancelled else { return }
+                self.pixels[key] = size
+                self.resumePreparedWaiters(for: key, with: .sized(size))
+            }
             // An entry that went while it read is forgotten, not cached
             // under the entry that may take its place.
-            guard !Task.isCancelled else { return load }
+            guard !Task.isCancelled else {
+                self.resumePreparedWaiters(for: key, with: nil)
+                return load
+            }
             self.loading[key] = nil
             switch load {
             case let .shown(thumbnail):
+                self.pixels[key] = thumbnail.pixels
                 self.thumbnails.setObject(ThumbnailBox(thumbnail), forKey: KeyBox(key), cost: thumbnail.cost)
                 self.outcomes[key] = .shown(thumbnail.fingerprint)
+                self.resumePreparedWaiters(for: key, with: .shown(thumbnail))
             case let .refused(why):
+                self.pixels[key] = nil
                 self.outcomes[key] = .refused(why)
+                self.resumePreparedWaiters(for: key, with: .refused(why))
             case let .unread(why):
+                self.pixels[key] = nil
                 self.outcomes[key] = .unread(why)
+                self.resumePreparedWaiters(for: key, with: .unread(why))
             }
             return load
         }
         loading[key] = task
-        return await task.value
+        return task
+    }
+
+    private func resumePreparedWaiters(for key: PictureKey, with prepared: Prepared?) {
+        guard let waiters = preparedWaiters.removeValue(forKey: key) else { return }
+        for waiter in waiters.values {
+            waiter.resume(returning: prepared)
+        }
+    }
+
+    private func cancelPreparedWaiter(key: PictureKey, id: UUID) {
+        guard let waiter = preparedWaiters[key]?.removeValue(forKey: id) else { return }
+        if preparedWaiters[key]?.isEmpty == true {
+            preparedWaiters[key] = nil
+        }
+        waiter.resume(returning: nil)
     }
 
     /// The decoded picture `key` names, if it is in the cache.
@@ -187,12 +273,18 @@ final class Pictures {
         for key in outcomes.keys.filter(gone) {
             thumbnails.removeObject(forKey: KeyBox(key))
             outcomes[key] = nil
+            pixels[key] = nil
             forgot = true
         }
         for key in loading.keys.filter(gone) {
             loading[key]?.cancel()
             loading[key] = nil
             thumbnails.removeObject(forKey: KeyBox(key))
+            pixels[key] = nil
+            forgot = true
+        }
+        for key in preparedWaiters.keys.filter(gone) {
+            resumePreparedWaiters(for: key, with: nil)
             forgot = true
         }
         let before = mentions.count
@@ -210,18 +302,25 @@ final class Pictures {
     /// screen shows it.
     func forget(_ session: SessionKey) {
         outcomes = outcomes.filter { $0.key.session != session }
+        pixels = pixels.filter { $0.key.session != session }
         for key in loading.keys.filter({ $0.session == session }) {
             loading[key]?.cancel()
             loading[key] = nil
+        }
+        for key in preparedWaiters.keys.filter({ $0.session == session }) {
+            resumePreparedWaiters(for: key, with: nil)
         }
         mentions.removeAll { $0.key.session == session }
         if viewing?.key.session == session { viewing = nil }
         retries[session] = nil
     }
 
-    /// What `key` names as fetched now: decoded, or why not.
+    /// What `key` names as fetched now: decoded, or why not. `sized` is
+    /// called with the picture's own size as soon as the header is read,
+    /// before the thumbnail is decoded.
     nonisolated private static func read(
-        _ key: PictureKey, fetch: @Sendable (PictureKey) async throws -> Data
+        _ key: PictureKey, fetch: @Sendable (PictureKey) async throws -> Data,
+        sized: @escaping @MainActor (CGSize) -> Void
     ) async -> Load {
         let data: Data
         do {
@@ -233,10 +332,26 @@ final class Pictures {
         } catch {
             return .unread(error.localizedDescription)
         }
+        if let size = pixelSize(data) { await sized(size) }
         let decoded = await Task.detached(priority: .userInitiated) {
             Self.decode(data, fitting: Self.thumbnailPixels)
         }.value
         return decoded.map(Load.shown) ?? .refused("It isn't an image this app shows.")
+    }
+
+    /// The upright pixel size `data` declares, or nil if it isn't an image
+    /// this app reads. ImageIO reads the header without decoding the bitmap.
+    nonisolated static func pixelSize(_ data: Data) -> CGSize? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0
+        else { return nil }
+        // Turned a quarter, by its orientation, its sides swap.
+        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
+        let turned = (5 ... 8).contains(orientation)
+        return CGSize(width: turned ? height : width, height: turned ? width : height)
     }
 
     /// `data` decoded by ImageIO's thumbnailing, which reads only as much
@@ -244,25 +359,19 @@ final class Pictures {
     /// the whole of a large one: turned as its EXIF says, and never
     /// larger than it is.
     nonisolated static func decode(_ data: Data, fitting pixels: Int) -> Thumbnail? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int,
-              width > 0, height > 0
+        guard let size = pixelSize(data),
+              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
         else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: min(pixels, max(width, height)),
+            kCGImageSourceThumbnailMaxPixelSize: min(pixels, max(Int(size.width), Int(size.height))),
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        // Turned a quarter, by its orientation, its sides swap.
-        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
-        let turned = (5 ... 8).contains(orientation)
         return Thumbnail(
             image: image,
-            pixels: CGSize(width: turned ? height : width, height: turned ? width : height),
+            pixels: size,
             fingerprint: Data(SHA256.hash(data: data))
         )
     }
@@ -416,6 +525,11 @@ private struct PictureTile: View {
 
     var body: some View {
         let height = layout[PictureLayout.tileHeight]
+        // The header's size, once read, is the size the decoded tile will
+        // take: a short image is shorter than the tiles' height.
+        let pixels = pictures.cached(key)?.pixels ?? pictures.pixels[key]
+        let drawn = pixels.map { min(height, $0.height) } ?? height
+        let aspect = pixels.map { $0.width / $0.height } ?? PictureLayout.placeholderWidthRatio
         Button {
             pictures.tapped(key, name: label)
         } label: {
@@ -434,7 +548,7 @@ private struct PictureTile: View {
             case nil:
                 RoundedRectangle(cornerRadius: Radius.content.points)
                     .fill(.fill.quaternary)
-                    .frame(width: height * PictureLayout.placeholderWidthRatio, height: height)
+                    .frame(width: drawn * aspect, height: drawn)
                     .overlay { ProgressView() }
             }
         }
