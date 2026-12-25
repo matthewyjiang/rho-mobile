@@ -72,16 +72,26 @@ extension Fixtures {
 
     /// The core's word for each mark, as rho-ui-core's `Status::word` and
     /// `Phase::word` say them.
-    static func mark(_ kind: MarkKind) -> Mark {
+    static func mark(
+        _ kind: MarkKind,
+        progress: String? = nil,
+        state: MarkKind? = nil,
+        check: Check? = nil,
+        under: UnderMark? = nil
+    ) -> Mark {
         let word = switch kind {
         case .needsYou: "Needs you"
         case .working: "Working"
         case .done: "Done"
         case .watching: "Watching"
-        case .idle: "Idle"
+        case .failed: "Failed"
+        case .ciFailing: "CI failing"
+        case .ciRunning: "CI running"
+        case .ciPassed: "CI passed"
+        case .idle: ""
         default: "\(kind)"
         }
-        return Mark(kind: kind, progress: nil, word: word)
+        return Mark(kind: kind, progress: progress, state: state, check: check, word: word, under: under)
     }
 
     /// The projects in words, as the core's `project_names` says them.
@@ -97,7 +107,7 @@ extension Fixtures {
         _ key: SessionKey, _ projects: [String], _ title: String, _ status: MarkKind?,
         ago minutes: Int64, pinned: Bool = false, wakes: Int64? = nil
     ) -> ListRow {
-        row(key, projects, title, mark: status.map(mark), ago: minutes, pinned: pinned, wakes: wakes)
+        row(key, projects, title, mark: status.map { mark($0) }, ago: minutes, pinned: pinned, wakes: wakes)
     }
 
     static func row(

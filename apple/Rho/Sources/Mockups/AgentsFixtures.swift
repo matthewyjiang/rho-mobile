@@ -25,18 +25,18 @@ extension Fixtures {
     )
     private static let icons = row(
         SessionKey(machine: workstation, id: "w-icons"), ["rho-mobile"], "Redraw the tool icons",
-        mark: Mark(kind: .queued, progress: nil, word: "Queued · next up"), ago: 0
+        mark: Mark(kind: .queued, progress: nil, state: nil, check: nil, word: "Queued · next up", under: nil), ago: 0
     )
     private static let diff = row(
         SessionKey(machine: workstation, id: "w-diff"), ["rho-mobile"], "Show a step's diff", nil, ago: 50
     )
     private static let explorer = row(
         SessionKey(machine: workstation, id: "a-explore"), ["rho-mobile"], "Find how the desktop folds a turn",
-        mark: Mark(kind: .finished, progress: nil, word: "Done"), ago: 20
+        mark: Mark(kind: .finished, progress: nil, state: nil, check: nil, word: "Done", under: nil), ago: 20
     )
     private static let probe = row(
         SessionKey(machine: workstation, id: "a-probe"), ["rho-mobile"], "Find where a step's diff comes from",
-        mark: Mark(kind: .finished, progress: nil, word: "Done"), ago: 40
+        mark: Mark(kind: .finished, progress: nil, state: nil, check: nil, word: "Done", under: nil), ago: 40
     )
 
     /// The Ship lead's tree, as its Agents tab lists it.
@@ -46,16 +46,27 @@ extension Fixtures {
         agents.ask("Run `cargo test -p rho-mobile-core`?", by: focus)
         agents.end(.needsYou)
         agents.stream(
-            .orchestrator, mark(.needsYou),
+            .orchestrator,
+            mark(
+                .working,
+                progress: "2 of 4 merged",
+                check: .failing,
+                under: UnderMark(kind: .needsYou, word: "2 need you")
+            ),
             row(wireOrchestrator, ["rho-mobile"], "Wire the iPhone screens to the core", .working, ago: 1),
-            workers: [(approvals, mark(.needsYou)), (focus, mark(.needsYou)), (transcript, mark(.working))]
+            workers: [
+                (approvals, mark(.needsYou, progress: "#318", state: .open, check: .failing)),
+                (focus, mark(.needsYou)),
+                (transcript, mark(.working, progress: "#320", state: .open, check: .running)),
+            ]
         )
         agents.stream(
-            .orchestrator, mark(.working),
-            row(SessionKey(machine: workstation, id: "o-marks"), ["rho-mobile"], "Settle, snooze and pin from the phone", .working, ago: 0),
+            .orchestrator,
+            mark(.idle, under: UnderMark(kind: .working, word: "1 working")),
+            row(SessionKey(machine: workstation, id: "o-marks"), ["rho-mobile"], "Settle, snooze and pin from the phone", nil, ago: 0),
             workers: [
                 (row(SessionKey(machine: workstation, id: "w-shelves"), ["rho-mobile"], "Move sessions between shelves", .working, ago: 0), mark(.working)),
-                (row(SessionKey(machine: workstation, id: "w-swipe"), ["rho-mobile"], "Offer the moves on a swipe", nil, ago: 25), mark(.idle)),
+                (row(SessionKey(machine: workstation, id: "w-swipe"), ["rho-mobile"], "Offer the moves on a swipe", nil, ago: 25), mark(.ciPassed, progress: "#314")),
             ]
         )
         agents.stream(
@@ -107,7 +118,8 @@ extension Fixtures {
         ))
         agents.end(.inProgress)
         agents.agent(.delegated, row(
-            SessionKey(machine: workstation, id: "c-sort"), ["tally"], "Bisect the old sort", mark: Mark(kind: .finished, progress: nil, word: "Done"), ago: 12
+            SessionKey(machine: workstation, id: "c-sort"), ["tally"], "Bisect the old sort",
+            mark: Mark(kind: .finished, progress: nil, state: nil, check: nil, word: "Done", under: nil), ago: 12
         ))
         agents.end(.finished)
         return agents.listing()
