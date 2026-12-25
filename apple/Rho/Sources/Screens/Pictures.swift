@@ -464,9 +464,13 @@ private final class ThumbnailBox {
 /// Where a session's pictures come from: the store's `Pictures`, for the
 /// session the transcript shows. None outside a transcript, where text
 /// shows no pictures.
-struct PictureSource {
+struct PictureSource: Equatable {
     let pictures: Pictures
     let session: SessionKey
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.pictures === rhs.pictures && lhs.session == rhs.session
+    }
 
     func key(_ image: ImageRef) -> PictureKey { PictureKey(session: session, image: image) }
 }
