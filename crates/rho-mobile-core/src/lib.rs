@@ -48,7 +48,7 @@ pub use push::{PushEnvironment, PushRegistration};
 /// rho-ui-core's own, which the app sees as they are (`event.rs`,
 /// `session_list.rs`, `start.rs`, `surface.rs`, `timeline.rs`).
 pub use rho_ui_core::{
-    session_list::{shelf::Shelf, Check, StreamKind},
+    session_list::{Check, Part, StreamKind},
     surface::{Align, ButtonVariant, ChoiceStyle, ImageFit, ImageSize, Justify, MediaKind},
     BridgeRefusal, CertificateProblem, Checkout, ChildRole, ConnectionFailure, KeychainError, Kind,
     Lead, NoticeTone, Origin, OutputKind, RestartCost, RetryReason, RhoNotice, Runtime, Summary,

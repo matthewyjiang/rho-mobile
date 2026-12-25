@@ -424,7 +424,8 @@ impl Sessions {
         self.list.set_filter(filter);
         let named = self.workspaces.named();
         let watching = self.watching();
-        self.list.rebuild(now_unix(), &watching, named);
+        self.list
+            .rebuild(now_unix(), TurnInstant::now(), &watching, named);
         let prs = &self.pull_requests;
         let listing = listing(&self.list, named, prs);
         self.agents_shown.retain(|key, _| followed.contains(key));

@@ -22,10 +22,10 @@ use rho_mobile_core::{
     ClientEvent, Composing, ConnectionFailure, ConnectionState, DetachReason, Focus, HandoffMode,
     HandoffModel, HandoffRow, HandoffStage, Heard, ImageError, ImageRef, InboxActivity, InputForm,
     InputReply, Lead, ListFold, ListItem, ListState, ListToggle, Machine, MarkKind, NoticeLine,
-    NoticeTone, OptionKind, Origin, OutgoingAttachment, PromptKey, Resume, RhoNotice, RowSpan,
-    SearchLine, SectionHeader, SessionListing, SessionMove, SessionOrigin, SessionTimeline,
-    SessionWriter, Shelf, Snooze, StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind, Turn,
-    TurnState, UnderMark, Urgency, WorkStep,
+    NoticeTone, OptionKind, Origin, OutgoingAttachment, Part, PromptKey, Resume, RhoNotice,
+    RowSpan, SearchLine, SectionHeader, SessionListing, SessionMove, SessionOrigin,
+    SessionTimeline, SessionWriter, Snooze, StreamKind, TimelineRow, ToolBody, ToolFact, ToolKind,
+    Turn, TurnState, UnderMark, Urgency, WorkStep,
 };
 use rho_ui_core::{
     fake_bridge::FakeBridge,
@@ -471,7 +471,7 @@ fn connects_and_lists_sessions_as_the_desktop_does() {
             matches!(
                 header(&list, "shelf-settled"),
                 Some(SectionHeader::Shelf {
-                    shelf: Shelf::Settled,
+                    shelf: Part::Settled,
                     count: 1,
                     fold: ListFold::Closed,
                     ..
@@ -1185,6 +1185,7 @@ fn a_turn_under_way_at_the_attach_runs_from_its_start() {
         tui_job: TuiJob::Running,
         ..Script::default()
     });
+    machine.fake.ran_for(TUI_SESSION, Duration::from_secs(90));
     let client = Client::new();
     client
         .connect(&machine.machine(TOKEN))
@@ -3949,12 +3950,21 @@ fn a_followed_up_subagent_its_parent_follows_up_meanwhile_is_observed() {
             _ => None,
         })
         .await;
+        until_fact("the daemon saw the disconnect", || {
+            machine.fake.followers(&sub) == 0
+        })
+        .await;
+        machine.fake.unload(&SessionId::from(sub.as_str()));
         machine
             .fake
             .follow_up_subagent(&SessionId::from(sub.as_str()));
         client.resume_now();
         let (resume, _) = replaced(&client, &sub).await;
-        assert_eq!(resume, Resume::Tail, "observed from where it left off");
+        assert_eq!(
+            resume,
+            Resume::Rewind,
+            "observed from the unloaded session's replay"
+        );
         assert_eq!(
             (client.prompt("devbox", &sub, "move", Vec::new(), &PromptKey::new())).await,
             Err(ClientError::Busy {
@@ -4383,7 +4393,7 @@ fn folds_open_and_shelves_page_as_toggled() {
                 count: 7,
                 toggle:
                     toggle @ ListToggle::More {
-                        shelf: Shelf::Settled,
+                        shelf: Part::Settled,
                     },
             } => Some(toggle.clone()),
             _ => None,
@@ -4517,7 +4527,7 @@ fn a_refused_move_puts_the_session_back() {
         })
         .await;
         client.toggle(&ListToggle::Shelf {
-            shelf: Shelf::Settled,
+            shelf: Part::Settled,
         });
         listed(&client, "the shelf open", |list| settled(list) == 2).await;
 

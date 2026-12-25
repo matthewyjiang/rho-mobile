@@ -456,16 +456,17 @@ extension MarkKind {
     var symbol: String {
         switch self {
         case .needsYou: "exclamationmark.circle" // CircleAlert
-        case .cantRestore: "exclamationmark.triangle" // TriangleAlert
+        case .cantRestore, .conflicts: "exclamationmark.triangle" // TriangleAlert
         case .working, .ciRunning: "circle.dashed" // CircleDashed
         case .asking: "questionmark.bubble" // MessageCircleQuestionMark
         case .waiting, .queued: "hourglass" // Hourglass
         case .watching: "eye" // Eye
         case .done, .ciPassed: "checkmark.circle" // CircleCheck
+        case .ciUnknown: "questionmark.circle" // CircleQuestionMark
         case .finished: "checkmark" // Check
         case .failed, .ciFailing: "xmark.circle" // CircleX
         case .stopped: "circle.slash" // CircleSlash
-        case .merged: "arrow.triangle.merge" // GitMerge
+        case .merged, .ready: "arrow.triangle.merge" // GitMerge
         case .open, .draft, .closed: "arrow.triangle.pull" // GitPullRequest and its kin
         case .idle: "circle" // Circle
         }
@@ -473,12 +474,12 @@ extension MarkKind {
 
     var color: Color {
         switch self {
-        case .needsYou, .cantRestore: .rhoWarning
+        case .needsYou, .cantRestore, .conflicts: .rhoWarning
         case .working, .asking: .rhoBlue
-        case .done, .ciPassed, .open: .rhoSuccess
+        case .done, .ciPassed, .open, .ready: .rhoSuccess
         case .failed, .ciFailing, .closed: .rhoDanger
         case .merged: .rhoMerged
-        case .waiting, .queued, .watching, .finished, .stopped, .ciRunning, .draft, .idle: .secondary
+        case .waiting, .queued, .watching, .finished, .stopped, .ciRunning, .ciUnknown, .draft, .idle: .secondary
         }
     }
 }
@@ -492,12 +493,13 @@ extension StreamKind {
     }
 }
 
-extension Shelf {
-    /// The icon of the move that puts a session on it (rho-ui `sidebar.rs`
-    /// `ShelfAction::icon`).
+extension Part {
+    /// The icon of the shelf or move that puts a session on it (rho-ui
+    /// `sidebar.rs`).
     var symbol: String {
         switch self {
         case .active: "arrow.uturn.backward" // Undo2, Restore
+        case .working: "circle.dashed" // CircleDashed
         case .snoozed: "alarm" // AlarmClock
         case .settled: "checkmark" // Check, Settle
         }
