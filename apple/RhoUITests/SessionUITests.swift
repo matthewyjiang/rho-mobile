@@ -110,7 +110,9 @@ final class SessionUITests: XCTestCase {
         XCTAssertTrue(anchor.isHittable)
         let y = anchor.frame.minY
         fake.releaseHistory()
-        eventually("the retained answer stays in place") { anchor.isHittable && abs(anchor.frame.minY - y) <= 1 }
+        eventually("the retained answer stays in place") {
+            anchor.exists && !anchor.frame.isEmpty && anchor.isHittable && abs(anchor.frame.minY - y) <= 1
+        }
         XCTAssertFalse(question(0).exists)
         fake.deliver(session: "old", reply: "Delivered after paging.")
         for _ in 0 ..< 15 where !question(50).exists {
