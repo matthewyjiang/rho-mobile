@@ -62,12 +62,15 @@ final class MockupScreenTests: XCTestCase {
         defer { host.tearDown() }
 
         for mockup in Mockup.all {
-            let bounds = host.layout(MockupHost(mockup: mockup))
-            XCTAssertEqual(
-                bounds.size,
-                host.size,
-                "mockup \(mockup.id) did not lay out to the window size"
-            )
+            autoreleasepool {
+                let bounds = host.layout(MockupHost(mockup: mockup))
+                XCTAssertEqual(
+                    bounds.size,
+                    host.size,
+                    "mockup \(mockup.id) did not lay out to the window size"
+                )
+                host.clear()
+            }
         }
     }
 
@@ -80,11 +83,14 @@ final class MockupScreenTests: XCTestCase {
                 XCTFail("missing mockup \(id)")
                 continue
             }
-            let image = host.render(MockupHost(mockup: mockup))
-            XCTAssertTrue(
-                image.hasVisibleVariation,
-                "mockup \(id) rendered a uniform/blank screen in light mode"
-            )
+            autoreleasepool {
+                let image = host.render(MockupHost(mockup: mockup))
+                XCTAssertTrue(
+                    image.hasVisibleVariation,
+                    "mockup \(id) rendered a uniform/blank screen in light mode"
+                )
+                host.clear()
+            }
         }
     }
 
@@ -97,15 +103,18 @@ final class MockupScreenTests: XCTestCase {
                 XCTFail("missing mockup \(id)")
                 continue
             }
-            let image = host.render(
-                MockupHost(mockup: mockup),
-                style: .dark,
-                contentSize: .accessibilityExtraLarge
-            )
-            XCTAssertTrue(
-                image.hasVisibleVariation,
-                "mockup \(id) rendered blank in dark mode at accessibility text size"
-            )
+            autoreleasepool {
+                let image = host.render(
+                    MockupHost(mockup: mockup),
+                    style: .dark,
+                    contentSize: .accessibilityExtraLarge
+                )
+                XCTAssertTrue(
+                    image.hasVisibleVariation,
+                    "mockup \(id) rendered blank in dark mode at accessibility text size"
+                )
+                host.clear()
+            }
         }
     }
 }
@@ -113,9 +122,12 @@ final class MockupScreenTests: XCTestCase {
 @MainActor
 final class ScreenTestWindow {
     private let window: UIWindow
+    private let host: UIHostingController<AnyView>
+    private var generation = 0
     let size = CGSize(width: 393, height: 852)
 
     init() {
+        host = UIHostingController(rootView: AnyView(EmptyView()))
         if let scene = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
             .first
@@ -125,6 +137,7 @@ final class ScreenTestWindow {
             window = UIWindow(frame: CGRect(origin: .zero, size: size))
         }
         window.frame = CGRect(origin: .zero, size: size)
+        window.rootViewController = host
         window.makeKeyAndVisible()
     }
 
@@ -134,15 +147,15 @@ final class ScreenTestWindow {
         style: UIUserInterfaceStyle = .light,
         contentSize: UIContentSizeCategory = .large
     ) -> CGRect {
-        let controller = UIHostingController(rootView: view)
-        controller.overrideUserInterfaceStyle = style
-        controller.traitOverrides.preferredContentSizeCategory = contentSize
+        generation += 1
+        host.overrideUserInterfaceStyle = style
+        host.traitOverrides.preferredContentSizeCategory = contentSize
         window.overrideUserInterfaceStyle = style
-        window.rootViewController = controller
+        host.rootView = AnyView(view.id(generation))
         window.layoutIfNeeded()
-        controller.view.frame = window.bounds
-        controller.view.layoutIfNeeded()
-        return controller.view.bounds
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        return host.view.bounds
     }
 
     func render<Content: View>(
@@ -162,9 +175,18 @@ final class ScreenTestWindow {
         }
     }
 
+    func clear() {
+        host.dismiss(animated: false)
+        host.rootView = AnyView(EmptyView())
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date())
+    }
+
     func tearDown() {
-        window.isHidden = true
+        clear()
         window.rootViewController = nil
+        window.isHidden = true
+        window.windowScene = nil
     }
 }
 

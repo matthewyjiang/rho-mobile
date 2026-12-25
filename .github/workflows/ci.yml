@@ -251,13 +251,16 @@ jobs:
         run: xcrun simctl bootstatus "$SIMULATOR" -b
       - name: XCTest and screen tests in the Simulator
         id: tests
+        timeout-minutes: 20
         run: |
           xcodebuild test-without-building -project apple/Rho.xcodeproj -scheme Rho \
             -destination "platform=iOS Simulator,id=$SIMULATOR" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -resultBundlePath "$RUNNER_TEMP/Rho.xcresult" \
-            -test-timeouts-enabled YES | xcbeautify
-          exit "${PIPESTATUS[0]}"
+            -test-timeouts-enabled YES
+      - name: Shut down the Simulator
+        if: always() && env.SIMULATOR != ''
+        run: xcrun simctl shutdown "$SIMULATOR" || true
       - uses: actions/cache/save@v5
         if: steps.package.outputs.key != '' && steps.restore.outputs.cache-hit != 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
         with:
