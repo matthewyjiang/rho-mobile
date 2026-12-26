@@ -15,7 +15,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex, MutexGuard, Weak,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use rho_ui_core::{
@@ -740,6 +740,11 @@ impl Client {
         let prompt = prompt_for(text, attachments)?;
         let key = key.0.clone();
         let followed = link.state().writable(session)?;
+        let sent_after = link
+            .state()
+            .sessions
+            .get(session)
+            .and_then(|open| open.session.ended_turn().cloned());
         let _joined = link.join(&self.inner, session, followed)?;
         let turn = link
             .send_with_retry(machine, session, followed, |daemon| {
@@ -761,7 +766,9 @@ impl Client {
             SendOutcome::Sent(turn) => turn,
             SendOutcome::Refused(error) => return Err(error),
         };
-        link.change_open(&self.inner, session, |open| open.session.turn_began(&turn));
+        link.change_open(&self.inner, session, |open| {
+            open.session.turn_began(&turn, sent_after.as_ref());
+        });
         // A session's first prompt saves it, and a turn that starts and
         // ends between two job reads changes no work under way: listed
         // again, as rho-ui's desktop lists once a prompt was taken.
@@ -3042,7 +3049,7 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
     let changed = open.transcript.sync(&mut open.session, now);
     open.waiting_since = match (open.session.waits_on_person(), open.waiting_since) {
         (false, _) => None,
-        (true, since) => Some(since.unwrap_or_else(|| now.monotonic())),
+        (true, since) => Some(since.unwrap_or(now)),
     };
     let state = open.transcript.state(&open.session);
     if let Some(resume) = open.resume.take() {
@@ -3170,7 +3177,7 @@ struct Open {
     shown_state: Option<TurnState>,
     shown_inputs: BTreeSet<u64>,
     /// Since when it has waited on a person, while it does.
-    waiting_since: Option<Instant>,
+    waiting_since: Option<TurnInstant>,
     /// What its row was last told of it ([`Machines::feed`]): `Some` just
     /// while the session list holds it, from this connection; none until
     /// its replay caught up, before it is listed, and once its connection
@@ -3251,11 +3258,11 @@ impl Open {
         let session = &self.session;
         let activity = match (self.waiting_since, self.transcript.running_since()) {
             _ if matches!(session.state(), RunState::NotRestored(_)) => Activity::Lost,
-            (Some(since), _) => Activity::Waiting(since),
+            (Some(since), _) => Activity::Waiting(Some(since)),
             (None, _) if !session.inputs().is_empty() => Activity::Asking,
             // The daemon's jobs say where it waits.
             (None, Some(_)) if session.delay() == Some(Delay::Queued) => Activity::Queued(None),
-            (None, Some(since)) => Activity::Working(since.monotonic()),
+            (None, Some(since)) => Activity::Working(Some(since)),
             (None, None) if session.waits_on_background() => Activity::Background,
             (None, None) => Activity::Idle,
         };

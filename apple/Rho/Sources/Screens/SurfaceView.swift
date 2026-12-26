@@ -148,6 +148,8 @@ struct SurfaceNodeView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        case let .collapsible(title, icon, open, actions, content):
+            SurfaceCollapsible(title: title, icon: icon, initialOpen: open, actions: actions, content: content, form: form)
         case let .modal(label, name, content):
             SurfaceModal(label: label, name: name, content: content, form: form, stretches: stretches)
         case let .button(button):
@@ -265,6 +267,65 @@ private struct SurfaceButtonView: View {
         case .default: plain.buttonStyle(.bordered)
         case .borderless: plain.buttonStyle(.borderless).frame(minHeight: Control.hitArea.points)
         }
+    }
+}
+
+/// A collapsible section with a toggleable header, optional always-visible
+/// actions beside the title, and content revealed when open.
+private struct SurfaceCollapsible: View {
+    let title: String
+    let icon: String?
+    let actions: [SurfaceNode]
+    let content: SurfaceNode?
+    let form: SurfaceForm
+    @State private var open: Bool
+    @ScaledLayout private var layout
+
+    init(
+        title: String,
+        icon: String?,
+        initialOpen: Bool,
+        actions: [SurfaceNode],
+        content: SurfaceNode?,
+        form: SurfaceForm
+    ) {
+        self.title = title
+        self.icon = icon
+        self.actions = actions
+        self.content = content
+        self.form = form
+        _open = State(initialValue: initialOpen)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: layout[Space.sibling]) {
+            HStack(spacing: layout[Space.compact]) {
+                Button {
+                    withAnimation(.snappy) { open.toggle() }
+                } label: {
+                    HStack(spacing: layout[Space.compact]) {
+                        Chevron(open: open)
+                        if let icon {
+                            SurfaceIcon(name: icon)
+                        }
+                        Markdown(text: title)
+                            .fontWeight(.semibold)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .contentShape(.rect)
+                    .frame(minHeight: Control.hitArea.points)
+                }
+                .buttonStyle(.plain)
+                .disabled(content == nil)
+                ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
+                    SurfaceNodeView(node: action, form: form)
+                }
+            }
+            if open, let content {
+                SurfaceNodeView(node: content, form: form, stretches: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

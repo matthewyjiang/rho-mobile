@@ -6,11 +6,11 @@ use std::collections::HashMap;
 
 use rho_ui_core::{
     session_list::{
-        shelf::{self, Shelf},
-        AskLine, Fold, Item, LeadsLine, Named, Origin, Phase, PrState, Progress, Rollup, Row,
-        SessionList, Status, Stream, StreamKind, SHELF_PAGE,
+        shelf, AskLine, Check, Counts, Fold, Item, Named, Note, Origin, Part, PrState, Progress,
+        Rollup, Row, Says, Section, SectionLine, SessionList, Status, Stream, StreamKind,
+        SHELF_PAGE,
     },
-    Kind, RunEnd, SessionKey, SessionPullRequests,
+    Kind, PullRequestState, PullRequestSummary, RunEnd, SessionKey, SessionPullRequests,
 };
 
 use super::moves::{self, SessionMove};
@@ -61,8 +61,8 @@ pub enum SectionHeader {
     /// A shelf's header: it opens and folds the shelf.
     Shelf {
         /// Which.
-        shelf: Shelf,
-        /// What it says, as rho-ui-core's `Shelf::label` words it.
+        shelf: Part,
+        /// What it says, as rho-ui-core's `Part::label` words it.
         label: String,
         /// The families on it the search and the filter show.
         count: u32,
@@ -192,7 +192,26 @@ pub struct Mark {
     /// shows it: "2 of 4 merged", "#320"; `None` for a session's own
     /// status, and for a workstream whose pull requests weren't read yet.
     pub progress: Option<String>,
-    /// As rho-ui says it: "Needs you", "Queued · 2 ahead", "Failed".
+    /// The state of the one pull request `progress` names, unless `word`
+    /// already says how it stands.
+    pub state: Option<MarkKind>,
+    /// How the checks of the pull requests `progress` counts stand, unless
+    /// `word` already says that.
+    pub check: Option<Check>,
+    /// As rho-ui says it: "Needs you", "Queued · 2 ahead", "Failed"; empty
+    /// when nothing of its own session says anything.
+    pub word: String,
+    /// What presses most among the sessions under this row, as rho-ui's
+    /// rollup line shows it: "1 needs you", "2 working"; `None` when none.
+    pub under: Option<UnderMark>,
+}
+
+/// What a row says of the sessions under its own, in an Agents tab.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct UnderMark {
+    /// Which, for its icon and color.
+    pub kind: MarkKind,
+    /// What presses most: "1 needs you", "2 failed", "1 done", "2 working".
     pub word: String,
 }
 
@@ -230,6 +249,12 @@ pub enum MarkKind {
     CiRunning,
     /// Open pull requests' checks pass.
     CiPassed,
+    /// Open pull requests' checks could not be read.
+    CiUnknown,
+    /// A pull request has merge conflicts.
+    Conflicts,
+    /// A pull request is ready to merge.
+    Ready,
     /// A worker's pull request is a draft.
     Draft,
     /// A worker's pull request closed unmerged.
@@ -312,20 +337,22 @@ pub enum ListToggle {
     /// A shelf, by its header.
     Shelf {
         /// Which.
-        shelf: Shelf,
+        shelf: Part,
     },
     /// A shelf's next page.
     More {
         /// Which.
-        shelf: Shelf,
+        shelf: Part,
     },
 }
 
 /// rho-ui-core's, which the app sees as it is.
 #[uniffi::remote(Enum)]
-pub enum Shelf {
+pub enum Part {
     /// The active list, which shows each session in full.
     Active,
+    /// At work without the user, or so when its machine's daemon went away.
+    Working,
     /// Snoozed until a time.
     Snoozed,
     /// Settled, by the person's mark or a long quiet.
@@ -340,6 +367,19 @@ pub enum StreamKind {
     Orchestrator,
     /// A worker the lead started itself, for one pull request.
     Worker,
+}
+
+/// rho-ui-core's, which the app sees as it is.
+#[uniffi::remote(Enum)]
+pub enum Check {
+    /// One failed.
+    Failing,
+    /// Some still run.
+    Running,
+    /// All passed.
+    Passed,
+    /// The forge couldn't tell, or a value a newer rho sends.
+    Unknown,
 }
 
 /// `list`'s sections and rows as the app takes them.
@@ -379,19 +419,17 @@ fn sections(
     let mut sections: Vec<ListSection> = Vec::new();
     for &item in list.items() {
         let header = match item {
-            Item::Leads(line) => Some(("leads".to_owned(), leads_header(line))),
-            Item::Sessions => Some(("sessions".to_owned(), SectionHeader::Sessions)),
+            Item::Section(line) if line.section == Section::Leads => {
+                Some(("leads".to_owned(), leads_header(line)))
+            }
+            Item::Section(_) => Some(("sessions".to_owned(), SectionHeader::Sessions)),
             Item::Header(shelf) => Some((
                 format!("shelf-{}", shelf.label().to_lowercase()),
                 SectionHeader::Shelf {
                     shelf,
                     label: shelf.label().to_owned(),
                     count: count(list.count(shelf)),
-                    fold: if list.is_open(shelf) {
-                        ListFold::Open
-                    } else {
-                        ListFold::Closed
-                    },
+                    fold: list_fold(list.shelf_fold(shelf)),
                     toggle: ListToggle::Shelf { shelf },
                 },
             )),
@@ -414,7 +452,7 @@ fn sections(
     sections
 }
 
-fn leads_header(line: LeadsLine) -> SectionHeader {
+fn leads_header(line: SectionLine) -> SectionHeader {
     SectionHeader::Leads {
         count: count(line.count),
         waiting: count(line.waiting),
@@ -480,9 +518,7 @@ fn line(
     let at = |ix| index.get(&list.row_at(ix).id).copied();
     let key = |ix| line_key(list.row_at(ix));
     let (id, item) = match item {
-        Item::Draft(_) | Item::Gap | Item::Leads(_) | Item::Sessions | Item::Header(_) => {
-            return None
-        }
+        Item::Draft(_) | Item::Gap | Item::Section(_) | Item::Header(_) => return None,
         Item::Lead(ix) => {
             let summary = list.linked_lead_summary(ix, |id| pull_requests.get(id));
             let activity = InboxActivity {
@@ -512,6 +548,7 @@ fn line(
                 waiting: count(counts.waiting),
                 only_request: list
                     .only_request(&row.id)
+                    .as_ref()
                     .and_then(|id| index.get(id).copied()),
                 working: count(counts.working),
                 done: count(counts.done),
@@ -548,16 +585,19 @@ fn status_mark(status: Status) -> Mark {
         Status::Background => MarkKind::Waiting,
         Status::Watching => MarkKind::Watching,
         Status::Done => MarkKind::Done,
+        Status::Failed | Status::Ended(RunEnd::Failed) => MarkKind::Failed,
         Status::CantRestore => MarkKind::CantRestore,
         Status::Queued(_) => MarkKind::Queued,
         Status::Ended(RunEnd::Done) => MarkKind::Finished,
-        Status::Ended(RunEnd::Failed) => MarkKind::Failed,
         Status::Ended(RunEnd::Stopped) => MarkKind::Stopped,
     };
     Mark {
         kind,
         progress: None,
+        state: None,
+        check: None,
         word: status.word().to_string(),
+        under: None,
     }
 }
 
@@ -609,55 +649,113 @@ pub(super) fn stream_mark(
 
 /// What `rollup` comes to on a row, as rho-ui's line reads it.
 pub(super) fn rollup_mark(rollup: Rollup) -> Mark {
-    let mut mark = phase_mark(rollup.phase);
+    let mut mark = match rollup.says {
+        Some(Says::Status(status)) => status_mark(status),
+        Some(Says::Note(note)) => note_mark(note),
+        Some(Says::State(state)) => state_mark(state),
+        None => Mark {
+            kind: MarkKind::Idle,
+            progress: None,
+            state: None,
+            check: None,
+            word: String::new(),
+            under: None,
+        },
+    };
     mark.progress = rollup.progress.map(Progress::label);
+    mark.state = rollup.state.and_then(pr_state_kind);
+    mark.check = rollup.check;
+    mark.under = rollup.under.and_then(under_mark);
     mark
 }
 
-/// What a rollup reads of session `key`'s pull request in `pull_requests`:
+fn pr_state_kind(state: PullRequestState) -> Option<MarkKind> {
+    match state {
+        PullRequestState::Open => Some(MarkKind::Open),
+        PullRequestState::Draft => Some(MarkKind::Draft),
+        PullRequestState::Merged => Some(MarkKind::Merged),
+        PullRequestState::Closed => Some(MarkKind::Closed),
+        _ => None,
+    }
+}
+
+fn under_mark(counts: Counts) -> Option<UnderMark> {
+    let (count, kind, one, many) = [
+        (counts.waiting, MarkKind::NeedsYou, "needs you", "need you"),
+        (counts.failed, MarkKind::Failed, "failed", "failed"),
+        (counts.done, MarkKind::Done, "done", "done"),
+        (counts.working, MarkKind::Working, "working", "working"),
+    ]
+    .into_iter()
+    .find(|&(count, ..)| count > 0)?;
+    let word = if count == 1 { one } else { many };
+    Some(UnderMark {
+        kind,
+        word: format!("{count} {word}"),
+    })
+}
+
+/// The summary of session `key`'s pull request in `pull_requests`:
 /// its branch's, else the last linked one read, as rho-ui's sidebar marks
 /// it.
 // rho-ui-core: which pull request marks a session is rho-ui's
 // (`pull_requests.rs`, `PullRequests::mark`), restated here.
-pub(super) fn pr_state(
-    pull_requests: &HashMap<SessionKey, SessionPullRequests>,
+pub(super) fn pr_summary<'a>(
+    pull_requests: &'a HashMap<SessionKey, SessionPullRequests>,
     key: &SessionKey,
-) -> Option<PrState> {
+) -> Option<&'a PullRequestSummary> {
     let set = pull_requests.get(key)?;
-    let pr = set.branch_pull_request().or_else(|| {
+    set.branch_pull_request().or_else(|| {
         set.linked
             .iter()
             .rev()
             .find_map(|linked| linked.summary.as_ref())
-    })?;
-    Some(PrState {
-        number: pr.id.number,
-        state: pr.state,
-        checks: pr.rollup,
     })
 }
 
-pub(super) fn phase_mark(phase: Phase) -> Mark {
-    let kind = match phase {
-        Phase::NeedsYou => MarkKind::NeedsYou,
-        Phase::CantRestore => MarkKind::CantRestore,
-        Phase::Done => MarkKind::Done,
-        Phase::Merged => MarkKind::Merged,
-        Phase::Working => MarkKind::Working,
-        Phase::Asking => MarkKind::Asking,
-        Phase::Queued(_) => MarkKind::Queued,
-        Phase::CiFailing => MarkKind::CiFailing,
-        Phase::CiRunning => MarkKind::CiRunning,
-        Phase::CiPassed => MarkKind::CiPassed,
-        Phase::Draft => MarkKind::Draft,
-        Phase::Closed => MarkKind::Closed,
-        Phase::Open => MarkKind::Open,
-        Phase::Idle => MarkKind::Idle,
+/// What a rollup reads of session `key`'s pull request in `pull_requests`.
+pub(super) fn pr_state(
+    pull_requests: &HashMap<SessionKey, SessionPullRequests>,
+    key: &SessionKey,
+) -> Option<PrState> {
+    let pr = pr_summary(pull_requests, key)?;
+    Some(PrState::of(pr.id.number, Some(pr)))
+}
+
+fn note_mark(note: Note) -> Mark {
+    let (kind, word) = match note {
+        Note::Checks(Check::Failing) => (MarkKind::CiFailing, "CI failing"),
+        Note::Checks(Check::Running) => (MarkKind::CiRunning, "CI running"),
+        Note::Checks(Check::Passed) => (MarkKind::CiPassed, "CI passed"),
+        Note::Checks(Check::Unknown) => (MarkKind::CiUnknown, "CI unknown"),
+        Note::Conflicts => (MarkKind::Conflicts, "Conflicts"),
+        Note::Ready => (MarkKind::Ready, "Ready to merge"),
     };
     Mark {
         kind,
         progress: None,
-        word: phase.word(),
+        state: None,
+        check: None,
+        word: word.to_owned(),
+        under: None,
+    }
+}
+
+fn state_mark(state: PullRequestState) -> Mark {
+    let (kind, word) = match state {
+        PullRequestState::Draft => (MarkKind::Draft, "Draft"),
+        PullRequestState::Merged => (MarkKind::Merged, "Merged"),
+        PullRequestState::Closed => (MarkKind::Closed, "Closed"),
+        PullRequestState::Open => (MarkKind::Open, "Open"),
+        _ => (MarkKind::Idle, "Unknown"),
+    };
+    Mark {
+        kind,
+        progress: None,
+        state: None,
+        check: None,
+        word: word.to_owned(),
+        under: None,
     }
 }
 
@@ -681,7 +779,12 @@ pub(super) fn count(n: usize) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::project_names;
+    use rho_ui_core::{
+        session_list::{Check, Counts, Note, Progress, Rollup, Says, Status},
+        PullRequestState,
+    };
+
+    use super::{project_names, rollup_mark, Mark, MarkKind, UnderMark};
 
     /// A session's projects read as rho-ui's sidebar reads them: two by
     /// name, more counted, rather than a list cut off mid-word.
@@ -696,6 +799,126 @@ mod tests {
         assert_eq!(
             named(&["rho-mobile", "rho-ui", "rho"]),
             "rho-mobile + 2 more"
+        );
+    }
+
+    #[test]
+    fn rollup_mark_maps_says_state_check_and_under() {
+        let working = rollup_mark(Rollup {
+            progress: Some(Progress::Pr(320)),
+            state: Some(PullRequestState::Open),
+            check: Some(Check::Running),
+            says: Some(Says::Status(Status::Working(None))),
+            under: None,
+        });
+        assert_eq!(
+            working,
+            Mark {
+                kind: MarkKind::Working,
+                progress: Some("#320".to_owned()),
+                state: Some(MarkKind::Open),
+                check: Some(Check::Running),
+                word: "Working".to_owned(),
+                under: None,
+            }
+        );
+
+        let pr_note = rollup_mark(Rollup {
+            progress: Some(Progress::Pr(320)),
+            state: None,
+            check: None,
+            says: Some(Says::Note(Note::Checks(Check::Failing))),
+            under: None,
+        });
+        assert_eq!(
+            pr_note,
+            Mark {
+                kind: MarkKind::CiFailing,
+                progress: Some("#320".to_owned()),
+                state: None,
+                check: None,
+                word: "CI failing".to_owned(),
+                under: None,
+            }
+        );
+
+        let orchestrator = rollup_mark(Rollup {
+            progress: Some(Progress::Merged { merged: 2, of: 4 }),
+            state: None,
+            check: Some(Check::Failing),
+            says: None,
+            under: Some(Counts {
+                agents: 3,
+                waiting: 2,
+                failed: 1,
+                done: 1,
+                working: 1,
+            }),
+        });
+        assert_eq!(
+            orchestrator,
+            Mark {
+                kind: MarkKind::Idle,
+                progress: Some("2 of 4 merged".to_owned()),
+                state: None,
+                check: Some(Check::Failing),
+                word: String::new(),
+                under: Some(UnderMark {
+                    kind: MarkKind::NeedsYou,
+                    word: "2 need you".to_owned(),
+                }),
+            }
+        );
+    }
+
+    #[test]
+    fn rollup_mark_maps_notes_states_and_failed_status() {
+        let conflicts = rollup_mark(Rollup {
+            progress: Some(Progress::Pr(321)),
+            state: None,
+            check: None,
+            says: Some(Says::Note(Note::Conflicts)),
+            under: None,
+        });
+        assert_eq!(
+            (conflicts.kind, conflicts.word.as_str()),
+            (MarkKind::Conflicts, "Conflicts")
+        );
+
+        let ready = rollup_mark(Rollup {
+            progress: Some(Progress::Pr(322)),
+            state: None,
+            check: None,
+            says: Some(Says::Note(Note::Ready)),
+            under: None,
+        });
+        assert_eq!(
+            (ready.kind, ready.word.as_str()),
+            (MarkKind::Ready, "Ready to merge")
+        );
+
+        let draft = rollup_mark(Rollup {
+            progress: Some(Progress::Pr(323)),
+            state: None,
+            check: None,
+            says: Some(Says::State(PullRequestState::Draft)),
+            under: None,
+        });
+        assert_eq!(
+            (draft.kind, draft.word.as_str()),
+            (MarkKind::Draft, "Draft")
+        );
+
+        let failed = rollup_mark(Rollup {
+            progress: None,
+            state: None,
+            check: None,
+            says: Some(Says::Status(Status::Failed)),
+            under: None,
+        });
+        assert_eq!(
+            (failed.kind, failed.word.as_str()),
+            (MarkKind::Failed, "Failed")
         );
     }
 }

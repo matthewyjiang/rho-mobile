@@ -17,7 +17,7 @@ use std::{
 use rho_ui_core::{
     presentation, summary, worst_ending, Entry, Lead, Notice, NoticeTone, NotificationSubject,
     Origin, OutputKind, RetryReason, RhoNotice, Row, SessionId, Step, Summary,
-    ToolBody as CardBody, ToolCall, ToolContent, ToolFact, ToolKind, ToolStatus, Urgency,
+    ToolBody as CardBody, ToolCall, ToolFact, ToolKind, ToolStatus, Urgency,
 };
 
 use crate::{
@@ -932,15 +932,10 @@ impl ToolStep {
                 .card()
                 .map_or_else(Vec::new, |card| card.facts().to_vec()),
             body,
-            diffs: tool
-                .content()
-                .iter()
-                .filter_map(|content| match content {
-                    ToolContent::Diff { path, patch } => Some(FileDiff {
-                        path: path.display().to_string(),
-                        patch: patch.clone(),
-                    }),
-                    _ => None,
+            diffs: presentation::shown_patches(tool)
+                .map(|(path, patch)| FileDiff {
+                    path: path.display().to_string(),
+                    patch: patch.to_owned(),
                 })
                 .collect(),
             deferred: presentation::shown_deferred(tool)
@@ -972,7 +967,7 @@ impl ToolBody {
 
     fn of(body: &CardBody) -> Self {
         match body {
-            CardBody::None => Self::None,
+            CardBody::None | CardBody::Diff(_) => Self::None,
             CardBody::Text(text) => Self::Text { text: text.clone() },
             CardBody::Markdown(text) => Self::Markdown { text: text.clone() },
             CardBody::Code { language, text } => Self::Code {

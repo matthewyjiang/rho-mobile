@@ -697,7 +697,7 @@ fn a_refused_registration_says_why_without_the_secrets() {
     };
     assert_eq!(
         refused(old, TOKEN, KEY),
-        "this machine's rho is too old to send push notifications"
+        "its Rho is too old to send push notifications"
     );
 
     let client = Client::new();

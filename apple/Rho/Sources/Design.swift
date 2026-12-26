@@ -132,6 +132,8 @@ enum Row {
     /// Between a compact glyph and the text group it belongs to: wider
     /// than a sibling because the glyph's own shape carries little ink.
     static let glyphText = LayoutLength(10)
+    /// The check dot beside a pull request's progress, rho-ui's 0.375 rem.
+    static let checkDot = LayoutLength(6)
 }
 
 /// The lines and strokes that divide or outline. Fixed because they are

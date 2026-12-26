@@ -331,9 +331,11 @@ impl Transcript {
             (RunState::NeedsAction, Some(turn)) => TurnState::NeedsYou { turn },
             (RunState::Idle | RunState::Running | RunState::NeedsAction, _) => TurnState::Idle,
             (RunState::Cancelled, _) => TurnState::Cancelled,
-            (RunState::Failed(message), _) => TurnState::Failed {
-                message: message.clone(),
-            },
+            (RunState::Failed(message) | RunState::Unauthenticated(message), _) => {
+                TurnState::Failed {
+                    message: message.clone(),
+                }
+            }
             (RunState::NotRestored(message), _) => TurnState::NotRestored {
                 message: message.clone(),
             },
