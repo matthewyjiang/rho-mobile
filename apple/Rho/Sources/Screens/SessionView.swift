@@ -39,12 +39,18 @@ struct SessionView: View {
     @State private var folds: Folds
     @State private var position: ScrollPosition
     @State private var scrolling = false
-    @State private var pulledEarlier = false
-    @State private var scrollY: CGFloat = 0
-    @State private var markerY: CGFloat = 0
     @State private var reading: Reading?
     @State private var restoring: Reading?
-    @State private var hasScrolled = false
+    /// Non-rendering scroll bookkeeping kept off `@State` so geometry updates
+    /// during scrolling and streaming don't re-evaluate `SessionView.body`.
+    @State private var scrollState = ScrollState()
+
+    private final class ScrollState {
+        var pulledEarlier = false
+        var scrollY: CGFloat = 0
+        var markerY: CGFloat = 0
+        var hasScrolled = false
+    }
 
     private struct Reading {
         let key: UInt64
@@ -101,9 +107,6 @@ struct SessionView: View {
     var body: some View {
         let title = row?.title ?? "Untitled"
         ScrollView {
-            // Not lazy: a lazy stack guesses the heights of rows it hasn't
-            // built, so it opened short of the bottom at large text sizes.
-            // A lazy stack for long sessions is a follow-up, unmeasured yet.
             VStack(alignment: .leading, spacing: layout[Space.group]) {
                 if let timeline {
                     if timeline.earlier != nil { historyButton }
@@ -115,9 +118,9 @@ struct SessionView: View {
                             retained: restoring?.entry, restoration: restoring?.key, measure: measure
                         )
                     )
-                    .environment(\.pictureSource, PictureSource(pictures: store.pictures, session: key))
                 }
             }
+            .environment(\.pictureSource, PictureSource(pictures: store.pictures, session: key))
             .coordinateSpace(name: "transcript")
             .padding(.horizontal)
             .padding(.vertical, layout[Space.paneInset])
@@ -136,9 +139,9 @@ struct SessionView: View {
         .onScrollPhaseChange { _, new, context in
             if new == .interacting {
                 scrolling = true
-                hasScrolled = true
+                scrollState.hasScrolled = true
                 restoring = nil
-                pulledEarlier = false
+                scrollState.pulledEarlier = false
             } else if new == .idle, scrolling {
                 let geometry = context.geometry
                 atBottom = showsBottom(geometry)
@@ -146,19 +149,19 @@ struct SessionView: View {
                 let y = geometry.contentOffset.y + geometry.contentInsets.top
                 if case let .joined(page) = store.history[key], reading?.key == page {
                     finishPage(page, offset: max(0, y))
-                } else if y <= Control.hitArea.points, pulledEarlier, store.history[key] != .failed {
+                } else if y <= Control.hitArea.points, scrollState.pulledEarlier, store.history[key] != .failed {
                     requestHistory()
                 }
             }
         }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
-            if scrolling, y < scrollY { pulledEarlier = true }
-            scrollY = max(0, y)
+            if scrolling, y < scrollState.scrollY { scrollState.pulledEarlier = true }
+            scrollState.scrollY = max(0, y)
         }
         .onChange(of: store.history[key]) { _, phase in
             switch phase {
             case let .joined(page):
-                if !scrolling { finishPage(page, offset: scrollY) }
+                if !scrolling { finishPage(page, offset: scrollState.scrollY) }
             case .rewind:
                 folds = Folds()
                 reading = nil
@@ -172,7 +175,7 @@ struct SessionView: View {
         .onScrollGeometryChange(for: Bool.self) { showsBottom($0) } action: { _, visible in
             bottomVisible = visible
             // A finished turn folds automatically and can reveal the end again.
-            if visible, !scrolling, reading == nil, opensAtBottom || hasScrolled {
+            if visible, !scrolling, reading == nil, opensAtBottom || scrollState.hasScrolled {
                 if restoring == nil || restoring?.turnEnded == true {
                     restoring = nil
                     atBottom = true
@@ -191,10 +194,15 @@ struct SessionView: View {
         .onScrollGeometryChange(for: CGFloat.self, of: \.contentInsets.bottom) { old, new in
             if new > old { followBottom() }
         }
+        // Images, Markdown, lazy rows, and growing/folding rows can still
+        // change height after the first paint. Follow only while the reader
+        // is at the bottom, and not while a history page is holding its place.
+        .onScrollGeometryChange(for: CGFloat.self, of: \.contentSize.height) { old, new in
+            if new != old { followBottom() }
+        }
         // Streamed rows, and the whole timeline after a reattach, follow
-        // the bottom while it shows: rows added, or the last one growing.
+        // the bottom while it shows.
         .onChange(of: timeline?.rows.count) { followBottom() }
-        .onChange(of: timeline?.rows.last) { followBottom() }
         .scrollDismissesKeyboard(.interactively)
         // Interactive dismissal can put the keyboard away without clearing
         // the focus. Keep the focus with the drag that did it.
@@ -487,7 +495,7 @@ struct SessionView: View {
               let timeline, let page = timeline.earlier else { return }
         restoring = nil
         if let entry = marker(in: timeline), let first = timeline.rows.first {
-            reading = Reading(key: page, entry: entry, y: markerY, first: first.entry)
+            reading = Reading(key: page, entry: entry, y: scrollState.markerY, first: first.entry)
         }
         atBottom = false
         store.loadEarlier(key)
@@ -498,7 +506,7 @@ struct SessionView: View {
     private func measure(_ y: CGFloat, page: UInt64?, restoration: UInt64?) {
         guard page == timeline?.earlier else { return }
         guard let restoration else {
-            markerY = y
+            scrollState.markerY = y
             if reading?.key == page, let timeline, let entry = marker(in: timeline) {
                 reading?.entry = entry
                 reading?.y = y
