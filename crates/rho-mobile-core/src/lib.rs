@@ -14,6 +14,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 #[cfg(target_os = "android")]
 mod android;
+mod bot;
 mod client;
 mod devices;
 mod event;
@@ -21,6 +22,7 @@ mod handoff;
 mod image;
 mod join;
 mod link;
+mod mascot;
 mod outgoing;
 mod pairing;
 mod push;
@@ -34,12 +36,18 @@ mod timeline;
 mod transcript;
 mod words;
 
+pub use bot::{
+    BotAccountSummary, BotChannelEdit, BotChannelSummary, BotConnectionState, BotDiscordSummary,
+    BotFace, BotFolderSummary, BotLevel, BotListing, BotPartKind, BotRemovalSummary, BotSummary,
+    BotVisibleChannelSummary, MachineBotEntry,
+};
 pub use client::{Client, Focus, InputReply, Machine, PromptKey, PushOwnership, WriteLease};
 pub use devices::{PairedDevice, PairedDevices, PairingCode};
 pub use event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume};
 pub use handoff::{tokens_text, HandoffMode, HandoffModel, HandoffRow, HandoffStage};
 pub use image::{ImageError, ImageRef};
 pub use join::{JoinRow, JoinStep, JoinedMachine, NotAdded};
+pub use mascot::{bot_face_still, MascotAnimator, MascotFrame};
 pub use outgoing::{
     attachment_limits, byte_count, encoded_image_bytes, AttachmentLimits, OutgoingAttachment,
 };
@@ -50,13 +58,13 @@ pub use push::{PushEnvironment, PushRegistration};
 pub use rho_ui_core::{
     session_list::{Check, Part, StreamKind},
     surface::{Align, ButtonVariant, ChoiceStyle, ImageFit, ImageSize, Justify, MediaKind},
-    BridgeRefusal, CertificateProblem, Checkout, ChildRole, ConnectionFailure, KeychainError, Kind,
-    Lead, NoticeTone, Origin, OutputKind, RestartCost, RetryReason, RhoNotice, Runtime, Summary,
-    ToolFact, ToolKind, Urgency,
+    Asked, BridgeRefusal, CertificateProblem, Checkout, ChildRole, ConnectionFailure,
+    DiscordMessage, KeychainError, Kind, Lead, NoticeTone, Origin, OutputKind, RestartCost,
+    RetryReason, RhoNotice, Runtime, Summary, ToolFact, ToolKind, Urgency,
 };
 pub use session_list::{
-    AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart, Heard, InboxActivity, ListFold,
-    ListItem, ListLine, ListRow, ListSection, ListToggle, Mark, MarkKind, SectionHeader,
+    AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart, Heard, InboxActivity, ListBotKind,
+    ListFold, ListItem, ListLine, ListRow, ListSection, ListToggle, Mark, MarkKind, SectionHeader,
     SessionListing, SessionMove, SessionOrigin, Snooze, UnderMark,
 };
 pub use snapshot::{
@@ -74,10 +82,10 @@ pub use surface::{
 #[cfg(feature = "test-support")]
 pub use testing::{FakeDevice, FakeMachine};
 pub use timeline::{
-    running_text, took_text, BadEnding, Composing, ContextUse, DeferredOutput, FileDiff,
-    NoticeLine, RowSpan, RunningTurn, SearchLine, SessionTimeline, SessionWriter, TextRange,
-    TimelineChange, TimelinePage, TimelineRow, ToolBody, ToolState, ToolStep, Turn, TurnDelay,
-    TurnState, WorkRow, WorkStep,
+    running_text, took_text, BadEnding, Composing, ContextUse, DeferredOutput, DiscordChatLine,
+    FileDiff, NoticeLine, RowSpan, RunningTurn, SearchLine, SessionTimeline, SessionWriter,
+    TextRange, TimelineChange, TimelinePage, TimelineRow, ToolBody, ToolState, ToolStep, Turn,
+    TurnDelay, TurnState, WorkRow, WorkStep,
 };
 pub use words::certificate_words;
 

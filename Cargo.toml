@@ -21,6 +21,12 @@ rust-version = "1.100"
 # pull request from chore/track-rho-ui (README).
 rho-ui-core = { git = "https://github.com/matthewyjiang/rho-ui", branch = "main", default-features = false }
 
+# Animated bot mascot (upstream orbiq-one/bot-mascot uses SHA-256 git objects,
+# which Cargo cannot fetch directly; depend on the same crates through the
+# already-tracked rho-ui git repository instead of copying them here).
+bot-mascot-core = { git = "https://github.com/matthewyjiang/rho-ui", branch = "main" }
+bot-mascot-render = { git = "https://github.com/matthewyjiang/rho-ui", branch = "main" }
+
 # The apps' bindings, Swift and Kotlin, from proc macros (no UDL). 0.33.0
 # is the release of 2026-11-25. `crates/uniffi-bindgen-swift` and
 # `crates/uniffi-bindgen-kotlin` must build the same version, as the

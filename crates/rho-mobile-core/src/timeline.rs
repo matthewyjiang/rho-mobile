@@ -15,9 +15,9 @@ use std::{
 };
 
 use rho_ui_core::{
-    presentation, summary, worst_ending, Entry, Lead, Notice, NoticeTone, NotificationSubject,
-    Origin, OutputKind, RetryReason, RhoNotice, Row, SessionId, Step, Summary,
-    ToolBody as CardBody, ToolCall, ToolFact, ToolKind, ToolStatus, Urgency,
+    presentation, summary, worst_ending, Asked, DaemonId, DiscordMessage, Entry, Lead, Notice,
+    NoticeTone, NotificationSubject, Origin, OutputKind, RetryReason, RhoNotice, Row, SessionId,
+    Step, Summary, ToolBody as CardBody, ToolCall, ToolFact, ToolKind, ToolStatus, Urgency,
 };
 
 use crate::{
@@ -651,6 +651,13 @@ uniffi::custom_type!(SessionId, String, {
     try_lift: |text| Ok(SessionId::from(text.as_str())),
 });
 
+// A daemon's ID: the string a linked machine names itself by.
+uniffi::custom_type!(DaemonId, String, {
+    remote,
+    lower: |id| id.as_str().to_owned(),
+    try_lift: |text| DaemonId::new(text).map_err(Into::into),
+});
+
 /// Who wrote a user message the person did not, as the daemon says. A
 /// daemon from before it says so marks no message.
 #[uniffi::remote(Enum)]
@@ -659,15 +666,70 @@ pub enum Origin {
     Session {
         /// The session that sent it.
         id: SessionId,
+        /// Its daemon when it sent the message from another machine.
+        on: Option<DaemonId>,
         /// Its title when it sent the message, if it had one.
         title: Option<String>,
     },
+    /// Someone wrote it on Discord, to the machine's bot. Its text is made
+    /// for the model; a person reads this.
+    Discord(Asked),
     /// Rho wrote it.
     Rho(RhoNotice),
     /// A sender a newer daemon names that this client doesn't know: not the
     /// person, but no one it can name.
     Other,
 }
+
+/// An @ of the machine's bot, with what was written before it, or the work
+/// that came of one.
+#[uniffi::remote(Record)]
+pub struct Asked {
+    /// The account's name as it was then, which another may share.
+    pub name: String,
+    /// The channel's name as it was then.
+    pub channel: String,
+    /// What was written there since the bot last read it, the oldest first
+    /// and the account's own message last.
+    pub messages: Vec<DiscordMessage>,
+    /// Whether the bot read only the newest, as there were too many.
+    pub older_left_out: bool,
+    /// Whether it starts work the account asked for and the person approved.
+    /// Its one message is then the task, which the bot wrote.
+    pub approved: bool,
+}
+
+/// One message from Discord inside an [`Asked`].
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct DiscordChatLine {
+    /// The name of whoever wrote it, as it was then.
+    pub name: String,
+    /// Its text.
+    pub text: String,
+    /// Whether a bot wrote it, or a webhook, which takes any name.
+    pub bot: bool,
+    /// The writer's global Discord CDN picture.
+    pub avatar_url: Option<String>,
+    /// The writer's picture for this server.
+    pub member_avatar_url: Option<String>,
+}
+
+uniffi::custom_type!(DiscordMessage, DiscordChatLine, {
+    remote,
+    lower: |msg| DiscordChatLine {
+        name: msg.name,
+        text: msg.text,
+        bot: msg.bot,
+        avatar_url: msg.avatar_url,
+        member_avatar_url: msg.member_avatar_url,
+    },
+    try_lift: |line| {
+        let mut msg = DiscordMessage::new(line.name, line.text, line.bot);
+        msg.avatar_url = line.avatar_url;
+        msg.member_avatar_url = line.member_avatar_url;
+        Ok(msg)
+    },
+});
 
 /// Why rho wrote a user message.
 #[uniffi::remote(Enum)]

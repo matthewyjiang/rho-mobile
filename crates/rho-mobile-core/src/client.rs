@@ -29,6 +29,7 @@ use tokio::{
 };
 
 use crate::{
+    bot::{Bots, MachineBotEntry},
     event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume},
     handoff::Listed,
     image::{self, ImageError, ImageRef},
@@ -208,6 +209,7 @@ impl Client {
                 entries: BTreeMap::new(),
                 retiring: Vec::new(),
                 sessions: Sessions::default(),
+                bots: Bots::default(),
                 joins: Joins::default(),
                 known_daemons: BTreeMap::new(),
                 focus: Focus::Focused,
@@ -1075,6 +1077,10 @@ impl Client {
         self.inner.machine(id)?.daemon(id)
     }
 
+    pub(crate) fn bots_snapshot(&self) -> Vec<MachineBotEntry> {
+        lock(&self.inner.machines).bots.snapshot()
+    }
+
     /// The connection to machine `id`, together with its pairing generation.
     pub(crate) fn daemon_with_pairing(&self, id: &str) -> Result<(u64, Daemon), ClientError> {
         let link = self.inner.machine(id)?;
@@ -1303,6 +1309,7 @@ pub(crate) struct Machines {
     /// wait for retiring writers even if it gets a new local machine ID.
     retiring: Vec<(BridgeAddress, watch::Receiver<()>)>,
     sessions: Sessions,
+    pub(crate) bots: Bots,
     pub(crate) joins: Joins,
     /// Persisted or learned daemon IDs for paired machines, keyed by local
     /// machine ID, including machines that have not connected in this process.
@@ -1342,6 +1349,11 @@ impl Machines {
         self.joins.dismiss(id);
         self.known_daemons.remove(id);
         link.silence();
+        if self.bots.forget(id) {
+            self.events.send(ClientEvent::BotsChanged {
+                bots: self.bots.snapshot(),
+            });
+        }
         self.sessions.remove_machine(id);
         self.emit_list();
         Some(link)
@@ -1453,6 +1465,17 @@ impl Machines {
         let machines = self.entries.keys().map(String::as_str);
         if let Some(list) = self.sessions.rebuild(machines, &followed) {
             self.events.send(ClientEvent::SessionsChanged { list });
+        }
+    }
+
+    /// Emits `BotsChanged`, feeds the updated bots into the session list,
+    /// and emits `SessionsChanged` if the list changed.
+    fn emit_bots(&mut self) {
+        self.events.send(ClientEvent::BotsChanged {
+            bots: self.bots.snapshot(),
+        });
+        if self.sessions.sync_bots(&self.bots) {
+            self.emit_list();
         }
     }
 }
@@ -2648,6 +2671,14 @@ impl MachineLink {
                     .expect("current link")
                     .list_state = None;
                 machines.sessions.disconnected(&self.id);
+                if machines.bots.forget(&self.id) {
+                    let snapshot = machines.bots.snapshot();
+                    machines
+                        .events
+                        .send(ClientEvent::BotsChanged { bots: snapshot });
+                    let Machines { sessions, bots, .. } = &mut *machines;
+                    sessions.sync_bots(bots);
+                }
                 machines.emit_list();
             }
         }
@@ -2683,6 +2714,17 @@ impl MachineLink {
                     .insert(machine.id.clone(), identity.id.clone());
             }
             machines.sessions.connected(&machine.id, identity);
+            if machines
+                .bots
+                .connected(&machine.id, generation, daemon.info())
+            {
+                let snapshot = machines.bots.snapshot();
+                machines
+                    .events
+                    .send(ClientEvent::BotsChanged { bots: snapshot });
+                let Machines { sessions, bots, .. } = &mut *machines;
+                sessions.sync_bots(bots);
+            }
             machines.emit_list();
             machines.joins.notify_all();
         }
@@ -2702,8 +2744,20 @@ impl MachineLink {
                     .await;
             }
         });
-        futures::future::join(
+        let bot_read = async {
+            if daemon.info().keeps_bot() {
+                let result = daemon.bot().await;
+                let mut machines = lock(&inner.machines);
+                if machines.on_connection(&machine, generation)
+                    && machines.bots.read(&machine.id, generation, result)
+                {
+                    machines.emit_bots();
+                }
+            }
+        };
+        futures::future::join3(
             futures::future::join_all(attaches),
+            bot_read,
             session_list::follow(
                 &daemon,
                 &machine.relist,
@@ -3025,6 +3079,15 @@ impl MachineLink {
                 // again.
                 Detached::Restarting | Detached::Stopping => {}
             },
+            DaemonEvent::BotChanged(state) => {
+                let generation = self.state().generation;
+                let mut machines = lock(&inner.machines);
+                if machines.on_connection(self, generation)
+                    && machines.bots.changed(&self.id, generation, state)
+                {
+                    machines.emit_bots();
+                }
+            }
             // Not the phone's: settings, logins, and the link's state,
             // which the connection's loop reads itself.
             _ => {}

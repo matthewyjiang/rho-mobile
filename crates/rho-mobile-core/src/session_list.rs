@@ -28,6 +28,8 @@ use rho_ui_core::{
     SessionMark, SessionPullRequests, TurnInstant,
 };
 
+use crate::bot::Bots;
+
 mod agents;
 mod follow;
 mod listing;
@@ -39,8 +41,8 @@ pub use agents::{AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart};
 pub(crate) use follow::{follow, PullRequestList, Read};
 use listing::listing;
 pub use listing::{
-    Heard, InboxActivity, ListFold, ListItem, ListLine, ListRow, ListSection, ListToggle, Mark,
-    MarkKind, SectionHeader, SessionListing, SessionOrigin, UnderMark,
+    Heard, InboxActivity, ListBotKind, ListFold, ListItem, ListLine, ListRow, ListSection,
+    ListToggle, Mark, MarkKind, SectionHeader, SessionListing, SessionOrigin, UnderMark,
 };
 pub use moves::{SessionMove, Snooze};
 use workspaces::Workspaces;
@@ -98,6 +100,13 @@ impl Sessions {
             .map(|(id, turn)| (key(id), *turn))
             .collect();
         self.list.set_last_turns(&machine, turns);
+        if !jobs.bot_channels.is_empty() {
+            let channels = jobs
+                .bot_channels
+                .iter()
+                .map(|(id, channel)| (key(id), channel.clone()));
+            self.list.note_bot_channels(channels);
+        }
         let active = jobs
             .active
             .iter()
@@ -225,6 +234,16 @@ impl Sessions {
         let machine = MachineId::from(machine);
         self.list.remove_machine(&machine);
         self.pull_requests.retain(|key, _| key.machine != machine);
+    }
+
+    /// Feeds the current per-machine bot state into `SessionList` so each
+    /// bot's row pins at the top and its channel sessions fold under it.
+    pub(crate) fn sync_bots(&mut self, bots: &Bots) -> bool {
+        let mut changed = self.list.await_bots(bots.asked());
+        for (machine, bot) in bots.known() {
+            changed |= self.list.set_bot(&machine, bot);
+        }
+        changed
     }
 
     /// Opens, folds or pages what `toggle` names.
