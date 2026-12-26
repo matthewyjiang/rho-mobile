@@ -547,6 +547,26 @@ impl Bots {
         self.machines.remove(machine).is_some()
     }
 
+    /// Whether `session` of `machine` is the bot's private chat (`Some(true)`),
+    /// a Discord channel it answers in (`Some(false)`), or neither.
+    pub(crate) fn seat(&self, machine: &str, session: &str) -> Option<bool> {
+        let BotListing::Present { bot } = &self.machines.get(machine)?.listing else {
+            return None;
+        };
+        if bot.chat_session.as_deref() == Some(session) {
+            return Some(true);
+        }
+        bot.discord
+            .as_ref()
+            .is_some_and(|discord| {
+                discord
+                    .channels
+                    .iter()
+                    .any(|channel| channel.session.as_deref() == Some(session))
+            })
+            .then_some(false)
+    }
+
     /// Current per-machine snapshot for Swift/Kotlin.
     pub(crate) fn snapshot(&self) -> Vec<MachineBotEntry> {
         self.machines

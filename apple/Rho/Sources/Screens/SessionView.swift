@@ -380,17 +380,12 @@ struct SessionView: View {
     /// run writes the session and after one rho can't continue.
     @ViewBuilder private var composerArea: some View {
         VStack(alignment: .leading, spacing: layout[Space.part]) {
-            if let botFace = store.botFace(for: key) {
-                HStack(spacing: layout[Space.sibling]) {
-                    AnimatedBotFace(
-                        face: botFace,
-                        size: BotFaceSize.session,
-                        typing: !running,
-                        frozenClock: store.clock
-                    )
-                    Spacer()
-                }
-                .accessibilityIdentifier("bot-session-mascot")
+            if let botFace = store.botFace(for: key), timeline?.botChat != nil {
+                BotActivityLine(
+                    face: botFace,
+                    activity: timeline?.botChat?.activity,
+                    frozenClock: store.clock
+                )
             }
             if let composing = timeline?.composing {
                 switch composing.writer {
@@ -486,6 +481,11 @@ struct SessionView: View {
 
     private func marker(in timeline: LoadedTimeline) -> TranscriptMarker.Target? {
         guard timeline.earlier != nil else { return nil }
+        // A bot chat draws its own rows. The marker has to land on one of
+        // those, not on a work row the plain chat leaves out.
+        if let chat = timeline.botChat {
+            return chat.rows.first.map { .row($0.entry) }
+        }
         for (index, row) in timeline.rows.enumerated() {
             switch row {
             case .surface, .wake(_, _, true): continue

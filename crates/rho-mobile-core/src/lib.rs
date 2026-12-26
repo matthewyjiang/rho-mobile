@@ -15,6 +15,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 #[cfg(target_os = "android")]
 mod android;
 mod bot;
+mod bot_chat;
 mod client;
 mod devices;
 mod event;
@@ -82,10 +83,11 @@ pub use surface::{
 #[cfg(feature = "test-support")]
 pub use testing::{FakeDevice, FakeMachine};
 pub use timeline::{
-    running_text, took_text, BadEnding, Composing, ContextUse, DeferredOutput, DiscordChatLine,
-    FileDiff, NoticeLine, RowSpan, RunningTurn, SearchLine, SessionTimeline, SessionWriter,
-    TextRange, TimelineChange, TimelinePage, TimelineRow, ToolBody, ToolState, ToolStep, Turn,
-    TurnDelay, TurnState, WorkRow, WorkStep,
+    running_text, took_text, BadEnding, BotChat, BotChatActivity, BotChatRow, BotReaction,
+    Composing, ContextUse, DeferredOutput, DiscordChatLine, FileDiff, NoticeLine, RowSpan,
+    RunningTurn, SearchLine, SessionTimeline, SessionWriter, TextRange, TimelineChange,
+    TimelinePage, TimelineRow, ToolBody, ToolState, ToolStep, Turn, TurnDelay, TurnState, WorkRow,
+    WorkStep,
 };
 pub use words::certificate_words;
 

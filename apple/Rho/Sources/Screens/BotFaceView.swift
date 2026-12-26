@@ -95,7 +95,7 @@ struct BotFaceIcon: View {
 struct AnimatedBotFace: View {
     let face: BotFace
     let size: LayoutLength
-    /// True when the user is typing / idle; false while the bot is working.
+    /// True while the bot is typing or idle; false while it is working.
     let typing: Bool
     /// Non-nil in mockups to freeze a deterministic pose for screenshots.
     let frozenClock: Date?
@@ -112,8 +112,16 @@ struct AnimatedBotFace: View {
     var body: some View {
         let side = layout[size]
         let pixelSide = UInt32(max(1, Int((side * displayScale).rounded())))
-        if reduceMotion || frozenClock != nil {
+        if reduceMotion {
             frameImage(elapsed: 0, pixelSide: pixelSide, reducedMotion: true, side: side)
+        } else if frozenClock != nil {
+            // A still of the working pose. The ribbon shows only after the
+            // animator has stepped up to that tick, as a live face does.
+            let elapsed = typing ? 0 : 55.0 / 30.0
+            frameImage(
+                elapsed: elapsed, pixelSide: pixelSide, reducedMotion: false, side: side,
+                stepped: true
+            )
         } else {
             TimelineView(.periodic(from: started, by: Self.tickInterval)) { context in
                 let elapsed = max(0, context.date.timeIntervalSince(started))
@@ -123,14 +131,21 @@ struct AnimatedBotFace: View {
     }
 
     @ViewBuilder
-    private func frameImage(elapsed: Double, pixelSide: UInt32, reducedMotion: Bool, side: CGFloat) -> some View {
-        let frame = animator.frame(
-            face: face,
-            elapsedSecs: elapsed,
-            typing: typing,
-            pixelSide: pixelSide,
-            reducedMotion: reducedMotion
-        )
+    private func frameImage(
+        elapsed: Double, pixelSide: UInt32, reducedMotion: Bool, side: CGFloat, stepped: Bool = false
+    ) -> some View {
+        let frame = stepped
+            ? steppedFrame(until: elapsed, pixelSide: pixelSide)
+            : animator.frame(
+                face: face,
+                elapsedSecs: elapsed,
+                typing: typing,
+                pixelSide: pixelSide,
+                reducedMotion: reducedMotion
+            )
+        // The frame is wider than the face so the working ribbon shows.
+        // The layout stays the face's size; the ribbon hangs past it.
+        let margin = side * (CGFloat(frame.width) - CGFloat(frame.height)) / CGFloat(max(frame.height, 1)) / 2
         Group {
             if let image = MascotImage.cgImage(from: frame) {
                 Image(decorative: image, scale: displayScale)
@@ -140,7 +155,27 @@ struct AnimatedBotFace: View {
                 Color.clear
             }
         }
-        .frame(width: side, height: side)
+        // layout: the working ribbon's painted margin, from the frame the core rasterizes
+        .frame(width: side + 2 * margin, height: side)
+        .padding(.horizontal, -margin)
         .accessibilityHidden(true)
+    }
+
+    /// Steps a fresh animator up to `until`, so a still matches the pose a
+    /// face reaches by ticking rather than by jumping there.
+    private func steppedFrame(until: Double, pixelSide: UInt32) -> MascotFrame {
+        let animator = MascotAnimator()
+        var elapsed = 0.0
+        var frame = animator.frame(
+            face: face, elapsedSecs: 0, typing: typing, pixelSide: pixelSide, reducedMotion: false
+        )
+        while elapsed + Self.tickInterval < until {
+            elapsed += Self.tickInterval
+            frame = animator.frame(
+                face: face, elapsedSecs: elapsed, typing: typing, pixelSide: pixelSide,
+                reducedMotion: false
+            )
+        }
+        return frame
     }
 }

@@ -21,6 +21,7 @@
 		1DB7CBCF8CF2575C8863AAF3 /* BackgroundHold.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4B8C0FB0168E6B703639830 /* BackgroundHold.swift */; };
 		22F0203B13FA3B7C32C2755E /* SessionRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A1C8008A6768681959DF41C /* SessionRowView.swift */; };
 		23CA752490E7AF339B1008B5 /* Design.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8EEB06622F230B7AA3CED53 /* Design.swift */; };
+		244D58175C42A92CCA2F1167 /* BotChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48ED03632F1A3FFFE7503D00 /* BotChatView.swift */; };
 		26D96FA16D65639128D6BFEA /* SubagentStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3CDFFD76F084D4E59CECA50 /* SubagentStatus.swift */; };
 		28A0C039997B3B0078458296 /* PairingUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 059C3BC0051018D2CC9D8C5B /* PairingUITests.swift */; };
 		2DB9BBF33E77BE5425C0A3D4 /* HandoffRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A85B793A308C631A66437790 /* HandoffRowView.swift */; };
@@ -176,6 +177,7 @@
 		47548686C35CD20C1C9B7608 /* RhoMobileCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RhoMobileCore; path = RhoMobileCore; sourceTree = SOURCE_ROOT; };
 		47A82F04528712ACFAC60DDA /* MarksUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarksUITests.swift; sourceTree = "<group>"; };
 		481CAFA1ED2DE10B7C2427E3 /* PairView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairView.swift; sourceTree = "<group>"; };
+		48ED03632F1A3FFFE7503D00 /* BotChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotChatView.swift; sourceTree = "<group>"; };
 		49179D6759B0CAA8FC897E88 /* BotView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotView.swift; sourceTree = "<group>"; };
 		4AD7740A6B8D4B28B0B52722 /* PushContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushContent.swift; sourceTree = "<group>"; };
 		4D1078AFD4D7938BB78F2709 /* MessageRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageRow.swift; sourceTree = "<group>"; };
@@ -307,6 +309,7 @@
 				E0912AE6DAE1B003D4FFB933 /* AgentsView.swift */,
 				29198F6BCABAC31E0AC85D35 /* AppRoot.swift */,
 				F375EAFFE608CCDEA52F5C06 /* Attachments.swift */,
+				48ED03632F1A3FFFE7503D00 /* BotChatView.swift */,
 				9D1E3A13A808D9B84026089A /* BotFaceView.swift */,
 				0EEBA445029C85AF2A2375B3 /* BotSheets.swift */,
 				49179D6759B0CAA8FC897E88 /* BotView.swift */,
@@ -740,6 +743,7 @@
 				5146C79730666AB0AD587A3B /* AppRoot.swift in Sources */,
 				A616B8AC42BC890BAD66211B /* Attachments.swift in Sources */,
 				1DB7CBCF8CF2575C8863AAF3 /* BackgroundHold.swift in Sources */,
+				244D58175C42A92CCA2F1167 /* BotChatView.swift in Sources */,
 				FD6A6636A30C15CF7B35E8C9 /* BotFaceView.swift in Sources */,
 				67C80DC7DFDD8FC05F64D0F4 /* BotFixtures.swift in Sources */,
 				C2281598CA67DE40391B8E64 /* BotSheets.swift in Sources */,

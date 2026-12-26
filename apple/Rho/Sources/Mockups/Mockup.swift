@@ -604,6 +604,26 @@ extension Mockup {
             store.list = Fixtures.listWithBot()
             store.timelines[Fixtures.botChatKey] = Fixtures.botChatTimeline
         },
+        Mockup(id: "15-bot-channel", path: [.session(Fixtures.botChannelEngKey)]) { store in
+            store.bots = Fixtures.botsPresent
+            store.list = Fixtures.listWithBot()
+            store.timelines[Fixtures.botChannelEngKey] = Fixtures.botChannelTimeline
+        },
+        Mockup(id: "15-bot-unsent", path: [.session(Fixtures.botChatKey)]) { store in
+            store.bots = Fixtures.botsPresent
+            store.list = Fixtures.listWithBot()
+            store.timelines[Fixtures.botChatKey] = Fixtures.botUnsentTimeline
+        },
+        Mockup(id: "15-bot-working", path: [.session(Fixtures.botChatKey)]) { store in
+            store.bots = Fixtures.botsPresent
+            store.list = Fixtures.listWithBot()
+            store.timelines[Fixtures.botChatKey] = Fixtures.botWorkingTimeline
+        },
+        Mockup(id: "15-bot-typing", path: [.session(Fixtures.botChatKey)]) { store in
+            store.bots = Fixtures.botsPresent
+            store.list = Fixtures.listWithBot()
+            store.timelines[Fixtures.botChatKey] = Fixtures.botTypingTimeline
+        },
         Mockup(id: "15-bot-list") { store in
             store.bots = Fixtures.botsPresent
             store.list = Fixtures.listWithBot()

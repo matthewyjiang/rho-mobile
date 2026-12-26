@@ -90,6 +90,7 @@ impl MascotAnimator {
             typing,
             side,
             reduced_motion,
+            false,
         )
     }
 }
@@ -101,13 +102,24 @@ impl Default for MascotAnimator {
 }
 
 /// Renders a single still frame of `face` at `pixel_side` x `pixel_side`
-/// straight RGBA8, for static icons such as the face picker.
+/// straight RGBA8, for static icons such as the face picker. The still is
+/// the square face; the animated frame is wider so the working ribbon shows.
 #[uniffi::export]
 pub fn bot_face_still(face: BotFace, pixel_side: u32) -> MascotFrame {
     let side = pixel_side.clamp(1, 512);
     let (avatar, color) = prepare(face);
     let mut animator = Animator::new();
-    render_pose(&mut animator, &avatar, color, face, 0.0, true, side, true)
+    render_pose(
+        &mut animator,
+        &avatar,
+        color,
+        face,
+        0.0,
+        true,
+        side,
+        true,
+        true,
+    )
 }
 
 fn face_spec(face: BotFace) -> (&'static str, &'static str) {
@@ -136,7 +148,7 @@ fn prepare(face: BotFace) -> (PreparedAvatar, &'static str) {
 )]
 #[expect(
     clippy::fn_params_excessive_bools,
-    reason = "typing and reduced_motion are independent pose inputs"
+    reason = "typing, reduced_motion and square are independent paint inputs"
 )]
 fn render_pose(
     animator: &mut Animator,
@@ -147,6 +159,7 @@ fn render_pose(
     typing: bool,
     side: u32,
     reduced_motion: bool,
+    square: bool,
 ) -> MascotFrame {
     let time = if elapsed_secs.is_finite() && elapsed_secs >= 0.0 {
         elapsed_secs
@@ -183,7 +196,13 @@ fn render_pose(
         eye_color: Some(eye_color.into()),
         ..RenderOptions::default()
     });
-    let pixmap = paint_flat_frame(&frame, side, side, 0.0, 0.0, 100.0);
+    // The working ribbon reaches past the square face. rho-ui paints it
+    // `side/6` wider on each side, so a square frame would clip it.
+    let margin = if square { 0 } else { side.div_ceil(6) };
+    let width = side + 2 * margin;
+    let unit = 100.0 / f64::from(side);
+    let left = -f64::from(margin) * unit;
+    let pixmap = paint_flat_frame(&frame, width, side, left, 0.0, f64::from(width) * unit);
     // tiny-skia outputs premultiplied RGBA8; convert to straight RGBA8.
     let mut rgba = Vec::with_capacity(pixmap.data().len());
     for pixel in pixmap.pixels() {
@@ -191,7 +210,7 @@ fn render_pose(
         rgba.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
     }
     MascotFrame {
-        width: side,
+        width,
         height: side,
         rgba,
     }
@@ -216,9 +235,11 @@ mod tests {
         for face in ALL_FACES {
             for (typing, reduced) in [(false, false), (true, false), (false, true)] {
                 let frame = animator.frame(face, 0.25, typing, 32, reduced);
-                assert_eq!(frame.width, 32);
+                let margin = 32_u32.div_ceil(6);
+                let width = 32 + 2 * margin;
+                assert_eq!(frame.width, width);
                 assert_eq!(frame.height, 32);
-                assert_eq!(frame.rgba.len(), 32 * 32 * 4);
+                assert_eq!(frame.rgba.len(), usize::try_from(width).unwrap() * 32 * 4);
                 assert!(
                     frame.rgba.as_chunks::<4>().0.iter().any(|px| px[3] == 255),
                     "{face:?} typing={typing} reduced={reduced} produced no opaque pixels"
@@ -231,5 +252,24 @@ mod tests {
                 "{face:?} still produced no opaque pixels"
             );
         }
+    }
+
+    /// The working ribbon is painted in both side margins, and the outermost
+    /// columns stay clear, as rho-ui's face test checks.
+    #[test]
+    fn working_ribbon_extends_past_the_face() {
+        let animator = MascotAnimator::new();
+        let _ = animator.frame(BotFace::Chat, 0.0, false, 56, false);
+        let frame = animator.frame(BotFace::Chat, 82.0 / 30.0, false, 56, false);
+        let width = usize::try_from(frame.width).unwrap();
+        let side = 56_usize;
+        let margin = (width - side) / 2;
+        let painted =
+            |column: usize| (0..side).any(|row| frame.rgba[(row * width + column) * 4 + 3] > 0);
+        assert!(margin > 0);
+        assert!((0..margin).any(painted));
+        assert!((width - margin..width).any(painted));
+        assert!(!painted(0));
+        assert!(!painted(width - 1));
     }
 }

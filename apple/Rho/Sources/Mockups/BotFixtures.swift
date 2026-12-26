@@ -141,12 +141,119 @@ extension Fixtures {
         bot: .channel(openChannelId: nil)
     )
 
-    static let botChatTimeline: LoadedTimeline = timeline([
-        user("What did #eng-help ask about this morning?"),
-        agent("Matt asked whether the release branch includes the new mascot renderer. I checked `rho-mobile` and replied with the commit SHA."),
-        user("Keep an eye on #releases until the build finishes."),
-        agent("Watching `#releases` now. I'll flag any failing check."),
-    ], state: .idle)
+    static let botChatTimeline: LoadedTimeline = timeline(
+        [
+            user("What did #eng-help ask about this morning?"),
+            user("Keep an eye on #releases until the build finishes."),
+        ],
+        state: .idle,
+        botChat: BotChat(
+            rows: [
+                .person(
+                    entry: 0,
+                    text: "What did #eng-help ask about this morning?",
+                    images: [],
+                    reaction: BotReaction(shown: "👍", label: "Reacted with 👍")
+                ),
+                .post(
+                    entry: 1,
+                    text: "Matt asked whether the release branch includes the new mascot renderer. I checked `rho-mobile` and replied with the commit SHA.",
+                    mentions: "",
+                    arrived: false
+                ),
+                .person(
+                    entry: 2,
+                    text: "Keep an eye on #releases until the build finishes.",
+                    images: [],
+                    reaction: nil
+                ),
+                .post(
+                    entry: 3,
+                    text: "Watching `#releases` now. I'll flag any failing check.",
+                    mentions: "",
+                    arrived: false
+                ),
+            ],
+            activity: nil
+        )
+    )
+
+    static let botChannelTimeline: LoadedTimeline = timeline(
+        [user("Matt in #eng-help: does the release branch include the mascot?")],
+        state: .idle,
+        botChat: BotChat(
+            rows: [
+                .discord(
+                    entry: 0,
+                    messages: [
+                        DiscordChatLine(name: "Sam", text: "morning", bot: false, avatarUrl: nil, memberAvatarUrl: nil),
+                        DiscordChatLine(name: "Riley", text: "the build is green", bot: false, avatarUrl: nil, memberAvatarUrl: nil),
+                        DiscordChatLine(name: "Mochi", text: "watching", bot: true, avatarUrl: nil, memberAvatarUrl: nil),
+                        DiscordChatLine(name: "Alex", text: "thanks", bot: false, avatarUrl: nil, memberAvatarUrl: nil),
+                        DiscordChatLine(
+                            name: "Matt",
+                            text: "does the release branch include the mascot?",
+                            bot: false,
+                            avatarUrl: nil,
+                            memberAvatarUrl: nil
+                        ),
+                    ],
+                    folded: 1,
+                    olderLeftOut: true,
+                    approval: nil,
+                    reaction: BotReaction(shown: "👀", label: "Reacted with 👀")
+                ),
+                .post(
+                    entry: 1,
+                    text: "Yes. The release branch includes the mascot renderer.",
+                    mentions: "@Matt",
+                    arrived: false
+                ),
+            ],
+            activity: nil
+        )
+    )
+
+    /// A private turn that sent nothing. rho-ui shows that last reply as a
+    /// bubble; any other agent text stays out of the chat.
+    static let botUnsentTimeline: LoadedTimeline = timeline(
+        [
+            user("And now?"),
+            agent("I wrote this."),
+        ],
+        state: .idle,
+        botChat: BotChat(
+            rows: [
+                .person(entry: 0, text: "And now?", images: [], reaction: nil),
+                .unsent(entry: 1, text: "I wrote this."),
+            ],
+            activity: nil
+        )
+    )
+
+    static let botWorkingTimeline: LoadedTimeline = timeline(
+        [user("Check whether the release branch is green.")],
+        state: .running,
+        since: 8,
+        botChat: BotChat(
+            rows: [
+                .person(entry: 0, text: "Check whether the release branch is green.", images: [], reaction: nil),
+            ],
+            activity: .working
+        )
+    )
+
+    static let botTypingTimeline: LoadedTimeline = timeline(
+        [user("Tell #releases the build finished.")],
+        state: .running,
+        since: 4,
+        botChat: BotChat(
+            rows: [
+                .person(entry: 0, text: "Tell #releases the build finished.", images: [], reaction: nil),
+            ],
+            activity: .typing
+        )
+    )
 
     static func listWithBotStandIn() -> SessionListing {
         var listing = list()

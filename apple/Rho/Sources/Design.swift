@@ -255,6 +255,10 @@ enum TranscriptLayout {
     /// pinned: enough slop for rounding and a short row, without following
     /// when the user has scrolled a message upward.
     static let bottomFollowTolerance = LayoutLength(32)
+    /// A reaction on the edge of the message it answers, rho-ui's 1 rem emoji.
+    static let reaction = LayoutLength(16)
+    /// How far a newly delivered reply rises as it fades in.
+    static let arrivalRise = LayoutLength(8)
 }
 
 /// A subagent session's status line, in place of the composer while the

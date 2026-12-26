@@ -528,7 +528,8 @@ extension Fixtures {
     /// ago the running turn began, and `delay` what holds it up.
     static func timeline(
         _ rows: [TimelineRow], inputs: [InputPrompt] = [], state turning: Turning, since: Int64? = nil,
-        delay: TurnDelay? = nil, took: [TimeInterval?] = [], firstEntry: UInt32 = 0, earlier: UInt64? = nil
+        delay: TurnDelay? = nil, took: [TimeInterval?] = [], firstEntry: UInt32 = 0, earlier: UInt64? = nil,
+        botChat: BotChat? = nil
     ) -> LoadedTimeline {
         let rows = numbered(rows, from: firstEntry)
         // A prompt opens a turn, and so does a wake.
@@ -565,7 +566,10 @@ extension Fixtures {
         default: .idle
         }
         let composing = Composing(writer: .person, agent: nil, model: nil, reasoning: nil, context: nil)
-        return LoadedTimeline(SessionTimeline(rows: rows, turns: turns, inputs: inputs, state: state, composing: composing, earlier: earlier))
+        return LoadedTimeline(SessionTimeline(
+            rows: rows, turns: turns, inputs: inputs, state: state, composing: composing, earlier: earlier,
+            botChat: botChat
+        ))
     }
 
     /// `rows` with the entries they would start at: one per message, and

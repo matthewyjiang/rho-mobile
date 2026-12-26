@@ -270,6 +270,12 @@ final class Store {
             let key = SessionKey(machine: machine, id: session)
             guard retiring[machine] == nil, follows[key] != nil else { return }
             timelines[key]?.state = state
+            // The mascot leaves when the turn does, even if the rows did not
+            // change with it.
+            if state.runningTurn == nil, var chat = timelines[key]?.botChat {
+                chat.activity = nil
+                timelines[key]?.botChat = chat
+            }
             // A turn that ended may have written the files its pictures
             // name.
             if state.runningTurn == nil { pictures.retryUnread(in: key) }

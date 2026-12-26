@@ -6,6 +6,7 @@
 //! [`TimelineChange`] for the rows and turns that changed.
 
 use std::{
+    collections::{HashMap, HashSet},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc,
@@ -19,10 +20,11 @@ use rho_ui_core::{
 };
 
 use crate::{
+    bot_chat,
     handoff::{Listed, ModelNames},
     snapshot::InputPrompt,
     timeline::{
-        index, joined_rows, span, Composing, RunningTurn, SessionTimeline, TimelineChange,
+        index, joined_rows, span, BotChat, Composing, RunningTurn, SessionTimeline, TimelineChange,
         TimelinePage, TimelineRow, Turn, TurnDelay, TurnState,
     },
 };
@@ -47,6 +49,17 @@ pub(crate) struct Transcript {
     shown: Option<Vec<Entry>>,
     /// What its handoffs' rows name models by.
     names: ModelNames,
+    /// Whether this session is a bot's private chat (`Some(true)`), a
+    /// Discord channel (`Some(false)`), or neither.
+    chat: Option<bool>,
+    /// Posts still sending, and whether each is typing.
+    sending: HashMap<String, bool>,
+    /// Posts that finished on a live update, so they may rise in once.
+    arrived: HashSet<String>,
+    /// Posts already seen, so a replay does not count as an arrival.
+    known_posts: HashSet<String>,
+    /// The next sync is the attach replay, which does not animate.
+    replay: bool,
 }
 
 /// What [`Transcript::sync`] changed: the rows from `rows`, and the turns
@@ -117,7 +130,67 @@ impl Transcript {
                 .collect(),
             turns: (0..turns).map(|turn| self.turn(turn, entries)).collect(),
             state: self.state(session),
+            bot_chat: self.bot_chat(session),
         }
+    }
+
+    /// Marks the session as a bot chat, or as any other. Says whether that
+    /// changed.
+    pub(crate) fn set_chat(&mut self, chat: Option<bool>) -> bool {
+        let changed = self.chat != chat;
+        self.chat = chat;
+        changed
+    }
+
+    /// The attach replay has been shown: later posts may arrive.
+    pub(crate) fn shown_replay(&mut self) {
+        self.replay = false;
+        self.arrived.clear();
+    }
+
+    /// A change that leaves the rows as they are and replaces the bot chat.
+    pub(crate) fn chat_change(&self, session: &Session) -> TimelineChange {
+        let rows = self.timeline.rows().len();
+        let turns = self.timeline.turns().len();
+        self.change(
+            session,
+            Changed {
+                rows,
+                truncated: None,
+                turns,
+            },
+        )
+    }
+
+    fn bot_chat(&self, session: &Session) -> Option<BotChat> {
+        let seat = if self.chat? {
+            bot_chat::Seat::Private
+        } else {
+            bot_chat::Seat::Channel
+        };
+        let entries = self.entries(session);
+        let writing = if bot_chat::typing(&self.sending, entries) {
+            bot_chat::Writing::Yes
+        } else {
+            bot_chat::Writing::No
+        };
+        Some(bot_chat::chat(
+            &bot_chat::View {
+                timeline: &self.timeline,
+                entries,
+                base: self.base,
+                names: &self.names,
+                seat,
+                history: if self.earlier.is_some() {
+                    bot_chat::History::Older
+                } else {
+                    bot_chat::History::Complete
+                },
+                arrived: &self.arrived,
+            },
+            session,
+            writing,
+        ))
     }
 
     /// Entry `index` was added or changed.
@@ -152,6 +225,10 @@ impl Transcript {
     ) {
         self.clock.forget();
         self.clock.attached(elapsed, now);
+        self.sending.clear();
+        self.arrived.clear();
+        self.known_posts.clear();
+        self.replay = true;
         // An attach again before the replay caught up leaves the rows on
         // the entries they were built from.
         if let (Continuity::Replaced { shown, .. }, None) = (continuity, &self.shown) {
@@ -165,6 +242,19 @@ impl Transcript {
     pub(crate) fn sync(&mut self, session: &mut Session, now: TurnInstant) -> Option<Changed> {
         let placed = self.place_rows(session);
         let turns = self.follow_turns(session, now);
+        let update = if self.replay {
+            bot_chat::Update::Replay
+        } else {
+            bot_chat::Update::Live
+        };
+        let entries = self.entries(session).to_vec();
+        bot_chat::note_posts(
+            &mut self.sending,
+            &mut self.arrived,
+            &mut self.known_posts,
+            &entries,
+            update,
+        );
         if placed.row.is_none() && turns.is_none() {
             return None;
         }
@@ -257,7 +347,7 @@ impl Transcript {
         state: TurnState,
         composing: Composing,
     ) -> SessionTimeline {
-        let TimelineChange { rows, turns, .. } = self.change(
+        let change = self.change(
             session,
             Changed {
                 rows: 0,
@@ -266,12 +356,13 @@ impl Transcript {
             },
         );
         SessionTimeline {
-            rows,
-            turns,
+            rows: change.rows,
+            turns: change.turns,
             inputs,
             state,
             composing,
             earlier: self.earlier,
+            bot_chat: change.bot_chat,
         }
     }
 
@@ -297,6 +388,7 @@ impl Transcript {
             truncated_entry: changed.truncated.map(|ix| index(self.base + ix)),
             turns_from: index(changed.turns),
             turns: turns.map(|turn| self.turn(turn, entries)).collect(),
+            bot_chat: self.bot_chat(session),
         }
     }
 
