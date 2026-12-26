@@ -7,6 +7,7 @@ use rho_ui_core::{
 };
 
 use crate::{
+    bot::MachineBotEntry,
     join::JoinRow,
     session_list::SessionListing,
     snapshot::InputPrompt,
@@ -150,6 +151,11 @@ pub enum ClientEvent {
         machine: String,
         /// Its join's rows as they stand, or empty once dismissed.
         rows: Vec<JoinRow>,
+    },
+    /// One or more machines' bot listings changed.
+    BotsChanged {
+        /// Current per-machine bot snapshot.
+        bots: Vec<MachineBotEntry>,
     },
 }
 

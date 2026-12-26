@@ -91,6 +91,8 @@ final class Store {
     var devices: [String: DeviceList]
     /// Active linked-machine joins, keyed by vouching machine ID.
     var joins: [String: [JoinRow]]
+    /// Per-machine bot listings, as `ClientEvent.botsChanged` gives them.
+    var bots: [MachineBotEntry]
     /// Why starting or retrying a join failed, by vouching machine ID.
     var joinProblems: [String: String] = [:]
     /// Vouching machines whose last join start found no linked machines to add.
@@ -139,6 +141,7 @@ final class Store {
         detached: [SessionKey: DetachReason] = [:],
         devices: [String: DeviceList] = [:],
         joins: [String: [JoinRow]] = [:],
+        bots: [MachineBotEntry] = [],
         agents: [SessionKey: AgentsListing] = [:],
         pushCenter: PushCenter = .shared,
         startChoices: [String: StartChoices] = [:],
@@ -153,6 +156,7 @@ final class Store {
         self.detached = detached
         self.devices = devices
         self.joins = joins
+        self.bots = bots
         self.agents = agents
         self.pushCenter = pushCenter
         startFixtures = startChoices
@@ -294,6 +298,8 @@ final class Store {
                 joinEmpty.remove(machine)
             }
             storeJoinedMachines(from: machine)
+        case let .botsChanged(bots):
+            self.bots = bots.filter { retiring[$0.machine] == nil }
         }
     }
 
@@ -401,7 +407,20 @@ final class Store {
         guard closing[key] == nil else { return }
         follows[key] = Follow()
         readAgents(key)
-        attach(key)
+        // A stand-in has no session until the daemon opens one. Following
+        // its placeholder id would replace the open failure with an attach
+        // failure for an id the daemon never issued.
+        if !opensThroughBot(key) { attach(key) }
+    }
+
+    /// Whether `key` is a bot chat or channel row that still has to be
+    /// opened through the daemon.
+    private func opensThroughBot(_ key: SessionKey) -> Bool {
+        switch row(key)?.bot {
+        case .chat(_, standIn: true): true
+        case .channel(openChannelId: .some): true
+        default: false
+        }
     }
 
     /// Reads session `key`'s agents, which change only as a list comes.
@@ -1185,6 +1204,84 @@ final class Store {
         case let error?: error.description
         case nil: error.localizedDescription
         }
+    }
+    /// The bot face for `key` if it is a bot's private chat or one of its
+    /// Discord channel sessions.
+    func botFace(for key: SessionKey) -> BotFace? {
+        for entry in bots where entry.machine == key.machine {
+            guard case let .present(bot) = entry.listing else { continue }
+            if bot.chatSession == key.id { return bot.face }
+            if bot.discord?.channels.contains(where: { $0.session == key.id }) == true {
+                return bot.face
+            }
+        }
+        return nil
+    }
+
+    func addBot(machine: String, name: String, face: BotFace) async throws {
+        guard let client else { return }
+        try await client.addBot(machine: machine, name: name, face: face)
+    }
+
+    func renameBot(machine: String, name: String) async throws {
+        guard let client else { return }
+        try await client.renameBot(machine: machine, name: name)
+    }
+
+    func addBotToDiscord(machine: String, token: String) async throws {
+        guard let client else { return }
+        try await client.addBotToDiscord(machine: machine, token: token)
+    }
+
+    /// Records why `key` couldn't be opened, as a failed attach does, so
+    /// the session screen can say so.
+    func noteFailedOpen(_ key: SessionKey, _ error: any Error) {
+        detached[key] = .failed(message: words(of: error))
+    }
+
+    func openBot(machine: String) async throws -> SessionKey {
+        guard let client else {
+            return SessionKey(machine: machine, id: "bot:")
+        }
+        let session = try await client.openBot(machine: machine)
+        return SessionKey(machine: machine, id: session)
+    }
+
+    func botRemoval(machine: String, part: BotPartKind) async throws -> BotRemovalSummary {
+        guard let client else {
+            return BotRemovalSummary(
+                chat: false, channelConversations: 0, memory: false, token: false, files: [], fileCount: 0
+            )
+        }
+        return try await client.botRemoval(machine: machine, part: part)
+    }
+
+    func removeBot(machine: String) async throws {
+        guard let client else { return }
+        try await client.removeBot(machine: machine)
+    }
+
+    func botChannels(machine: String) async throws -> [BotVisibleChannelSummary] {
+        guard let client else { return [] }
+        return try await client.botChannels(machine: machine)
+    }
+
+    func botChannelWriters(machine: String, channel: String) async throws -> [BotAccountSummary] {
+        guard let client else { return [] }
+        return try await client.botChannelWriters(machine: machine, channel: channel)
+    }
+
+    func openBotChannel(machine: String, channel: String) async throws -> SessionKey {
+        guard let client else {
+            return SessionKey(machine: machine, id: "bot-channel:\(channel)")
+        }
+        let session = try await client.openBotChannel(machine: machine, channel: channel)
+        return SessionKey(machine: machine, id: session)
+    }
+
+    func changeBotChannel(machine: String, channel: String, edit: BotChannelEdit) async throws {
+        guard let client else { return }
+        try await client.changeBotChannel(machine: machine, channel: channel, edit: edit)
     }
 }
 

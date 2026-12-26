@@ -110,6 +110,18 @@ enum Control {
     static let hitArea = LayoutLength(44, scalesWithText: false)
 }
 
+/// Bot face sizes, matching rho-ui's 1.5–1.75 rem face marks and picker cells.
+enum BotFaceSize {
+    /// Beside a bot's name in a list row or settings row.
+    static let row = LayoutLength(24)
+    /// Above the composer in a bot's chat session (`BESIDE`).
+    static let session = LayoutLength(28)
+    /// Inside one face picker cell.
+    static let picker = LayoutLength(36)
+    /// One selectable face picker cell.
+    static let pickerCell = LayoutLength(56)
+}
+
 /// A row's own geometry.
 enum Row {
     /// Between a row's title line and the detail under it.

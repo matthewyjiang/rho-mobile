@@ -9,8 +9,8 @@ use std::{path::PathBuf, sync::Mutex};
 use rho_ui_core::{
     fake_bridge::FakeBridge,
     fake_daemon::{
-        Answers, Delivered, DeviceMethods, FakeDaemon, MeshMethods, Pose, Script, SessionLists,
-        Started, LEAD_CARDS,
+        Answers, BotMethods, Delivered, DeviceMethods, FakeDaemon, MeshMethods, Pose, Script,
+        SessionLists, Started, LEAD_CARDS,
     },
     AwayReason, LinkState, Origin, SessionId, VouchSetting,
 };
@@ -51,6 +51,19 @@ impl FakeMachine {
     #[uniffi::constructor]
     pub fn start() -> Self {
         Self::with(Script::default())
+    }
+
+    /// Starts one with bot support enabled (`BotMethods::Served`).
+    ///
+    /// # Panics
+    ///
+    /// If the OS refuses a temporary directory, a socket or a thread.
+    #[uniffi::constructor]
+    pub fn start_with_bot() -> Self {
+        Self::with(Script {
+            bot: BotMethods::Served,
+            ..Script::default()
+        })
     }
 
     /// A windowed session titled History with sixty saved turns.

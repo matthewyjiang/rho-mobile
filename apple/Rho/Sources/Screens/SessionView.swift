@@ -379,15 +379,29 @@ struct SessionView: View {
     /// The composer, or the line that takes its place while a subagent's
     /// run writes the session and after one rho can't continue.
     @ViewBuilder private var composerArea: some View {
-        if let composing = timeline?.composing {
-            switch composing.writer {
-            case .person, .ended(continuable: true):
-                composer
-            case .run, .ended(continuable: false):
-                SubagentStatusLine(composing: composing)
+        VStack(alignment: .leading, spacing: layout[Space.part]) {
+            if let botFace = store.botFace(for: key) {
+                HStack(spacing: layout[Space.sibling]) {
+                    AnimatedBotFace(
+                        face: botFace,
+                        size: BotFaceSize.session,
+                        typing: !running,
+                        frozenClock: store.clock
+                    )
+                    Spacer()
+                }
+                .accessibilityIdentifier("bot-session-mascot")
             }
-        } else {
-            composer
+            if let composing = timeline?.composing {
+                switch composing.writer {
+                case .person, .ended(continuable: true):
+                    composer
+                case .run, .ended(continuable: false):
+                    SubagentStatusLine(composing: composing)
+                }
+            } else {
+                composer
+            }
         }
     }
 

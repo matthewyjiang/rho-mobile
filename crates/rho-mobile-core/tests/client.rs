@@ -1640,10 +1640,12 @@ fn a_user_message_says_who_sent_it() {
         idle_reply(&client, "s1").await;
         let lead = Origin::Session {
             id: SessionId::from("lead"),
+            on: None,
             title: Some("Wire-up".to_owned()),
         };
         let untitled = Origin::Session {
             id: SessionId::from("lead"),
+            on: None,
             title: None,
         };
         machine.fake.deliver_messages(

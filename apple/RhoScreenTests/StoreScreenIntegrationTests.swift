@@ -88,6 +88,94 @@ final class StoreScreenIntegrationTests: XCTestCase {
         XCTAssertTrue(doneImage.hasVisibleVariation, "live completed session screen rendered blank")
     }
 
+    /// An unreachable machine fails `openBot` and `startChoices`. The
+    /// session screen then reports the open the way a failed attach does,
+    /// and Add folder reports the same read Start reports.
+    func testFailedBotOpenAndFolderReadAreReported() async throws {
+        var fake: FakeMachine? = FakeMachine.startWithBot()
+        let store = Store.live()
+        let host = ScreenTestWindow()
+        defer { host.tearDown() }
+
+        try await store.pair(fake!.pairingCode(name: "devbox"), deviceName: "iPhone")
+        guard let machine = store.machines.first else {
+            return XCTFail("pairing should add the machine to the store")
+        }
+        defer { store.remove(machine: machine.id) }
+
+        try await waitUntil("machine connected") {
+            store.machine(machine.id)?.state.isConnected == true
+        }
+        try await store.addBot(machine: machine.id, name: "Mochi", face: .cat)
+        try await waitUntil("bot stand-in listed") {
+            store.list.rows.contains {
+                $0.machine == machine.id && $0.bot == .chat(face: .cat, standIn: true)
+            }
+        }
+
+        // The list stays on the stand-in while the bot is removed, so the
+        // open it offers fails while the machine is still connected.
+        fake!.holdSessionLists()
+        try await store.removeBot(machine: machine.id)
+        try await waitUntil("bot removed") {
+            store.bots.contains { entry in
+                guard entry.machine == machine.id else { return false }
+                if case .absent = entry.listing { return true }
+                return false
+            }
+        }
+
+        let standIn = SessionKey(machine: machine.id, id: "bot:")
+        do {
+            _ = try await store.openBot(machine: machine.id)
+            XCTFail("openBot should fail once the bot is gone")
+        } catch {
+            store.noteFailedOpen(standIn, error)
+            XCTAssertTrue(store.words(of: error).localizedCaseInsensitiveContains("bot"))
+        }
+        guard case let .failed(message) = store.detached[standIn] else {
+            return XCTFail("the failed open should be recorded")
+        }
+        XCTAssertTrue(message.localizedCaseInsensitiveContains("bot"))
+        do {
+            _ = try await store.openBotChannel(machine: machine.id, channel: "missing")
+            XCTFail("openBotChannel should fail for a channel the bot doesn't answer")
+        } catch {
+            XCTAssertFalse(store.words(of: error).isEmpty)
+        }
+
+        fake = nil
+        try await waitUntil("machine disconnected") {
+            store.machine(machine.id)?.state.isConnected != true
+        }
+        do {
+            _ = try await store.startChoices(on: machine.id)
+            XCTFail("startChoices should fail once the machine is gone")
+        } catch {
+            XCTAssertEqual(store.words(of: error), "devbox isn't connected")
+        }
+
+        let sessionImage = host.render(
+            AppRoot(appearance: .constant(.system), path: [.session(standIn)]).environment(store)
+        )
+        XCTAssertTrue(sessionImage.hasVisibleVariation, "failed bot session screen rendered blank")
+
+        let folderStore = Fixtures.store(choices: [:])
+        folderStore.bots = Fixtures.botsPresent
+        host.layout(
+            BotAddFolderSheet(
+                machine: Fixtures.workstation,
+                channelId: "ch-eng",
+                sharesFolders: false,
+                existing: []
+            )
+            .environment(folderStore)
+        )
+        try await Task.sleep(for: .seconds(1))
+        let folderImage = host.snapshot()
+        XCTAssertTrue(folderImage.hasVisibleVariation, "unread folder sheet rendered blank")
+    }
+
     private func waitUntil(
         _ description: String,
         timeout: TimeInterval = 15,

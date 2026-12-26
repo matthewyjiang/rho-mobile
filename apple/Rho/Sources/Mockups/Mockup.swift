@@ -16,13 +16,13 @@ struct Mockup: Identifiable {
     var change: @MainActor (Store) -> Void = { _ in }
 
     @MainActor func store() -> Store {
-        let store = Fixtures.store()
+        let store = id == "15-bot-folders-unread" ? Fixtures.store(choices: [:]) : Fixtures.store()
         change(store)
         return store
     }
 
     static let all: [Mockup] = pair + machines + list + session + approval + questions + devices + notification + connection
-        + agents + start + pictures + markdown + tables + settings + surfaces
+        + agents + start + pictures + markdown + tables + settings + surfaces + bots
 
     static func named(_ name: String) -> Mockup? { all.first { $0.id == name } }
 
@@ -582,6 +582,44 @@ extension Mockup {
         Mockup(id: "14-surface-inputs", path: [tally], seed: Seed(transcriptY: 0), change: showing(Fixtures.everyInput, in: Fixtures.surfaceShown)),
         Mockup(id: "14-surface-report", path: [tally], change: showing(Fixtures.buildReport, in: Fixtures.surfaceShown)),
     ]
+
+    // MARK: 15. Bots
+
+    static let bots = [
+        Mockup(id: "15-bot-empty", path: [.settings, .bot]) { store in
+            store.bots = Fixtures.botsEmpty
+        },
+        Mockup(id: "15-bot-discord", path: [.settings, .bot]) { store in
+            store.bots = Fixtures.botsPresent
+        },
+        Mockup(id: "15-bot-face-picker", path: [.settings, .bot], seed: Seed(sheet: .addBot(BotAddSheet.Start(
+            machine: Fixtures.workstation,
+            name: "Mochi",
+            face: .cat
+        )))) { store in
+            store.bots = Fixtures.botsEmpty
+        },
+        Mockup(id: "15-bot-chat", path: [.session(Fixtures.botChatKey)]) { store in
+            store.bots = Fixtures.botsPresent
+            store.list = Fixtures.listWithBot()
+            store.timelines[Fixtures.botChatKey] = Fixtures.botChatTimeline
+        },
+        Mockup(id: "15-bot-list") { store in
+            store.bots = Fixtures.botsPresent
+            store.list = Fixtures.listWithBot()
+        },
+        // Opening the stand-in failed: the session screen says why, as a
+        // session whose attach failed does.
+        Mockup(id: "15-bot-open-failed", path: [.session(Fixtures.botStandInKey)]) { store in
+            store.bots = Fixtures.botsPresent
+            store.list = Fixtures.listWithBotStandIn()
+            store.detached[Fixtures.botStandInKey] = .failed(message: "workstation isn't connected")
+        },
+        // Add folder couldn't read the machine's projects.
+        Mockup(id: "15-bot-folders-unread", path: [.settings, .bot]) { store in
+            store.bots = Fixtures.botsPresent
+        },
+    ]
 }
 
 /// The screens iOS draws, which the notification mockups compose.
@@ -607,8 +645,18 @@ struct MockupHost: View {
         case .lockScreenSealed: LockScreenMockup(content: NotificationContent(opened: false))
         case .banner: BannerMockup()
         case nil:
-            AppRoot(appearance: $appearance, path: mockup.path, seed: mockup.seed)
+            if mockup.id == "15-bot-folders-unread" {
+                BotAddFolderSheet(
+                    machine: Fixtures.workstation,
+                    channelId: "ch-eng",
+                    sharesFolders: true,
+                    existing: []
+                )
                 .environment(store)
+            } else {
+                AppRoot(appearance: $appearance, path: mockup.path, seed: mockup.seed)
+                    .environment(store)
+            }
         }
     }
 }

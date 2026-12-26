@@ -37,8 +37,27 @@ struct SessionRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: layout[Space.part]) {
-            Text(title)
-                .font(.body.weight(row.status?.kind == .needsYou ? .bold : .medium))
+            switch row.bot {
+            case let .chat(face, _):
+                HStack(spacing: layout[Space.sibling]) {
+                    AnimatedBotFace(
+                        face: face,
+                        size: BotFaceSize.row,
+                        typing: row.status?.kind != .working,
+                        frozenClock: clock
+                    )
+                    Text(verbatim: title)
+                        .font(.body.weight(row.status?.kind == .needsYou ? .bold : .medium))
+                        .lineLimit(1)
+                }
+            case .channel:
+                Text(verbatim: title)
+                    .font(.body.weight(row.status?.kind == .needsYou ? .bold : .medium))
+                    .lineLimit(1)
+            case nil:
+                Text(title)
+                    .font(.body.weight(row.status?.kind == .needsYou ? .bold : .medium))
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline) {
                     origin

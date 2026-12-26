@@ -428,11 +428,11 @@ enum Fixtures {
             user(
                 "**Merge #12 next**, then tell the release lead.\n\nThe whole note stays available under the row, with its screenshot.",
                 images: [held(screenshot)],
-                origin: .session(id: shipLead.id, title: "Ship the release")
+                origin: .session(id: shipLead.id, on: nil, title: "Ship the release")
             ),
             user(
                 "## Rebase the signing PR\n\nOnce #12 lands, rebase the signing branch onto it.",
-                origin: .session(id: "8f4a2c91d7", title: nil)
+                origin: .session(id: "8f4a2c91d7", on: nil, title: nil)
             ),
             user("Go on from the turn the restart cut short.", origin: .rho(.restart)),
             user("The signing pull request merged while the session was away.", origin: .rho(.notification)),
@@ -448,9 +448,9 @@ enum Fixtures {
                 String(repeating: "Compare the latest build with the reference images and note any changes to the release checklist. ", count: 10)
                     + "Send the final report before lunch.",
                 images: [held(screenshot), held(icon, index: 1)],
-                origin: .session(id: shipLead.id, title: "Review the mobile release candidate build")
+                origin: .session(id: shipLead.id, on: nil, title: "Review the mobile release candidate build")
             ),
-            user("The build is ready.", origin: .session(id: shipLead.id, title: "Ship the release")),
+            user("The build is ready.", origin: .session(id: shipLead.id, on: nil, title: "Ship the release")),
             user("The build finished.", origin: .rho(.notification)),
         ],
         state: .idle
@@ -492,8 +492,11 @@ enum Fixtures {
         )
     }
 
-    /// The store with everything in it.
-    @MainActor static func store() -> Store {
+    /// The store with everything in it. An empty `startChoices` makes a
+    /// folder read fail, as an unreachable machine does.
+    @MainActor static func store(
+        choices: [String: StartChoices] = [workstation: startChoices, devbox: startChoices]
+    ) -> Store {
         Store(
             machines: machines,
             list: list(),
@@ -501,7 +504,7 @@ enum Fixtures {
             devices: devices(),
             agents: agents(),
             pushCenter: PushCenter(),
-            startChoices: [workstation: startChoices, devbox: startChoices],
+            startChoices: choices,
             folders: [workstation: folders, devbox: folders],
             clock: now,
             pictures: Pictures { try picture($0) }
