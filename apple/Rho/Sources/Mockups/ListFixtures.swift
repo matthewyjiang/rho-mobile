@@ -72,16 +72,26 @@ extension Fixtures {
 
     /// The core's word for each mark, as rho-ui-core's `Status::word` and
     /// `Phase::word` say them.
-    static func mark(_ kind: MarkKind) -> Mark {
+    static func mark(
+        _ kind: MarkKind,
+        progress: String? = nil,
+        state: MarkKind? = nil,
+        check: Check? = nil,
+        under: UnderMark? = nil
+    ) -> Mark {
         let word = switch kind {
         case .needsYou: "Needs you"
         case .working: "Working"
         case .done: "Done"
         case .watching: "Watching"
-        case .idle: "Idle"
+        case .failed: "Failed"
+        case .ciFailing: "CI failing"
+        case .ciRunning: "CI running"
+        case .ciPassed: "CI passed"
+        case .idle: ""
         default: "\(kind)"
         }
-        return Mark(kind: kind, progress: nil, word: word)
+        return Mark(kind: kind, progress: progress, state: state, check: check, word: word, under: under)
     }
 
     /// The projects in words, as the core's `project_names` says them.
@@ -97,7 +107,7 @@ extension Fixtures {
         _ key: SessionKey, _ projects: [String], _ title: String, _ status: MarkKind?,
         ago minutes: Int64, pinned: Bool = false, wakes: Int64? = nil
     ) -> ListRow {
-        row(key, projects, title, mark: status.map(mark), ago: minutes, pinned: pinned, wakes: wakes)
+        row(key, projects, title, mark: status.map { mark($0) }, ago: minutes, pinned: pinned, wakes: wakes)
     }
 
     static func row(
@@ -113,15 +123,15 @@ extension Fixtures {
 
     /// The moves `row` offers on `shelf`, near enough to the core's rule
     /// for the mockups: at the top of its family or under a starter.
-    static func moves(of row: ListRow, top: Bool, shelf: Shelf) -> [SessionMove] {
+    static func moves(of row: ListRow, top: Bool, shelf: Part) -> [SessionMove] {
         let busy: Set<MarkKind> = [.working, .needsYou, .asking, .waiting, .queued]
         let pin: [SessionMove] = top ? [row.pinned ? .unpin : .pin] : []
         if row.pinned || row.status.map({ busy.contains($0.kind) }) == true { return pin }
         let snoozes: [SessionMove] = [.snooze(snooze: .hour), .snooze(snooze: .fourHours), .snooze(snooze: .day)]
         let shelved: [SessionMove] = switch (top, shelf) {
-        case (false, .active): [.settle]
+        case (false, .active), (false, .working): [.settle]
         case (false, _): []
-        case (true, .active): snoozes + [.settle]
+        case (true, .active), (true, .working): snoozes + [.settle]
         case (true, .snoozed): [.restore, .settle]
         case (true, .settled): [.restore]
         }
@@ -160,7 +170,7 @@ private struct Listing {
 
     /// `row`'s index, added with the moves it offers if new: at the top
     /// of its family or under a starter, on `shelf`.
-    mutating func place(_ row: ListRow, top: Bool = false, shelf: Shelf = .active) -> Placed {
+    mutating func place(_ row: ListRow, top: Bool = false, shelf: Part = .active) -> Placed {
         if let known = rows.firstIndex(where: { $0.key == row.key }) { return Placed(index: UInt32(known), row: row) }
         var row = row
         row.moves = Fixtures.moves(of: row, top: top, shelf: shelf)
@@ -190,11 +200,12 @@ private struct Listing {
         line("session-\(placed.key)", .session(row: placed.index, activity: nil))
     }
 
-    mutating func shelf(_ shelf: Shelf, _ shelved: [ListRow], count: UInt32, open isOpen: Bool, more: UInt32 = 0) {
+    mutating func shelf(_ shelf: Part, _ shelved: [ListRow], count: UInt32, open isOpen: Bool, more: UInt32 = 0) {
         let shown = shelved.filter { shows($0) }
         guard !shown.isEmpty else { return }
         let label = switch shelf {
         case .active: "Active"
+        case .working: "Working"
         case .snoozed: "Snoozed"
         case .settled: "Settled"
         }

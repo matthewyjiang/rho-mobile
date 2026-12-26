@@ -331,7 +331,7 @@ fn starts_a_session_in_its_project_on_another_runtime() {
             matches!(refused, Err(ClientError::Daemon { message }) if message.contains("Plan or Bypass"))
         );
         machine.fake.edit_agent_setting(
-            "general.permission_mode",
+            "behavior.permission_mode",
             rho_ui_core::agent_settings::SettingValue::Text("plan".to_owned()),
         );
         let id = client

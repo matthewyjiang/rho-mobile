@@ -48,7 +48,7 @@ pub use push::{PushEnvironment, PushRegistration};
 /// rho-ui-core's own, which the app sees as they are (`event.rs`,
 /// `session_list.rs`, `start.rs`, `surface.rs`, `timeline.rs`).
 pub use rho_ui_core::{
-    session_list::{shelf::Shelf, StreamKind},
+    session_list::{Check, Part, StreamKind},
     surface::{Align, ButtonVariant, ChoiceStyle, ImageFit, ImageSize, Justify, MediaKind},
     BridgeRefusal, CertificateProblem, Checkout, ChildRole, ConnectionFailure, KeychainError, Kind,
     Lead, NoticeTone, Origin, OutputKind, RestartCost, RetryReason, RhoNotice, Runtime, Summary,
@@ -57,7 +57,7 @@ pub use rho_ui_core::{
 pub use session_list::{
     AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart, Heard, InboxActivity, ListFold,
     ListItem, ListLine, ListRow, ListSection, ListToggle, Mark, MarkKind, SectionHeader,
-    SessionListing, SessionMove, SessionOrigin, Snooze,
+    SessionListing, SessionMove, SessionOrigin, Snooze, UnderMark,
 };
 pub use snapshot::{
     InputForm, InputOption, InputPrompt, OptionKind, QuestionOption, QuestionPrompt, TextBox,

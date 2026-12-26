@@ -166,21 +166,131 @@ struct RowStatus: View {
 }
 
 /// A mark's icon and word, in its color, with how far a workstream got
-/// before it, muted, as rho-ui draws a rollup.
+/// before it (and its pull request's state and check dot when present) and
+/// what presses under it after, as rho-ui draws a rollup.
 struct MarkLabel: View {
     let mark: Mark
     @ScaledLayout private var layout
 
     var body: some View {
-        HStack(spacing: layout[Space.part]) {
-            if let progress = mark.progress {
+        let hasProgress = mark.progress != nil
+        let hasWord = !mark.word.isEmpty
+        let hasUnder = mark.under != nil
+        let partCount = (hasProgress ? 1 : 0) + (hasWord ? 1 : 0) + (hasUnder ? 1 : 0)
+        if partCount > 1 {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: layout[Space.part]) {
+                    progressBlock
+                    if hasProgress && (hasWord || hasUnder) {
+                        Text("·").foregroundStyle(.secondary)
+                    }
+                    wordBlock
+                    if hasWord && hasUnder {
+                        Text("·").foregroundStyle(.secondary)
+                    }
+                    underBlock
+                }
+                if hasProgress && hasWord && hasUnder {
+                    VStack(alignment: .leading, spacing: layout[Row.detail]) {
+                        HStack(spacing: layout[Space.part]) {
+                            progressBlock
+                            Text("·").foregroundStyle(.secondary)
+                            wordBlock
+                        }
+                        underBlock
+                    }
+                }
+                VStack(alignment: .leading, spacing: layout[Row.detail]) {
+                    progressBlock
+                    wordBlock
+                    underBlock
+                }
+            }
+        } else {
+            HStack(spacing: layout[Space.part]) {
+                progressBlock
+                wordBlock
+                underBlock
+            }
+        }
+    }
+
+    @ViewBuilder private var progressBlock: some View {
+        if let progress = mark.progress {
+            HStack(spacing: layout[Space.part]) {
+                if let state = mark.state {
+                    Image(systemName: state.symbol)
+                        .imageScale(.small)
+                        .foregroundStyle(state.color)
+                        .accessibilityHidden(true)
+                }
                 Text(progress)
                     .foregroundStyle(.secondary)
-                Text("·")
-                    .foregroundStyle(.secondary)
+                if let check = mark.check {
+                    CheckDot(check: check)
+                }
             }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    @ViewBuilder private var wordBlock: some View {
+        if !mark.word.isEmpty {
             StatusLabel(mark.word, systemImage: mark.kind.symbol)
                 .foregroundStyle(mark.kind.color)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    @ViewBuilder private var underBlock: some View {
+        if let under = mark.under {
+            StatusLabel(under.word, systemImage: under.kind.symbol)
+                .foregroundStyle(under.kind.color)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+}
+
+/// The dot of checks beside a pull request's progress: a ring while they
+/// run or are unknown, filled once they end, green or red (rho-ui
+/// `pr_mark.rs` `dot`).
+private struct CheckDot: View {
+    let check: Check
+    @ScaledLayout private var layout
+
+    var body: some View {
+        let size = layout[Row.checkDot]
+        Group {
+            switch check {
+            case .failing:
+                Circle().fill(Color.rhoDanger)
+            case .passed:
+                Circle().fill(Color.rhoSuccess)
+            case .running:
+                Circle().strokeBorder(Color.rhoWarning, lineWidth: Stroke.hairline.points)
+            case .unknown:
+                Circle().strokeBorder(.secondary, lineWidth: Stroke.hairline.points)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityLabel(check.label)
+    }
+}
+
+extension Mark {
+    /// Whether the mark has anything to draw.
+    var hasContent: Bool {
+        progress != nil || !word.isEmpty || under != nil
+    }
+}
+
+extension Check {
+    var label: String {
+        switch self {
+        case .failing: "Checks failing"
+        case .running: "Checks running"
+        case .passed: "Checks passed"
+        case .unknown: "Checks unknown"
         }
     }
 }
@@ -243,8 +353,10 @@ struct TreeRowView: View {
                 Text(row.plainTitle)
                     .foregroundStyle(row.finished ? .secondary : .primary)
                     .lineLimit(2)
-                MarkLabel(mark: mark)
-                    .font(.subheadline)
+                if mark.hasContent {
+                    MarkLabel(mark: mark)
+                        .font(.subheadline)
+                }
             }
         }
         .padding(.vertical, layout[Row.verticalInset])
@@ -344,16 +456,17 @@ extension MarkKind {
     var symbol: String {
         switch self {
         case .needsYou: "exclamationmark.circle" // CircleAlert
-        case .cantRestore: "exclamationmark.triangle" // TriangleAlert
+        case .cantRestore, .conflicts: "exclamationmark.triangle" // TriangleAlert
         case .working, .ciRunning: "circle.dashed" // CircleDashed
         case .asking: "questionmark.bubble" // MessageCircleQuestionMark
         case .waiting, .queued: "hourglass" // Hourglass
         case .watching: "eye" // Eye
         case .done, .ciPassed: "checkmark.circle" // CircleCheck
+        case .ciUnknown: "questionmark.circle" // CircleQuestionMark
         case .finished: "checkmark" // Check
         case .failed, .ciFailing: "xmark.circle" // CircleX
         case .stopped: "circle.slash" // CircleSlash
-        case .merged: "arrow.triangle.merge" // GitMerge
+        case .merged, .ready: "arrow.triangle.merge" // GitMerge
         case .open, .draft, .closed: "arrow.triangle.pull" // GitPullRequest and its kin
         case .idle: "circle" // Circle
         }
@@ -361,12 +474,12 @@ extension MarkKind {
 
     var color: Color {
         switch self {
-        case .needsYou, .cantRestore: .rhoWarning
+        case .needsYou, .cantRestore, .conflicts: .rhoWarning
         case .working, .asking: .rhoBlue
-        case .done, .ciPassed, .open: .rhoSuccess
+        case .done, .ciPassed, .open, .ready: .rhoSuccess
         case .failed, .ciFailing, .closed: .rhoDanger
         case .merged: .rhoMerged
-        case .waiting, .queued, .watching, .finished, .stopped, .ciRunning, .draft, .idle: .secondary
+        case .waiting, .queued, .watching, .finished, .stopped, .ciRunning, .ciUnknown, .draft, .idle: .secondary
         }
     }
 }
@@ -380,12 +493,13 @@ extension StreamKind {
     }
 }
 
-extension Shelf {
-    /// The icon of the move that puts a session on it (rho-ui `sidebar.rs`
-    /// `ShelfAction::icon`).
+extension Part {
+    /// The icon of the shelf or move that puts a session on it (rho-ui
+    /// `sidebar.rs`).
     var symbol: String {
         switch self {
         case .active: "arrow.uturn.backward" // Undo2, Restore
+        case .working: "circle.dashed" // CircleDashed
         case .snoozed: "alarm" // AlarmClock
         case .settled: "checkmark" // Check, Settle
         }

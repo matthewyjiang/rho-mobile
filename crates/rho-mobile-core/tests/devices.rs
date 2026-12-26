@@ -273,7 +273,7 @@ fn says_why_it_lists_no_devices() {
     assert_eq!(
         refusal(old, true),
         ClientError::Daemon {
-            message: "this machine's rho is too old to manage paired devices".to_owned()
+            message: "its Rho is too old to manage paired devices".to_owned()
         }
     );
     let ClientError::Daemon { message } = refusal(Script::default(), false) else {

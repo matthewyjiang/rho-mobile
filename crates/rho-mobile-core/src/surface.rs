@@ -142,6 +142,19 @@ pub enum SurfaceNode {
         /// What it shows.
         body: Option<Box<SurfaceNode>>,
     },
+    /// A collapsible section with always-visible actions.
+    Collapsible {
+        /// Inline Markdown heading.
+        title: String,
+        /// Optional status icon before the title.
+        icon: Option<String>,
+        /// Initially expanded, until the reader chooses otherwise.
+        open: bool,
+        /// Always visible beside the title.
+        actions: Vec<SurfaceNode>,
+        /// Shown below the title when open.
+        content: Option<Box<SurfaceNode>>,
+    },
     /// A dialog its trigger opens.
     Modal {
         /// What the trigger shows.
@@ -914,6 +927,20 @@ impl Reader<'_> {
                         .map(|body| Box::new(self.node(body))),
                 }
             }
+            Node::Collapsible(collapsible) => SurfaceNode::Collapsible {
+                title: collapsible.title.clone(),
+                icon: collapsible.icon.clone(),
+                open: collapsible.open,
+                actions: collapsible
+                    .actions
+                    .iter()
+                    .map(|child| self.node(&child.node))
+                    .collect(),
+                content: collapsible
+                    .content
+                    .as_deref()
+                    .map(|content| Box::new(self.node(content))),
+            },
             Node::Modal(modal) => SurfaceNode::Modal {
                 label: label(&modal.trigger),
                 accessible_name: modal.accessible_name.clone(),

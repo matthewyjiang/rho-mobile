@@ -24,7 +24,8 @@ use rho_ui_core::{
 };
 
 use super::listing::{
-    asked, count, line_key, list_row, pr_state, rollup_mark, stream_id, stream_mark, ListRow, Mark,
+    asked, count, line_key, list_row, pr_state, pr_summary, rollup_mark, stream_id, stream_mark,
+    ListRow, Mark,
 };
 
 /// A session's agents, as rho-ui's desktop lists them in its Agents tab:
@@ -270,7 +271,7 @@ impl Stage {
     /// with no open pull request is finished; anything else is in progress.
     fn of(row: &Row, pull_requests: &HashMap<SessionKey, SessionPullRequests>) -> Self {
         let pr = (!row.is_delegated())
-            .then(|| pr_state(pull_requests, &row.id))
+            .then(|| pr_summary(pull_requests, &row.id))
             .flatten();
         let pr_ended = pr.is_some_and(|pr| {
             matches!(
@@ -289,6 +290,7 @@ impl Stage {
                 | Status::Background
                 | Status::Watching
                 | Status::Queued(_)
+                | Status::Failed
                 | Status::Done,
             )
             | None => Stage::InProgress,
@@ -332,7 +334,7 @@ fn stream_lines<'l>(
             id: format!("worker-{}", line_key(worker)),
             item: AgentItem::Worker {
                 row: rows.at(worker),
-                mark: rollup_mark(worker.rollup(pr_state(pull_requests, &worker.id))),
+                mark: rollup_mark(list.session_rollup(worker, pr_state(pull_requests, &worker.id))),
             },
         }
     });

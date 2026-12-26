@@ -16,16 +16,16 @@ use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
     sync::Arc,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use rho_ui_core::{
     session_list::{
-        Activity, Filter, JobSession, LiveSession, RemoteSession, Row, SavedSession, SessionList,
-        StartedBy, UNTITLED,
+        Activity, Filter, JobSession, LiveSession, RemoteSession, Row, SavedSession, Section,
+        SessionList, StartedBy, UNTITLED,
     },
     DaemonIdentity, GitFolder, Kind, MachineId, NewSessionMark, Runtime, SessionId, SessionKey,
-    SessionMark, SessionPullRequests,
+    SessionMark, SessionPullRequests, TurnInstant,
 };
 
 mod agents;
@@ -40,7 +40,7 @@ pub(crate) use follow::{follow, PullRequestList, Read};
 use listing::listing;
 pub use listing::{
     Heard, InboxActivity, ListFold, ListItem, ListLine, ListRow, ListSection, ListToggle, Mark,
-    MarkKind, SectionHeader, SessionListing, SessionOrigin,
+    MarkKind, SectionHeader, SessionListing, SessionOrigin, UnderMark,
 };
 pub use moves::{SessionMove, Snooze};
 use workspaces::Workspaces;
@@ -92,12 +92,12 @@ impl Sessions {
             .map(|(id, child)| (key(id), child.clone()))
             .collect();
         self.list.set_children(&machine, children);
-        let seen = jobs
-            .seen
+        let turns = jobs
+            .last_turns
             .iter()
-            .map(|(id, seen)| (key(id), *seen))
+            .map(|(id, turn)| (key(id), *turn))
             .collect();
-        self.list.set_seen(&machine, seen);
+        self.list.set_last_turns(&machine, turns);
         let active = jobs
             .active
             .iter()
@@ -108,6 +108,7 @@ impl Sessions {
                 title: job.title().map(Arc::from),
                 activity: job.activity(),
                 turn_elapsed: job.turn_elapsed(),
+                waits_since: job.waits_since(),
                 parent: job.parent().map(key),
                 parent_address: job.parent_address().cloned(),
                 started_by: job.started_by_machine().cloned(),
@@ -117,7 +118,7 @@ impl Sessions {
             })
             .collect();
         self.list
-            .set_jobs(&machine, active, Instant::now(), now_unix());
+            .set_jobs(&machine, active, TurnInstant::now(), now_unix());
         if let Some(saved) = saved {
             self.set_saved(&machine, saved);
         }
@@ -229,7 +230,7 @@ impl Sessions {
     /// Opens, folds or pages what `toggle` names.
     pub(crate) fn toggle(&mut self, toggle: &ListToggle) {
         match toggle {
-            ListToggle::Leads => self.list.toggle_leads(),
+            ListToggle::Leads => self.list.toggle_section(Section::Leads),
             ListToggle::Shelf { shelf } => self.list.toggle(*shelf),
             ListToggle::More { shelf } => self.list.show_more(*shelf),
         }
@@ -423,7 +424,8 @@ impl Sessions {
         self.list.set_filter(filter);
         let named = self.workspaces.named();
         let watching = self.watching();
-        self.list.rebuild(now_unix(), &watching, named);
+        self.list
+            .rebuild(now_unix(), TurnInstant::now(), &watching, named);
         let prs = &self.pull_requests;
         let listing = listing(&self.list, named, prs);
         self.agents_shown.retain(|key, _| followed.contains(key));
