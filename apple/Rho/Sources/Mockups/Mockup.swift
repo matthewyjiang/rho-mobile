@@ -22,7 +22,7 @@ struct Mockup: Identifiable {
     }
 
     static let all: [Mockup] = pair + machines + list + session + approval + questions + devices + notification + connection
-        + agents + start + pictures + markdown + tables + settings + surfaces
+        + agents + start + pictures + markdown + tables + settings + surfaces + bots
 
     static func named(_ name: String) -> Mockup? { all.first { $0.id == name } }
 
@@ -581,6 +581,33 @@ extension Mockup {
         Mockup(id: "14-surface-closed", path: [tally], change: showing(Fixtures.deployClosed, in: Fixtures.surfaceAsked)),
         Mockup(id: "14-surface-inputs", path: [tally], seed: Seed(transcriptY: 0), change: showing(Fixtures.everyInput, in: Fixtures.surfaceShown)),
         Mockup(id: "14-surface-report", path: [tally], change: showing(Fixtures.buildReport, in: Fixtures.surfaceShown)),
+    ]
+
+    // MARK: 15. Bots
+
+    static let bots = [
+        Mockup(id: "15-bot-empty", path: [.settings, .bot]) { store in
+            store.bots = Fixtures.botsEmpty
+        },
+        Mockup(id: "15-bot-discord", path: [.settings, .bot]) { store in
+            store.bots = Fixtures.botsPresent
+        },
+        Mockup(id: "15-bot-face-picker", path: [.settings, .bot], seed: Seed(sheet: .addBot(BotAddSheet.Start(
+            machine: Fixtures.workstation,
+            name: "Mochi",
+            face: .cat
+        )))) { store in
+            store.bots = Fixtures.botsEmpty
+        },
+        Mockup(id: "15-bot-chat", path: [.session(Fixtures.botChatKey)]) { store in
+            store.bots = Fixtures.botsPresent
+            store.list = Fixtures.listWithBot()
+            store.timelines[Fixtures.botChatKey] = Fixtures.botChatTimeline
+        },
+        Mockup(id: "15-bot-list") { store in
+            store.bots = Fixtures.botsPresent
+            store.list = Fixtures.listWithBot()
+        },
     ]
 }
 

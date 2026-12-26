@@ -49,11 +49,14 @@ struct MessageRow: View {
         // say whether an equation was a block, so one leads as its formula
         // where markdown-rs drops the block.
         switch origin {
-        case let .session(id, title):
+        case let .session(id, _, title):
             return .words(
                 Markdown.lead(text),
                 sender: MessageLine.Sender(id: id, title: title ?? "Session \(id.prefix(8))")
             )
+        case let .discord(asked):
+            let latest = asked.messages.last?.text ?? text
+            return .words("\(asked.name) in #\(asked.channel): \(latest)", sender: nil)
         case let .rho(notice):
             let text = switch notice {
             case .restart: "Rho restarted and continued the interrupted turn"

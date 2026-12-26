@@ -13,6 +13,8 @@ struct Seed {
         case pairDevice(PairDeviceSheet.Start)
         /// Start a session or a lead, as set up so far.
         case start(StartView.Setup)
+        /// Add a bot, showing the face picker.
+        case addBot(BotAddSheet.Start)
     }
 
     var sheet: Sheet?
@@ -49,5 +51,9 @@ struct Seed {
 
     var starting: StartView.Setup? {
         if case let .start(start) = sheet { start } else { nil }
+    }
+
+    var addBot: BotAddSheet.Start? {
+        if case let .addBot(start) = sheet { start } else { nil }
     }
 }

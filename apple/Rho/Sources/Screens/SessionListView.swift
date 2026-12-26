@@ -6,6 +6,7 @@ struct SessionListView: View {
     @Environment(Store.self) private var store
 
     @State private var query = ""
+    @State private var expandedBots: Set<SessionKey> = []
     /// The machine the filter narrows the list to.
     @State var filter: String?
     /// The pairing sheet, while it shows.
@@ -136,9 +137,9 @@ struct SessionListView: View {
     @ViewBuilder private func line(_ item: ListItem, in listing: SessionListing) -> some View {
         switch item {
         case let .lead(ix, activity):
-            inboxRow(listing.row(ix), activity: activity, in: listing)
-        case let .session(ix, activity):
-            inboxRow(listing.row(ix), activity: activity, in: listing)
+            inboxRow(listing.row(ix), activity: activity, channels: [], in: listing)
+        case let .session(ix, activity, channels):
+            inboxRow(listing.row(ix), activity: activity, channels: channels, in: listing)
         case let .shelved(ix):
             let row = listing.row(ix)
             rowLink(row) {
@@ -155,10 +156,15 @@ struct SessionListView: View {
         }
     }
 
-    private func inboxRow(_ row: ListRow, activity: InboxActivity?, in listing: SessionListing) -> some View {
+    private func inboxRow(
+        _ row: ListRow, activity: InboxActivity?, channels: [UInt32], in listing: SessionListing
+    ) -> some View {
         VStack(alignment: .leading, spacing: Space.joined.points) {
             rowLink(row) {
                 SessionRowView(title: row.title, row: row, machine: machineLabel(row), clock: store.clock)
+            }
+            if !channels.isEmpty {
+                botChannelsFold(for: row, channels: channels, in: listing)
             }
             if let activity, let detail = activity.detail {
                 let requester = activity.onlyRequest.map { listing.row($0) }
@@ -193,18 +199,79 @@ struct SessionListView: View {
         .disabled(!store.hasCurrentList(row.machine))
     }
 
+    @ViewBuilder
+    private func botChannelsFold(for row: ListRow, channels: [UInt32], in listing: SessionListing) -> some View {
+        let isExpanded = expandedBots.contains(row.key)
+        Button {
+            if isExpanded {
+                expandedBots.remove(row.key)
+            } else {
+                expandedBots.insert(row.key)
+            }
+        } label: {
+            HStack(spacing: Space.part.points) {
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.forward")
+                    .imageScale(.small)
+                    .accessibilityHidden(true)
+                Text(channels.count == 1 ? "1 channel" : "\(channels.count) channels")
+                Spacer(minLength: Space.joined.points)
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .frame(minHeight: Control.hitArea.points)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(channels.count == 1 ? "1 channel" : "\(channels.count) channels")
+        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+
+        if isExpanded {
+            ForEach(channels, id: \.self) { index in
+                let channelRow = listing.row(index)
+                rowLink(channelRow) {
+                    SessionRowView(
+                        title: channelRow.title,
+                        row: channelRow,
+                        machine: nil,
+                        clock: store.clock
+                    )
+                }
+                .padding(.leading, Space.group.points)
+            }
+        }
+    }
+
     /// `row`'s content, opening its session unless only a machine the app
     /// doesn't reach lists it, as rho-ui's sidebar gives such a row no click.
     @ViewBuilder private func rowLink<Content: View>(_ row: ListRow, @ViewBuilder content: () -> Content) -> some View {
         if row.heardOnly {
             content()
         } else {
-            Button { open(.session(row.key)) } label: {
+            Button { openRow(row) } label: {
                 content()
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+        }
+    }
+
+    private func openRow(_ row: ListRow) {
+        switch row.bot {
+        case .chat(_, standIn: true):
+            Task {
+                if let key = try? await store.openBot(machine: row.machine) {
+                    open(.session(key))
+                }
+            }
+        case let .channel(openChannelId?):
+            Task {
+                if let key = try? await store.openBotChannel(machine: row.machine, channel: openChannelId) {
+                    open(.session(key))
+                }
+            }
+        case .chat(_, standIn: false), .channel(nil), nil:
+            open(.session(row.key))
         }
     }
 
