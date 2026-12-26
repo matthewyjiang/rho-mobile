@@ -45,6 +45,8 @@ struct LoadedTimeline {
     var state: TurnState
     var composing: Composing
     var earlier: UInt64?
+    /// The bot chat, when this session is one.
+    var botChat: BotChat?
 
     init(_ timeline: SessionTimeline) {
         rows = TimelineRows(timeline.rows)
@@ -53,6 +55,7 @@ struct LoadedTimeline {
         state = timeline.state
         composing = timeline.composing
         earlier = timeline.earlier
+        botChat = timeline.botChat
     }
 
     /// The rows before the first turn's prompt, which no turn holds.
@@ -75,6 +78,7 @@ struct LoadedTimeline {
         turns.insert(contentsOf: page.turns, at: 0)
         state = page.state
         earlier = page.earlier
+        botChat = page.botChat
     }
 
     /// Applies a `ClientEvent.timelineChanged`: the rows and turns from
@@ -89,6 +93,7 @@ struct LoadedTimeline {
         }
         rows.replaceTail(from: rowsFrom, with: change.rows)
         turns.replaceSubrange(turnsFrom..., with: change.turns)
+        botChat = change.botChat
         return true
     }
 

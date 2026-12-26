@@ -6,14 +6,15 @@ use std::collections::HashMap;
 
 use rho_ui_core::{
     session_list::{
-        shelf, AskLine, Check, Counts, Fold, Item, Named, Note, Origin, Part, PrState, Progress,
-        Rollup, Row, Says, Section, SectionLine, SessionList, Status, Stream, StreamKind,
+        shelf, AskLine, BotSeat, Check, Counts, Fold, Item, Named, Note, Origin, Part, PrState,
+        Progress, Rollup, Row, Says, Section, SectionLine, SessionList, Status, Stream, StreamKind,
         SHELF_PAGE,
     },
     Kind, PullRequestState, PullRequestSummary, RunEnd, SessionKey, SessionPullRequests,
 };
 
 use super::moves::{self, SessionMove};
+use crate::bot::BotFace;
 
 /// The session list as the app draws it: its sections, in order, and the
 /// sessions their lines point at.
@@ -139,6 +140,28 @@ pub struct ListRow {
     /// agent there, such as an MCP client: rho-ui's sidebar tags such a
     /// row "from node0 · grok" while it folds under nothing.
     pub origin: Option<SessionOrigin>,
+    /// Whether this row belongs to a machine's bot: its pinned private chat
+    /// (with face) or a Discord channel session folded under it.
+    pub bot: Option<ListBotKind>,
+}
+
+/// How a session list row belongs to a machine's bot.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ListBotKind {
+    /// The bot's pinned private chat row at the head of the list.
+    Chat {
+        /// The bot's selected face.
+        face: BotFace,
+        /// True when the chat has never been opened (`id == "bot:"`) and
+        /// opens through `Client::open_bot`.
+        stand_in: bool,
+    },
+    /// A Discord channel session folded under the bot's row.
+    Channel {
+        /// Channel id when the row stands in and opens through
+        /// `Client::open_bot_channel`; `None` when the session opens directly.
+        open_channel_id: Option<String>,
+    },
 }
 
 /// What the machine whose session started a session on another machine
@@ -314,6 +337,9 @@ pub enum ListItem {
         row: u32,
         /// Its agents, when it has any.
         activity: Option<InboxActivity>,
+        /// Discord channel sessions folded under a bot row; empty for other
+        /// sessions.
+        channels: Vec<u32>,
     },
     /// A snoozed or settled session.
     Shelved {
@@ -389,17 +415,41 @@ pub(super) fn listing<'a>(
     pull_requests: &HashMap<SessionKey, SessionPullRequests>,
 ) -> SessionListing {
     let mut index: HashMap<&SessionKey, u32> = HashMap::new();
-    let rows = list
-        .rows()
-        .enumerate()
-        .map(|(ix, row)| {
-            index.insert(&row.id, count(ix));
-            list_row(list, row, &named)
-        })
-        .collect();
+    let mut rows: Vec<ListRow> = Vec::new();
+    for row in list.rows() {
+        index_row(list, row, &named, &mut index, &mut rows);
+    }
+    // Stand-in bot rows (id "bot:") and bot channel rows not yet saved are
+    // filtered out of `list.rows()`; ensure every visible item and bot
+    // channel child is indexed.
+    for &item in list.items() {
+        if let Item::Lead(ix) | Item::Session(ix) | Item::Shelved(ix) = item {
+            let row = list.row_at(ix);
+            index_row(list, row, &named, &mut index, &mut rows);
+            if row.bot.is_some() {
+                for child in list.children_of(&row.id) {
+                    index_row(list, child, &named, &mut index, &mut rows);
+                }
+            }
+        }
+    }
     SessionListing {
         sections: sections(list, &index, pull_requests),
         rows,
+    }
+}
+
+fn index_row<'l, 'a>(
+    list: &'l SessionList,
+    row: &'l Row,
+    named: &impl Fn(Kind, Option<usize>, &[usize]) -> Named<'a>,
+    index: &mut HashMap<&'l SessionKey, u32>,
+    rows: &mut Vec<ListRow>,
+) {
+    if !index.contains_key(&row.id) {
+        let ix = count(rows.len());
+        index.insert(&row.id, ix);
+        rows.push(list_row(list, row, named));
     }
 }
 
@@ -502,7 +552,25 @@ pub(super) fn list_row<'a>(
             detached_since: heard.detached_since,
         }),
         origin: list.origin(row).map(SessionOrigin::of),
+        bot: bot_kind(row),
     }
+}
+
+fn bot_kind(row: &Row) -> Option<ListBotKind> {
+    if let Some(face) = row.bot {
+        return Some(ListBotKind::Chat {
+            face: face.into(),
+            stand_in: matches!(row.opens_through_bot(), Some(BotSeat::Chat)),
+        });
+    }
+    if row.is_channels() {
+        let open_channel_id = match row.opens_through_bot() {
+            Some(BotSeat::Channel(id)) => Some(id.clone()),
+            _ => None,
+        };
+        return Some(ListBotKind::Channel { open_channel_id });
+    }
+    None
 }
 
 /// A line's item `item`, its rows by `at`, under its ID; `None` for an
@@ -554,11 +622,20 @@ fn line(
                 done: count(counts.done),
                 ..InboxActivity::default()
             });
+            let channels = if row.bot.is_some() {
+                list.children_of(&row.id)
+                    .filter(|child| child.is_channels())
+                    .filter_map(|child| index.get(&child.id).copied())
+                    .collect()
+            } else {
+                Vec::new()
+            };
             (
                 format!("session-{}", key(ix)),
                 ListItem::Session {
                     row: at(ix)?,
                     activity,
+                    channels,
                 },
             )
         }

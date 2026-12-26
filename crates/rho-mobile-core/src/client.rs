@@ -29,6 +29,7 @@ use tokio::{
 };
 
 use crate::{
+    bot::{Bots, MachineBotEntry},
     event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume},
     handoff::Listed,
     image::{self, ImageError, ImageRef},
@@ -208,6 +209,7 @@ impl Client {
                 entries: BTreeMap::new(),
                 retiring: Vec::new(),
                 sessions: Sessions::default(),
+                bots: Bots::default(),
                 joins: Joins::default(),
                 known_daemons: BTreeMap::new(),
                 focus: Focus::Focused,
@@ -553,6 +555,10 @@ impl Client {
             };
             let daemon = link.state().follow(machine, session, role)?;
             link.read_continues(&machines.sessions, session);
+            let seat = machines.bots.seat(machine, session);
+            if let Some(open) = link.state().sessions.get_mut(session) {
+                open.transcript.set_chat(seat);
+            }
             link.touch();
             // A change since the app read its agents, before this follow,
             // comes now.
@@ -1075,6 +1081,10 @@ impl Client {
         self.inner.machine(id)?.daemon(id)
     }
 
+    pub(crate) fn bots_snapshot(&self) -> Vec<MachineBotEntry> {
+        lock(&self.inner.machines).bots.snapshot()
+    }
+
     /// The connection to machine `id`, together with its pairing generation.
     pub(crate) fn daemon_with_pairing(&self, id: &str) -> Result<(u64, Daemon), ClientError> {
         let link = self.inner.machine(id)?;
@@ -1303,6 +1313,7 @@ pub(crate) struct Machines {
     /// wait for retiring writers even if it gets a new local machine ID.
     retiring: Vec<(BridgeAddress, watch::Receiver<()>)>,
     sessions: Sessions,
+    pub(crate) bots: Bots,
     pub(crate) joins: Joins,
     /// Persisted or learned daemon IDs for paired machines, keyed by local
     /// machine ID, including machines that have not connected in this process.
@@ -1342,6 +1353,11 @@ impl Machines {
         self.joins.dismiss(id);
         self.known_daemons.remove(id);
         link.silence();
+        if self.bots.forget(id) {
+            self.events.send(ClientEvent::BotsChanged {
+                bots: self.bots.snapshot(),
+            });
+        }
         self.sessions.remove_machine(id);
         self.emit_list();
         Some(link)
@@ -1453,6 +1469,58 @@ impl Machines {
         let machines = self.entries.keys().map(String::as_str);
         if let Some(list) = self.sessions.rebuild(machines, &followed) {
             self.events.send(ClientEvent::SessionsChanged { list });
+        }
+    }
+
+    /// Emits `BotsChanged`, feeds the updated bots into the session list,
+    /// and emits `SessionsChanged` if the list changed.
+    fn emit_bots(&mut self) {
+        self.events.send(ClientEvent::BotsChanged {
+            bots: self.bots.snapshot(),
+        });
+        if self.sessions.sync_bots(&self.bots) {
+            self.emit_list();
+        }
+        self.refresh_bot_chats();
+    }
+
+    /// A followed session becomes a bot chat, or stops being one, when the
+    /// bot listing says so. The timeline already shown is sent again.
+    fn refresh_bot_chats(&mut self) {
+        let seats: Vec<(String, String, Option<bool>)> = self
+            .entries
+            .iter()
+            .flat_map(|(machine, entry)| {
+                let state = entry.link.state();
+                state
+                    .sessions
+                    .keys()
+                    .map(|session| {
+                        (
+                            machine.clone(),
+                            session.clone(),
+                            self.bots.seat(machine, session),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        for (machine, session, seat) in seats {
+            let Some(entry) = self.entries.get(&machine) else {
+                continue;
+            };
+            let mut state = entry.link.state();
+            let Some((events, open)) = state.session(&session) else {
+                continue;
+            };
+            if !open.transcript.set_chat(seat) || !open.caught_up() {
+                continue;
+            }
+            events.send(ClientEvent::TimelineChanged {
+                machine: machine.clone(),
+                session: session.clone(),
+                change: open.transcript.chat_change(&open.session),
+            });
         }
     }
 }
@@ -2648,6 +2716,18 @@ impl MachineLink {
                     .expect("current link")
                     .list_state = None;
                 machines.sessions.disconnected(&self.id);
+                let forgot = machines.bots.forget(&self.id);
+                if forgot {
+                    let snapshot = machines.bots.snapshot();
+                    machines
+                        .events
+                        .send(ClientEvent::BotsChanged { bots: snapshot });
+                    let Machines { sessions, bots, .. } = &mut *machines;
+                    sessions.sync_bots(bots);
+                }
+                if forgot {
+                    machines.refresh_bot_chats();
+                }
                 machines.emit_list();
             }
         }
@@ -2683,6 +2763,17 @@ impl MachineLink {
                     .insert(machine.id.clone(), identity.id.clone());
             }
             machines.sessions.connected(&machine.id, identity);
+            if machines
+                .bots
+                .connected(&machine.id, generation, daemon.info())
+            {
+                let snapshot = machines.bots.snapshot();
+                machines
+                    .events
+                    .send(ClientEvent::BotsChanged { bots: snapshot });
+                let Machines { sessions, bots, .. } = &mut *machines;
+                sessions.sync_bots(bots);
+            }
             machines.emit_list();
             machines.joins.notify_all();
         }
@@ -2702,8 +2793,20 @@ impl MachineLink {
                     .await;
             }
         });
-        futures::future::join(
+        let bot_read = async {
+            if daemon.info().keeps_bot() {
+                let result = daemon.bot().await;
+                let mut machines = lock(&inner.machines);
+                if machines.on_connection(&machine, generation)
+                    && machines.bots.read(&machine.id, generation, result)
+                {
+                    machines.emit_bots();
+                }
+            }
+        };
+        futures::future::join3(
             futures::future::join_all(attaches),
+            bot_read,
             session_list::follow(
                 &daemon,
                 &machine.relist,
@@ -3025,6 +3128,15 @@ impl MachineLink {
                 // again.
                 Detached::Restarting | Detached::Stopping => {}
             },
+            DaemonEvent::BotChanged(state) => {
+                let generation = self.state().generation;
+                let mut machines = lock(&inner.machines);
+                if machines.on_connection(self, generation)
+                    && machines.bots.changed(&self.id, generation, state)
+                {
+                    machines.emit_bots();
+                }
+            }
             // Not the phone's: settings, logins, and the link's state,
             // which the connection's loop reads itself.
             _ => {}
@@ -3071,6 +3183,7 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
             resume,
             timeline,
         });
+        open.transcript.shown_replay();
         return;
     }
     note_composing(events, machine, session, open);
@@ -3080,6 +3193,7 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
             session: session.to_owned(),
             change: open.transcript.change(&open.session, changed),
         });
+        open.transcript.shown_replay();
     }
     if open.shown_state.as_ref() != Some(&state) {
         open.shown_state = Some(state.clone());

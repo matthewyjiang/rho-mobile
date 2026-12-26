@@ -379,15 +379,24 @@ struct SessionView: View {
     /// The composer, or the line that takes its place while a subagent's
     /// run writes the session and after one rho can't continue.
     @ViewBuilder private var composerArea: some View {
-        if let composing = timeline?.composing {
-            switch composing.writer {
-            case .person, .ended(continuable: true):
-                composer
-            case .run, .ended(continuable: false):
-                SubagentStatusLine(composing: composing)
+        VStack(alignment: .leading, spacing: layout[Space.part]) {
+            if let botFace = store.botFace(for: key), timeline?.botChat != nil {
+                BotActivityLine(
+                    face: botFace,
+                    activity: timeline?.botChat?.activity,
+                    frozenClock: store.clock
+                )
             }
-        } else {
-            composer
+            if let composing = timeline?.composing {
+                switch composing.writer {
+                case .person, .ended(continuable: true):
+                    composer
+                case .run, .ended(continuable: false):
+                    SubagentStatusLine(composing: composing)
+                }
+            } else {
+                composer
+            }
         }
     }
 
@@ -472,6 +481,11 @@ struct SessionView: View {
 
     private func marker(in timeline: LoadedTimeline) -> TranscriptMarker.Target? {
         guard timeline.earlier != nil else { return nil }
+        // A bot chat draws its own rows. The marker has to land on one of
+        // those, not on a work row the plain chat leaves out.
+        if let chat = timeline.botChat {
+            return chat.rows.first.map { .row($0.entry) }
+        }
         for (index, row) in timeline.rows.enumerated() {
             switch row {
             case .surface, .wake(_, _, true): continue

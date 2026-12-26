@@ -1,0 +1,573 @@
+//! Integration tests for bot state, daemon API wrappers, and session list
+//! bot pinning/channel folding over rho-ui-core's fake daemon and bridge.
+
+use std::{future::Future, time::Duration};
+
+use rho_mobile_core::{
+    BotChannelEdit, BotChatRow, BotConnectionState, BotFace, BotLevel, BotListing, BotPartKind,
+    Client, ClientEvent, ListBotKind, ListItem, Machine, MachineBotEntry,
+};
+use rho_ui_core::{
+    fake_bridge::FakeBridge,
+    fake_daemon::{BotMethods, Delivered, FakeDaemon, Script, REFUSED_BOT_TOKEN},
+    Asked, DiscordMessage, Origin, SessionId,
+};
+use smol::block_on;
+
+const TOKEN: &str = "rho_daemon_0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a";
+const WAIT: Duration = Duration::from_secs(5);
+
+async fn within<T>(what: &str, future: impl Future<Output = T>) -> T {
+    let timeout = async {
+        smol::Timer::after(WAIT).await;
+        None
+    };
+    smol::future::or(async { Some(future.await) }, timeout)
+        .await
+        .unwrap_or_else(|| panic!("{what} took over {WAIT:?}"))
+}
+
+async fn wait_for_bots(
+    client: &Client,
+    mut check: impl FnMut(&[MachineBotEntry]) -> bool,
+) -> Vec<MachineBotEntry> {
+    let current = client.bots();
+    if check(&current) {
+        return current;
+    }
+    within("bot state", async {
+        loop {
+            let event = client.next_event().await;
+            if let ClientEvent::BotsChanged { bots } = event {
+                if check(&bots) {
+                    return bots;
+                }
+            }
+        }
+    })
+    .await
+}
+
+async fn connected_served(id: &str) -> (FakeDaemon, FakeBridge, Client) {
+    let daemon = FakeDaemon::start(Script {
+        bot: BotMethods::Served,
+        ..Script::default()
+    });
+    let bridge = FakeBridge::set_up(&daemon, TOKEN);
+    let client = Client::new();
+    client
+        .connect(&Machine {
+            id: id.to_owned(),
+            address: bridge.address().to_string(),
+            token: TOKEN.to_owned(),
+        })
+        .expect("connect");
+    wait_for_bots(&client, |bots| {
+        bots.iter()
+            .any(|b| b.machine == id && matches!(b.listing, BotListing::Absent { .. }))
+    })
+    .await;
+    (daemon, bridge, client)
+}
+
+#[test]
+fn bot_add_rename_and_session_list_pinning() {
+    block_on(async {
+        let (_daemon, _bridge, client) = connected_served("devbox").await;
+        assert!(client.bots()[0].shares_folders);
+
+        client
+            .add_bot("devbox", "Helper".to_owned(), BotFace::Cat)
+            .await
+            .expect("add_bot");
+        wait_for_bots(&client, |bots| {
+            matches!(
+                bots.first().map(|b| &b.listing),
+                Some(BotListing::Present { bot }) if bot.name == "Helper" && bot.face == BotFace::Cat
+            )
+        })
+        .await;
+
+        let list = client.sessions();
+        let first_item = &list.sections[0].lines[0].item;
+        let ListItem::Session { row, channels, .. } = first_item else {
+            panic!("expected bot session item first, got {first_item:?}");
+        };
+        let bot_row = &list.rows[usize::try_from(*row).expect("index")];
+        assert_eq!(bot_row.id, "bot:");
+        assert_eq!(bot_row.title, "Helper");
+        assert_eq!(
+            bot_row.bot,
+            Some(ListBotKind::Chat {
+                face: BotFace::Cat,
+                stand_in: true,
+            })
+        );
+        assert_eq!(channels, &Vec::<u32>::new());
+
+        client
+            .rename_bot("devbox", "Whiskers".to_owned())
+            .await
+            .expect("rename_bot");
+        wait_for_bots(&client, |bots| {
+            matches!(
+                bots.first().map(|b| &b.listing),
+                Some(BotListing::Present { bot }) if bot.name == "Whiskers"
+            )
+        })
+        .await;
+    });
+}
+
+async fn setup_discord_channel(client: &Client) -> String {
+    client
+        .add_bot("devbox", "Helper".to_owned(), BotFace::Bunny)
+        .await
+        .expect("add_bot");
+
+    let err = client
+        .add_bot_to_discord("devbox", REFUSED_BOT_TOKEN.to_owned())
+        .await
+        .expect_err("refused token should fail");
+    assert!(
+        err.to_string().contains("Discord"),
+        "expected Discord refusal message, got {err}"
+    );
+
+    client
+        .add_bot_to_discord("devbox", "valid-discord-token".to_owned())
+        .await
+        .expect("add_bot_to_discord");
+    wait_for_bots(client, |bots| {
+        matches!(
+            bots.first().map(|b| &b.listing),
+            Some(BotListing::Present { bot })
+                if bot.discord.as_ref().is_some_and(|d| d.connection == BotConnectionState::Connected)
+        )
+    })
+    .await;
+
+    let visible = client.bot_channels("devbox").await.expect("bot_channels");
+    let agents_id = visible
+        .iter()
+        .find(|c| c.name == "agents")
+        .expect("agents channel")
+        .id
+        .clone();
+    client
+        .change_bot_channel("devbox", &agents_id, BotChannelEdit::Add)
+        .await
+        .expect("add channel");
+    agents_id
+}
+
+#[test]
+fn bot_discord_channels_and_removal() {
+    block_on(async {
+        let (_daemon, _bridge, client) = connected_served("devbox").await;
+        let agents_id = setup_discord_channel(&client).await;
+
+        let writers = client
+            .bot_channel_writers("devbox", &agents_id)
+            .await
+            .expect("writers");
+        let alex = writers
+            .iter()
+            .find(|w| w.name == "alex")
+            .expect("alex writer");
+        client
+            .change_bot_channel(
+                "devbox",
+                &agents_id,
+                BotChannelEdit::Level {
+                    account: alex.id.clone(),
+                    level: BotLevel::Ask,
+                },
+            )
+            .await
+            .expect("set level");
+        client
+            .change_bot_channel(
+                "devbox",
+                &agents_id,
+                BotChannelEdit::CanRead {
+                    machine: None,
+                    path: "/tmp/project".to_owned(),
+                    allowed: true,
+                },
+            )
+            .await
+            .expect("set can_read");
+
+        let channel_session = client
+            .open_bot_channel("devbox", &agents_id)
+            .await
+            .expect("open_bot_channel");
+        assert_ne!(channel_session, "");
+        let chat_session = client.open_bot("devbox").await.expect("open_bot");
+        assert_ne!(chat_session, "");
+
+        wait_for_bots(&client, |bots| {
+            matches!(
+                bots.first().map(|b| &b.listing),
+                Some(BotListing::Present { bot })
+                    if bot.chat_session.as_deref() == Some(chat_session.as_str())
+                        && bot.discord.as_ref().is_some_and(|d| {
+                            d.channels.iter().any(|c| {
+                                c.id == agents_id && c.session.as_deref() == Some(channel_session.as_str())
+                            })
+                        })
+            )
+        })
+        .await;
+
+        let list = client.sessions();
+        let ListItem::Session { row, channels, .. } = &list.sections[0].lines[0].item else {
+            panic!("expected bot session item first");
+        };
+        let bot_row = &list.rows[usize::try_from(*row).expect("index")];
+        assert_eq!(bot_row.id, chat_session);
+        assert_eq!(channels.len(), 1);
+        let ch_row = &list.rows[usize::try_from(channels[0]).expect("index")];
+        assert_eq!(ch_row.title, "#agents");
+        assert!(matches!(ch_row.bot, Some(ListBotKind::Channel { .. })));
+
+        let preview = client
+            .bot_removal("devbox", BotPartKind::Whole)
+            .await
+            .expect("bot_removal");
+        assert!(preview.chat);
+        assert!(preview.token);
+        assert_eq!(preview.channel_conversations, 1);
+
+        client.remove_bot("devbox").await.expect("remove_bot");
+        wait_for_bots(&client, |bots| {
+            matches!(
+                bots.first().map(|b| &b.listing),
+                Some(BotListing::Absent { .. })
+            )
+        })
+        .await;
+    });
+}
+
+async fn replaced(client: &Client, session: &str) {
+    within("timeline", async {
+        loop {
+            if matches!(
+                client.next_event().await,
+                ClientEvent::TimelineReplaced { session: id, .. } if id == session
+            ) {
+                return;
+            }
+        }
+    })
+    .await;
+}
+
+async fn added_bot(client: &Client) {
+    client
+        .add_bot("devbox", "Helper".to_owned(), BotFace::Cat)
+        .await
+        .expect("add_bot");
+    wait_for_bots(client, |bots| {
+        matches!(
+            bots.first().map(|b| &b.listing),
+            Some(BotListing::Present { .. })
+        )
+    })
+    .await;
+}
+
+#[test]
+fn bot_chat_shows_a_post_and_a_reaction() {
+    block_on(async {
+        let (daemon, _bridge, client) = connected_served("devbox").await;
+        added_bot(&client).await;
+
+        client.attach("devbox", "s1").await.expect("s1 attaches");
+        replaced(&client, "s1").await;
+        assert!(
+            client
+                .timeline("devbox", "s1")
+                .expect("s1")
+                .bot_chat
+                .is_none(),
+            "an ordinary session stays a session transcript"
+        );
+
+        let chat = client.open_bot("devbox").await.expect("open_bot");
+        wait_for_bots(&client, |bots| {
+            matches!(
+                bots.first().map(|b| &b.listing),
+                Some(BotListing::Present { bot }) if bot.chat_session.as_deref() == Some(chat.as_str())
+            )
+        })
+        .await;
+        client.attach("devbox", &chat).await.expect("chat attaches");
+        replaced(&client, &chat).await;
+
+        let emoji = "1234567890123";
+        daemon.deliver_messages(
+            &SessionId::from(chat.as_str()),
+            &[
+                Delivered::Prompt("What did #eng-help ask?"),
+                Delivered::React(emoji, Ok(())),
+                Delivered::Post("", "Matt asked about the mascot.", Ok(())),
+            ],
+            "I looked it up.",
+        );
+        let rows = within("chat rows", async {
+            loop {
+                let rows = client
+                    .timeline("devbox", &chat)
+                    .expect("chat")
+                    .bot_chat
+                    .expect("chat")
+                    .rows;
+                if rows
+                    .iter()
+                    .any(|row| matches!(row, BotChatRow::Post { .. }))
+                {
+                    return rows;
+                }
+                let _ = client.next_event().await;
+            }
+        })
+        .await;
+        assert!(
+            matches!(
+                &rows[0],
+                BotChatRow::Person { text, reaction: Some(reaction), .. }
+                    if text == "What did #eng-help ask?"
+                        && reaction.shown == "123456789012"
+                        && reaction.label == format!("Reacted with {emoji}")
+            ),
+            "{rows:?}"
+        );
+        assert!(
+            matches!(
+                &rows[1],
+                BotChatRow::Post { text, .. } if text == "Matt asked about the mascot."
+            ),
+            "{rows:?}"
+        );
+        assert_eq!(
+            rows.len(),
+            2,
+            "the reply stays out once a post was sent: {rows:?}"
+        );
+        assert!(
+            !rows.iter().any(|row| matches!(
+                row,
+                BotChatRow::Person { text, .. }
+                    | BotChatRow::Post { text, .. }
+                    | BotChatRow::Unsent { text, .. }
+                    | BotChatRow::Ending { text, .. }
+                    if text == "I looked it up."
+            )),
+            "the ordinary reply is not chat content: {rows:?}"
+        );
+    });
+}
+
+#[test]
+fn a_private_turn_that_sent_nothing_shows_its_last_reply() {
+    block_on(async {
+        let (daemon, _bridge, client) = connected_served("devbox").await;
+        added_bot(&client).await;
+        let chat = client.open_bot("devbox").await.expect("open_bot");
+        wait_for_bots(&client, |bots| {
+            matches!(
+                bots.first().map(|b| &b.listing),
+                Some(BotListing::Present { bot }) if bot.chat_session.as_deref() == Some(chat.as_str())
+            )
+        })
+        .await;
+        client.attach("devbox", &chat).await.expect("chat attaches");
+        replaced(&client, &chat).await;
+        daemon.deliver_messages(
+            &SessionId::from(chat.as_str()),
+            &[Delivered::Prompt("And now?")],
+            "I wrote this.",
+        );
+        let rows = within("unsent reply", async {
+            loop {
+                let rows = client
+                    .timeline("devbox", &chat)
+                    .expect("chat")
+                    .bot_chat
+                    .expect("chat")
+                    .rows;
+                if rows
+                    .iter()
+                    .any(|row| matches!(row, BotChatRow::Unsent { .. }))
+                {
+                    return rows;
+                }
+                let _ = client.next_event().await;
+            }
+        })
+        .await;
+        assert!(
+            matches!(
+                rows.as_slice(),
+                [
+                    BotChatRow::Person { text, .. },
+                    BotChatRow::Unsent { text: reply, .. }
+                ] if text == "And now?" && reply == "I wrote this."
+            ),
+            "{rows:?}"
+        );
+    });
+}
+
+#[test]
+fn bot_channel_shows_discord_bubbles() {
+    block_on(async {
+        let (daemon, _bridge, client) = connected_served("devbox").await;
+        added_bot(&client).await;
+        client
+            .add_bot_to_discord("devbox", "valid-discord-token".to_owned())
+            .await
+            .expect("discord");
+        wait_for_bots(&client, |bots| {
+            matches!(
+                bots.first().map(|b| &b.listing),
+                Some(BotListing::Present { bot })
+                    if bot.discord.as_ref().is_some_and(|d| d.connection == BotConnectionState::Connected)
+            )
+        })
+        .await;
+        let agents = client
+            .bot_channels("devbox")
+            .await
+            .expect("channels")
+            .into_iter()
+            .find(|channel| channel.name == "agents")
+            .expect("agents")
+            .id;
+        client
+            .change_bot_channel("devbox", &agents, BotChannelEdit::Add)
+            .await
+            .expect("add channel");
+        let channel = client
+            .open_bot_channel("devbox", &agents)
+            .await
+            .expect("open channel");
+        wait_for_bots(&client, |bots| {
+            matches!(
+                bots.first().map(|b| &b.listing),
+                Some(BotListing::Present { bot })
+                    if bot.discord.as_ref().is_some_and(|d| {
+                        d.channels.iter().any(|c| c.session.as_deref() == Some(channel.as_str()))
+                    })
+            )
+        })
+        .await;
+        client
+            .attach("devbox", &channel)
+            .await
+            .expect("channel attaches");
+        replaced(&client, &channel).await;
+        let asked = Origin::Discord(Asked {
+            name: "Matt".to_owned(),
+            channel: "agents".to_owned(),
+            messages: vec![
+                DiscordMessage::new("Sam", "one", false),
+                DiscordMessage::new("Riley", "two", false),
+                DiscordMessage::new("Alex", "three", false),
+                DiscordMessage::new("Jo", "four", false),
+                DiscordMessage::new("Matt", "does it include the mascot?", false),
+            ],
+            older_left_out: true,
+            approved: false,
+        });
+        daemon.deliver_messages(
+            &SessionId::from(channel.as_str()),
+            &[
+                Delivered::Message(asked, "does it include the mascot?"),
+                Delivered::Post("Matt", "Yes.", Ok(())),
+            ],
+            "answered",
+        );
+        let rows = within("channel rows", async {
+            loop {
+                let rows = client
+                    .timeline("devbox", &channel)
+                    .expect("channel")
+                    .bot_chat
+                    .expect("a channel chat")
+                    .rows;
+                if rows
+                    .iter()
+                    .any(|row| matches!(row, BotChatRow::Post { .. }))
+                {
+                    return rows;
+                }
+                let _ = client.next_event().await;
+            }
+        })
+        .await;
+        assert!(
+            matches!(
+                &rows[0],
+                BotChatRow::Discord { folded: 1, older_left_out: true, messages, .. }
+                    if messages.len() == 5 && messages[4].text == "does it include the mascot?"
+            ),
+            "{rows:?}"
+        );
+        assert!(
+            matches!(&rows[1], BotChatRow::Post { mentions, text, .. } if mentions == "@Matt" && text == "Yes."),
+            "{rows:?}"
+        );
+    });
+}
+
+#[test]
+fn bot_too_old_and_removal_waits() {
+    block_on(async {
+        let old_daemon = FakeDaemon::start(Script {
+            bot: BotMethods::Missing,
+            ..Script::default()
+        });
+        let old_bridge = FakeBridge::set_up(&old_daemon, TOKEN);
+
+        let new_daemon = FakeDaemon::start(Script {
+            bot: BotMethods::Served,
+            ..Script::default()
+        });
+        new_daemon.hold_bot_removal(Some("Removing old folder…"));
+        let new_bridge = FakeBridge::set_up(&new_daemon, TOKEN);
+
+        let client = Client::new();
+        client
+            .connect(&Machine {
+                id: "old".to_owned(),
+                address: old_bridge.address().to_string(),
+                token: TOKEN.to_owned(),
+            })
+            .expect("connect old");
+        client
+            .connect(&Machine {
+                id: "new".to_owned(),
+                address: new_bridge.address().to_string(),
+                token: TOKEN.to_owned(),
+            })
+            .expect("connect new");
+
+        let bots = wait_for_bots(&client, |bots| {
+            bots.iter()
+                .any(|b| b.machine == "old" && matches!(b.listing, BotListing::TooOld))
+                && bots.iter().any(|b| {
+                    b.machine == "new"
+                        && matches!(
+                            &b.listing,
+                            BotListing::Absent { removal_waits: Some(why) } if why == "Removing old folder…"
+                        )
+                })
+        })
+        .await;
+        assert_eq!(bots.len(), 2);
+    });
+}

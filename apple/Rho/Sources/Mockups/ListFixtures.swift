@@ -112,12 +112,12 @@ extension Fixtures {
 
     static func row(
         _ key: SessionKey, _ projects: [String], _ title: String, mark status: Mark?,
-        ago minutes: Int64, pinned: Bool = false, wakes: Int64? = nil
+        ago minutes: Int64, pinned: Bool = false, wakes: Int64? = nil, bot: ListBotKind? = nil
     ) -> ListRow {
         ListRow(
             machine: key.machine, id: key.id, title: title, plainTitle: title, projects: projects,
             projectNames: projectNames(projects), status: status, pinned: pinned, wakes: wakes, away: false, heardOnly: false, finished: false, updated: t - minutes * 60,
-            moves: [], heard: nil, origin: nil
+            moves: [], heard: nil, origin: nil, bot: bot
         )
     }
 
@@ -194,10 +194,11 @@ private struct Listing {
         line("lead-\(placed.key)", .lead(row: placed.index, activity: activity))
     }
 
-    mutating func session(_ row: ListRow) {
+    mutating func session(_ row: ListRow, channels: [ListRow] = []) {
         guard shows(row) else { return }
         let placed = place(row, top: true)
-        line("session-\(placed.key)", .session(row: placed.index, activity: nil))
+        let channelIndices = channels.map { place($0, top: false).index }
+        line("session-\(placed.key)", .session(row: placed.index, activity: nil, channels: channelIndices))
     }
 
     mutating func shelf(_ shelf: Part, _ shelved: [ListRow], count: UInt32, open isOpen: Bool, more: UInt32 = 0) {

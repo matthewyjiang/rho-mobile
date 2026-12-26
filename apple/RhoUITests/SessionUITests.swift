@@ -316,7 +316,7 @@ final class SessionUITests: XCTestCase {
             let app = follow(fake)
             fake.deliverMessage(
                 session: "s1",
-                origin: .session(id: "lead", title: "Ship the release"),
+                origin: .session(id: "lead", on: nil, title: "Ship the release"),
                 text: "## Merge #12 next\n\nThe whole message stays available.",
                 reply: "Noted."
             )

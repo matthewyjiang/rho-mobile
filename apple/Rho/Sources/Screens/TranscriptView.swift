@@ -39,6 +39,10 @@ struct TranscriptView: View {
     @ScaledLayout private var layout
 
     var body: some View {
+        if let chat = timeline.botChat {
+            BotChatTranscript(chat: chat, session: session, folds: $folds, marker: marker)
+            TurnLine(state: timeline.state, showingInput: showingInput)
+        } else {
         let split = splitItems
         if !split.earlier.isEmpty {
             LazyVStack(alignment: .leading, spacing: layout[Space.group]) {
@@ -52,6 +56,7 @@ struct TranscriptView: View {
             .accessibilityElement(children: .contain)
         }
         TurnLine(state: timeline.state, showingInput: showingInput)
+        }
     }
 
     @ViewBuilder private func itemView(_ item: Item) -> some View {
@@ -281,7 +286,7 @@ struct Divided<Label: View>: View {
 /// as the desktop's rail draws it (rho-ui `rail.rs`): a row for each event
 /// it tells of, its dot and its words, which a tap opens its body under, in
 /// Markdown.
-private struct NoticeView: View {
+struct NoticeView: View {
     let lines: [NoticeLine]
     let detail: String?
     @Binding var open: Bool

@@ -18,6 +18,9 @@ rust-version.workspace = true
 test-support = ["rho-ui-core/test-support", "dep:tempfile"]
 
 [dependencies]
+# Animated bot mascot, rasterized flat with tiny-skia (`mascot.rs`).
+bot-mascot-core.workspace = true
+bot-mascot-render.workspace = true
 # Joins a reconnect's attaches with its job list, so the attaches go first.
 futures = "0.3"
 rho-ui-core.workspace = true

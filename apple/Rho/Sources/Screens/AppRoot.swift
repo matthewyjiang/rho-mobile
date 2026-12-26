@@ -116,6 +116,7 @@ struct AppRoot: View {
         case let .agents(key):
             AgentsView(key: key, seed: seed)
         case .settings: SettingsView(appearance: $appearance)
+        case .bot: BotView(addSheet: seed.addBot) { path.append($0) }
         case .machines: MachinesView(pairing: seed.pairing)
         case let .machine(id): MachineView(id: id)
         case let .devices(machine):
@@ -180,6 +181,23 @@ private struct SettingsView: View {
                 }
             }
             Section {
+                NavigationLink(value: Route.bot) {
+                    Label {
+                        VStack(alignment: .leading, spacing: layout[Row.detail]) {
+                            Text("Bot")
+                            Text(verbatim: botSummary)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        if !textSize.isAccessibilitySize { Image(systemName: "bubble.left.and.text.bubble.right") }
+                    }
+                    .frame(minHeight: Control.hitArea.points)
+                }
+                .accessibilityLabel("Bot")
+                .accessibilityValue(botSummary)
                 NavigationLink(value: Route.machines) {
                     Label {
                         VStack(alignment: .leading, spacing: layout[Row.detail]) {
@@ -214,5 +232,15 @@ private struct SettingsView: View {
         guard !machines.isEmpty else { return "None paired" }
         let connected = machines.count { $0.state.isConnected }
         return "\(connected) of \(machines.count) connected"
+    }
+
+    private var botSummary: String {
+        let present = store.bots.compactMap { entry -> String? in
+            if case let .present(bot) = entry.listing { return bot.name }
+            return nil
+        }
+        if present.count == 1, let name = present.first { return name }
+        if present.count > 1 { return "\(present.count) bots" }
+        return "None"
     }
 }

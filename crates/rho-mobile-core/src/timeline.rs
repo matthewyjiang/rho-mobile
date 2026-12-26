@@ -15,9 +15,9 @@ use std::{
 };
 
 use rho_ui_core::{
-    presentation, summary, worst_ending, Entry, Lead, Notice, NoticeTone, NotificationSubject,
-    Origin, OutputKind, RetryReason, RhoNotice, Row, SessionId, Step, Summary,
-    ToolBody as CardBody, ToolCall, ToolFact, ToolKind, ToolStatus, Urgency,
+    presentation, summary, worst_ending, Asked, DaemonId, DiscordMessage, Entry, Lead, Notice,
+    NoticeTone, NotificationSubject, Origin, OutputKind, RetryReason, RhoNotice, Row, SessionId,
+    Step, Summary, ToolBody as CardBody, ToolCall, ToolFact, ToolKind, ToolStatus, Urgency,
 };
 
 use crate::{
@@ -43,6 +43,102 @@ pub struct SessionTimeline {
     pub composing: Composing,
     /// Opaque request key for the preceding page, absent at the beginning.
     pub earlier: Option<u64>,
+    /// The bot chat this session is, when it is one: its rows as rho-ui
+    /// draws a bot's chat, and whether the bot is working or typing.
+    /// None for every other session, which draws [`Self::rows`].
+    pub bot_chat: Option<BotChat>,
+}
+
+/// A bot's private chat or Discord channel, as rho-ui's chat draws it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct BotChat {
+    /// What shows, in order. Plain chat leaves out what the bot did for
+    /// its answers, and a post still sending or refused.
+    pub rows: Vec<BotChatRow>,
+    /// Working or typing, while a turn runs. None when the chat is idle.
+    pub activity: Option<BotChatActivity>,
+}
+
+/// Whether the bot is working or writing a post.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum BotChatActivity {
+    /// Internal progress. The mascot shows above the composer.
+    Working,
+    /// A post is being written or sent. The mascot shows with typing dots.
+    Typing,
+}
+
+/// One row of a bot chat.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum BotChatRow {
+    /// The person's own message.
+    Person {
+        /// The entry it is.
+        entry: u32,
+        /// The message, as Markdown.
+        text: String,
+        /// The images attached to it.
+        images: Vec<ImageRef>,
+        /// The bot's reaction on this message, capped for display.
+        reaction: Option<BotReaction>,
+    },
+    /// Messages from Discord that a turn read.
+    Discord {
+        /// The entry they came in.
+        entry: u32,
+        /// The messages, oldest first.
+        messages: Vec<DiscordChatLine>,
+        /// How many of the oldest fold until opened.
+        folded: u32,
+        /// Whether the bot read only the newest.
+        older_left_out: bool,
+        /// "Asked for by … on Discord, approved by you", when it does.
+        approval: Option<String>,
+        /// The bot's reaction on the last message.
+        reaction: Option<BotReaction>,
+    },
+    /// A message the bot sent.
+    Post {
+        /// The entry of the call that sent it.
+        entry: u32,
+        /// The message, as Markdown.
+        text: String,
+        /// Who it @s, as the model named them.
+        mentions: String,
+        /// Whether this delivery just arrived, so it may rise in once.
+        arrived: bool,
+    },
+    /// What the bot wrote last in a private chat that sent nothing.
+    Unsent {
+        /// The entry it is.
+        entry: u32,
+        /// The reply, as Markdown.
+        text: String,
+    },
+    /// A row the chat still shows as the session transcript does: a
+    /// surface, or how work the bot asked for ended.
+    Detail {
+        /// The row.
+        row: TimelineRow,
+    },
+    /// How a turn ended that sent nothing, failed, or was cut short.
+    Ending {
+        /// The entry the turn's last row starts at.
+        entry: u32,
+        /// The line, as rho-ui's chat says it.
+        text: String,
+        /// Whether the turn failed.
+        failed: bool,
+    },
+}
+
+/// The bot's reaction on a message.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct BotReaction {
+    /// As much of the emoji as the bubble shows: twelve characters.
+    pub shown: String,
+    /// "Reacted with …", with the emoji whole.
+    pub label: String,
 }
 
 /// Who writes a session, and who runs it, as rho-ui's desktop shows a
@@ -179,6 +275,8 @@ pub struct TimelinePage {
     pub turns: Vec<Turn>,
     /// The running turn's index can move too.
     pub state: TurnState,
+    /// The bot chat as it stands, when the session is one.
+    pub bot_chat: Option<BotChat>,
 }
 
 /// What changed in an attached session's [`SessionTimeline`]: its rows
@@ -197,6 +295,8 @@ pub struct TimelineChange {
     pub turns_from: u32,
     /// The turns from `turns_from` on, as they stand.
     pub turns: Vec<Turn>,
+    /// The bot chat as it stands, when the session is one.
+    pub bot_chat: Option<BotChat>,
 }
 
 /// Rows `start..end`, by index.
@@ -651,6 +751,13 @@ uniffi::custom_type!(SessionId, String, {
     try_lift: |text| Ok(SessionId::from(text.as_str())),
 });
 
+// A daemon's ID: the string a linked machine names itself by.
+uniffi::custom_type!(DaemonId, String, {
+    remote,
+    lower: |id| id.as_str().to_owned(),
+    try_lift: |text| DaemonId::new(text).map_err(Into::into),
+});
+
 /// Who wrote a user message the person did not, as the daemon says. A
 /// daemon from before it says so marks no message.
 #[uniffi::remote(Enum)]
@@ -659,15 +766,70 @@ pub enum Origin {
     Session {
         /// The session that sent it.
         id: SessionId,
+        /// Its daemon when it sent the message from another machine.
+        on: Option<DaemonId>,
         /// Its title when it sent the message, if it had one.
         title: Option<String>,
     },
+    /// Someone wrote it on Discord, to the machine's bot. Its text is made
+    /// for the model; a person reads this.
+    Discord(Asked),
     /// Rho wrote it.
     Rho(RhoNotice),
     /// A sender a newer daemon names that this client doesn't know: not the
     /// person, but no one it can name.
     Other,
 }
+
+/// An @ of the machine's bot, with what was written before it, or the work
+/// that came of one.
+#[uniffi::remote(Record)]
+pub struct Asked {
+    /// The account's name as it was then, which another may share.
+    pub name: String,
+    /// The channel's name as it was then.
+    pub channel: String,
+    /// What was written there since the bot last read it, the oldest first
+    /// and the account's own message last.
+    pub messages: Vec<DiscordMessage>,
+    /// Whether the bot read only the newest, as there were too many.
+    pub older_left_out: bool,
+    /// Whether it starts work the account asked for and the person approved.
+    /// Its one message is then the task, which the bot wrote.
+    pub approved: bool,
+}
+
+/// One message from Discord inside an [`Asked`].
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct DiscordChatLine {
+    /// The name of whoever wrote it, as it was then.
+    pub name: String,
+    /// Its text.
+    pub text: String,
+    /// Whether a bot wrote it, or a webhook, which takes any name.
+    pub bot: bool,
+    /// The writer's global Discord CDN picture.
+    pub avatar_url: Option<String>,
+    /// The writer's picture for this server.
+    pub member_avatar_url: Option<String>,
+}
+
+uniffi::custom_type!(DiscordMessage, DiscordChatLine, {
+    remote,
+    lower: |msg| DiscordChatLine {
+        name: msg.name,
+        text: msg.text,
+        bot: msg.bot,
+        avatar_url: msg.avatar_url,
+        member_avatar_url: msg.member_avatar_url,
+    },
+    try_lift: |line| {
+        let mut msg = DiscordMessage::new(line.name, line.text, line.bot);
+        msg.avatar_url = line.avatar_url;
+        msg.member_avatar_url = line.member_avatar_url;
+        Ok(msg)
+    },
+});
 
 /// Why rho wrote a user message.
 #[uniffi::remote(Enum)]

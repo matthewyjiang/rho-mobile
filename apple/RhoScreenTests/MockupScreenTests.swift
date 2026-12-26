@@ -125,6 +125,7 @@ final class ScreenTestWindow {
     private let host: UIHostingController<AnyView>
     private var generation = 0
     let size = CGSize(width: 393, height: 852)
+    var view: UIView { host.view }
 
     init() {
         host = UIHostingController(rootView: AnyView(EmptyView()))
@@ -166,6 +167,16 @@ final class ScreenTestWindow {
         layout(view, style: style, contentSize: contentSize)
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
 
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        return renderer.image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+    }
+
+    func snapshot() -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
