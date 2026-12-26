@@ -407,7 +407,20 @@ final class Store {
         guard closing[key] == nil else { return }
         follows[key] = Follow()
         readAgents(key)
-        attach(key)
+        // A stand-in has no session until the daemon opens one. Following
+        // its placeholder id would replace the open failure with an attach
+        // failure for an id the daemon never issued.
+        if !opensThroughBot(key) { attach(key) }
+    }
+
+    /// Whether `key` is a bot chat or channel row that still has to be
+    /// opened through the daemon.
+    private func opensThroughBot(_ key: SessionKey) -> Bool {
+        switch row(key)?.bot {
+        case .chat(_, standIn: true): true
+        case .channel(openChannelId: .some): true
+        default: false
+        }
     }
 
     /// Reads session `key`'s agents, which change only as a list comes.
@@ -1218,6 +1231,12 @@ final class Store {
     func addBotToDiscord(machine: String, token: String) async throws {
         guard let client else { return }
         try await client.addBotToDiscord(machine: machine, token: token)
+    }
+
+    /// Records why `key` couldn't be opened, as a failed attach does, so
+    /// the session screen can say so.
+    func noteFailedOpen(_ key: SessionKey, _ error: any Error) {
+        detached[key] = .failed(message: words(of: error))
     }
 
     func openBot(machine: String) async throws -> SessionKey {

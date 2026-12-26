@@ -823,7 +823,7 @@ private struct BotAddAccountSheet: View {
 
 // MARK: - Add Folder Sheet (own machine + linked machines when sharesFolders)
 
-private struct BotAddFolderSheet: View {
+struct BotAddFolderSheet: View {
     let machine: String
     let channelId: String
     let sharesFolders: Bool
@@ -909,18 +909,25 @@ private struct BotAddFolderSheet: View {
         }
         var collected: [Offer] = []
         for target in targets {
-            if let choices = try? await store.startChoices(on: target.machine) {
-                for project in choices.projects {
-                    let key = target.daemonId.map { "\($0):\(project.path)" } ?? project.path
-                    guard !existingKeys.contains(key) else { continue }
-                    collected.append(Offer(
-                        id: key,
-                        daemonId: target.daemonId,
-                        machineLabel: target.label,
-                        path: project.path,
-                        name: project.name
-                    ))
-                }
+            let choices: StartChoices
+            do {
+                choices = try await store.startChoices(on: target.machine)
+            } catch {
+                // A failed read is not an empty folder list: Start already
+                // reports the same call this way.
+                problem = store.words(of: error)
+                return
+            }
+            for project in choices.projects {
+                let key = target.daemonId.map { "\($0):\(project.path)" } ?? project.path
+                guard !existingKeys.contains(key) else { continue }
+                collected.append(Offer(
+                    id: key,
+                    daemonId: target.daemonId,
+                    machineLabel: target.label,
+                    path: project.path,
+                    name: project.name
+                ))
             }
         }
         offers = collected

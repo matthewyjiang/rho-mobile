@@ -16,7 +16,7 @@ struct Mockup: Identifiable {
     var change: @MainActor (Store) -> Void = { _ in }
 
     @MainActor func store() -> Store {
-        let store = Fixtures.store()
+        let store = id == "15-bot-folders-unread" ? Fixtures.store(choices: [:]) : Fixtures.store()
         change(store)
         return store
     }
@@ -608,6 +608,17 @@ extension Mockup {
             store.bots = Fixtures.botsPresent
             store.list = Fixtures.listWithBot()
         },
+        // Opening the stand-in failed: the session screen says why, as a
+        // session whose attach failed does.
+        Mockup(id: "15-bot-open-failed", path: [.session(Fixtures.botStandInKey)]) { store in
+            store.bots = Fixtures.botsPresent
+            store.list = Fixtures.listWithBotStandIn()
+            store.detached[Fixtures.botStandInKey] = .failed(message: "workstation isn't connected")
+        },
+        // Add folder couldn't read the machine's projects.
+        Mockup(id: "15-bot-folders-unread", path: [.settings, .bot]) { store in
+            store.bots = Fixtures.botsPresent
+        },
     ]
 }
 
@@ -634,8 +645,18 @@ struct MockupHost: View {
         case .lockScreenSealed: LockScreenMockup(content: NotificationContent(opened: false))
         case .banner: BannerMockup()
         case nil:
-            AppRoot(appearance: $appearance, path: mockup.path, seed: mockup.seed)
+            if mockup.id == "15-bot-folders-unread" {
+                BotAddFolderSheet(
+                    machine: Fixtures.workstation,
+                    channelId: "ch-eng",
+                    sharesFolders: true,
+                    existing: []
+                )
                 .environment(store)
+            } else {
+                AppRoot(appearance: $appearance, path: mockup.path, seed: mockup.seed)
+                    .environment(store)
+            }
         }
     }
 }

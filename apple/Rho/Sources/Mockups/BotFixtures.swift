@@ -3,6 +3,7 @@ import Foundation
 import RhoMobileCore
 
 extension Fixtures {
+    static let botStandInKey = SessionKey(machine: workstation, id: "bot:")
     static let botChatKey = SessionKey(machine: workstation, id: "s-bot-chat")
     static let botChannelEngKey = SessionKey(machine: workstation, id: "s-bot-ch-eng")
     static let botChannelRelKey = SessionKey(machine: workstation, id: "s-bot-ch-rel")
@@ -102,6 +103,16 @@ extension Fixtures {
         ),
     ]
 
+    static let botStandInRow = row(
+        botStandInKey,
+        [],
+        "Mochi",
+        mark: nil,
+        ago: 2,
+        pinned: true,
+        bot: .chat(face: .cat, standIn: true)
+    )
+
     static let botChatRow = row(
         botChatKey,
         [],
@@ -136,6 +147,24 @@ extension Fixtures {
         user("Keep an eye on #releases until the build finishes."),
         agent("Watching `#releases` now. I'll flag any failing check."),
     ], state: .idle)
+
+    static func listWithBotStandIn() -> SessionListing {
+        var listing = list()
+        let botIndex = UInt32(listing.rows.count)
+        listing.rows.append(botStandInRow)
+        listing.sections.insert(
+            ListSection(
+                id: "bot",
+                header: nil,
+                lines: [ListLine(
+                    id: "session-\(botStandInKey.machine)/\(botStandInKey.id)",
+                    item: .session(row: botIndex, activity: nil, channels: [])
+                )]
+            ),
+            at: 0
+        )
+        return listing
+    }
 
     static func listWithBot() -> SessionListing {
         var listing = list()

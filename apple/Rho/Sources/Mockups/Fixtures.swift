@@ -492,8 +492,11 @@ enum Fixtures {
         )
     }
 
-    /// The store with everything in it.
-    @MainActor static func store() -> Store {
+    /// The store with everything in it. An empty `startChoices` makes a
+    /// folder read fail, as an unreachable machine does.
+    @MainActor static func store(
+        choices: [String: StartChoices] = [workstation: startChoices, devbox: startChoices]
+    ) -> Store {
         Store(
             machines: machines,
             list: list(),
@@ -501,7 +504,7 @@ enum Fixtures {
             devices: devices(),
             agents: agents(),
             pushCenter: PushCenter(),
-            startChoices: [workstation: startChoices, devbox: startChoices],
+            startChoices: choices,
             folders: [workstation: folders, devbox: folders],
             clock: now,
             pictures: Pictures { try picture($0) }

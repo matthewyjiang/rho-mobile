@@ -259,19 +259,26 @@ struct SessionListView: View {
     private func openRow(_ row: ListRow) {
         switch row.bot {
         case .chat(_, standIn: true):
-            Task {
-                if let key = try? await store.openBot(machine: row.machine) {
-                    open(.session(key))
-                }
-            }
+            openBotSession(row) { try await store.openBot(machine: row.machine) }
         case let .channel(openChannelId?):
-            Task {
-                if let key = try? await store.openBotChannel(machine: row.machine, channel: openChannelId) {
-                    open(.session(key))
-                }
+            openBotSession(row) {
+                try await store.openBotChannel(machine: row.machine, channel: openChannelId)
             }
         case .chat(_, standIn: false), .channel(nil), nil:
             open(.session(row.key))
+        }
+    }
+
+    /// Opens the session the daemon returns. A failed open lands on this
+    /// row's session screen, which reports it the way a failed attach does.
+    private func openBotSession(_ row: ListRow, _ opening: @escaping () async throws -> SessionKey) {
+        Task {
+            do {
+                open(.session(try await opening()))
+            } catch {
+                store.noteFailedOpen(row.key, error)
+                open(.session(row.key))
+            }
         }
     }
 
