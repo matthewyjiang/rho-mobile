@@ -40,7 +40,18 @@ def run(reason, *args, cwd=None):
     return result.stdout
 
 
+def app_name(env):
+    app = env.get('IOS_APP', 'swiftui')
+    require(app in ('swiftui', 'nsh'), 'unknown iOS app')
+    return app
+
+
+def project(env):
+    return 'nsh/ios/Rho.xcodeproj' if app_name(env) == 'nsh' else 'apple/Rho.xcodeproj'
+
+
 def mode(env):
+    app = app_name(env)
     event = env['GITHUB_EVENT_NAME']
     ref = env['GITHUB_REF']
     if env['GITHUB_REPOSITORY'] != 'matthewyjiang/rho-mobile' or event not in ('push', 'workflow_dispatch'):
@@ -50,6 +61,9 @@ def mode(env):
         return 'skip'
     require(env.get('ENABLED') == 'true' and env.get('GITHUB_REF_PROTECTED') == 'true',
             'main signing requires confirmed branch protection and setup')
+    if app == 'nsh':
+        require(event == 'workflow_dispatch' and env.get('UPLOAD') == 'false' and env.get('TESTERS') == 'false',
+                'NSH is export only: disable upload and testers')
     if event == 'push':
         return 'upload'
     require(env.get('UPLOAD') in ('true', 'false') and env.get('TESTERS') in ('true', 'false'),
@@ -174,7 +188,7 @@ def archive(work):
     install(work)
     # Release still sends production tokens. This variable expands only the
     # archive entitlement; distribution signing must replace it at export.
-    args = ['-project', 'apple/Rho.xcodeproj', '-configuration', 'Release', f'DEVELOPMENT_TEAM={team}',
+    args = ['-project', project(os.environ), '-configuration', 'Release', f'DEVELOPMENT_TEAM={team}',
             f'CURRENT_PROJECT_VERSION={build}', 'APS_ENVIRONMENT=development']
     raw = run('cannot read Release settings', 'xcodebuild', *args, '-target', 'Rho', '-target', 'RhoNotifications',
               '-sdk', 'iphoneos', '-showBuildSettings', '-json')
@@ -212,6 +226,8 @@ def distribute(work):
     require(options['signingStyle'] == 'automatic' and options['method'] == 'app-store-connect',
             'automatic App Store distribution signing required')
     options.update(teamID=team, destination='export')
+    if os.environ.get('IOS_APP') == 'nsh':
+        options['testFlightInternalTestingOnly'] = True
     path = work / 'ExportOptions.plist'
     path.write_bytes(plistlib.dumps(options))
     export = work / 'export'
@@ -265,6 +281,7 @@ if __name__ == '__main__':
                 print('::notice::TestFlight disabled. See README for signing setup.')
             with open(setting('GITHUB_OUTPUT'), 'a') as output:
                 print(f'mode={destination}', file=output)
+                print(f'app={app_name(os.environ)}', file=output)
             sys.exit(0)
         command = {'archive': archive, 'distribute': distribute, 'cleanup': cleanup}[sys.argv[1]]
         command(Path(setting('RUNNER_TEMP')) / 'rho-signing')

@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from signing import Failure, cleanup, distribute, mode, validate_claims, validate_settings
+from signing import Failure, cleanup, distribute, mode, project, validate_claims, validate_settings
 
 
 class Gate(unittest.TestCase):
@@ -30,6 +30,15 @@ class Gate(unittest.TestCase):
                            dict(GITHUB_REF='refs/heads/feat/push-app')]:
                 with self.subTest(change=change), self.assertRaises(Failure):
                     mode(dict(env, **change))
+
+    def test_app(self):
+        self.assertEqual(project(self.manual), 'apple/Rho.xcodeproj')
+        nsh = dict(self.manual, IOS_APP='nsh')
+        self.assertEqual(project(nsh), 'nsh/ios/Rho.xcodeproj')
+        self.assertEqual(mode(nsh), 'export')
+        for change in [dict(UPLOAD='true'), dict(TESTERS='true'), dict(IOS_APP='other')]:
+            with self.subTest(change=change), self.assertRaises(Failure):
+                mode(dict(nsh, **change))
 
     def test_invalid_inputs(self):
         for change in [dict(UPLOAD=''), dict(TESTERS='true'), dict(UPLOAD='yes'), dict(TESTERS=''), dict(ENABLED='')]:
@@ -87,6 +96,12 @@ class Distribution(unittest.TestCase):
             distribute(self.work)
         self.assertEqual(self.events, ['xcodebuild', 'ditto', 'verified'])
         self.assertFalse(self.output.exists())
+
+    def test_nsh_internal_only(self):
+        with patch.dict(os.environ, IOS_APP='nsh'):
+            self.test_manual_export_never_uploads()
+        options = plistlib.loads((self.work / 'ExportOptions.plist').read_bytes())
+        self.assertTrue(options['testFlightInternalTestingOnly'])
 
     def test_bad_signature_blocks_delivery(self):
         with patch('signing.run', self.tool), patch('signing.verify', side_effect=Failure('signature')):
