@@ -20,20 +20,28 @@ fn native(registry: &mut Registry) {
 /// The application's root: one session's transcript over its composer.
 #[component]
 pub fn App() -> impl IntoElement {
-    let open = session::open();
+    let short = session::open();
+    let long = session::open_recording("long-session.jsonl");
+    let drafts = [signal(String::new()), signal(String::new())];
+    let selected = signal(false);
     app_window().id("main").content(move || {
-        view()
-            .flex_1()
-            .bg(move || nsh_base::theme().background)
-            .pt_safe_area()
-            .pb_keyboard()
-            .child(header(open.title))
-            .child(transcript::transcript(open.timeline))
-            .child(composer::composer(open))
+        dynamic(move || {
+            let is_long = selected.get();
+            let open = if is_long { long } else { short };
+            let list = element_ref();
+            view()
+                .flex_1()
+                .bg(move || nsh_base::theme().background)
+                .pt_safe_area()
+                .pb_keyboard()
+                .child(header(open, selected))
+                .child(transcript::transcript(open.timeline, list))
+                .child(composer::composer(open, drafts[usize::from(is_long)], list))
+        })
     })
 }
 
-fn header(title: &'static str) -> impl IntoElement {
+fn header(open: session::Open, selected: Signal<bool>) -> impl IntoElement {
     view()
         .flex_row()
         .items_center()
@@ -43,15 +51,63 @@ fn header(title: &'static str) -> impl IntoElement {
         .bg(design::chrome)
         .border_b_1()
         .border_color(move || nsh_base::theme().border)
-        .child(icon(Icon::Panel, 18.0, quiet))
+        .child(
+            nsh_base::button()
+                .test_id("switch-session")
+                .size(px(44.0))
+                .items_center()
+                .justify_center()
+                .accessibility_label("Switch session")
+                .on_press(move || selected.set(open.recording == "recorded-session.jsonl"))
+                .child(icon(Icon::Panel, 18.0, quiet)),
+        )
         .child(text("tally").text_size(px(14.0)).text_color(quiet))
         .child(text("/").text_size(px(14.0)).text_color(quiet))
         .child(
-            text(title)
+            text(open.title)
                 .flex_1()
                 .number_of_lines(1)
                 .text_size(px(14.0))
                 .text_color(ink),
         )
-        .child(icon(Icon::More, 18.0, ink))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_engine::{EngineConfig, Root};
+    use nsh_testing::Headless;
+
+    #[test]
+    fn send_two_lines_above_the_keyboard() -> Result<(), String> {
+        let mut config = EngineConfig::new(Root::of::<App>());
+        config.environment.keyboard_height = px(336.0);
+        let mut app = Headless::start(config).unwrap();
+        let bounds = |app: &Headless, id| app.screen().layout(id).unwrap().unwrap().bounds;
+        let list = bounds(&app, "id:transcript");
+        app.type_text("id:composer", "Try again")?;
+        let line = bounds(&app, "id:composer");
+        assert!(bounds(&app, "id:transcript").size.height <= list.size.height - px(336.0));
+        app.type_text("id:composer", "\nwith ties")?;
+        assert!(bounds(&app, "id:composer").size.height > line.size.height);
+        assert_eq!(
+            app.screen().input_text("id:composer")?,
+            Some("Try again\nwith ties")
+        );
+        app.press("id:send")?;
+        assert_eq!(app.screen().input_text("id:composer")?, Some(""));
+        app.wait_for("id:transcript >> text:/Try again/")?;
+        app.wait_for("Steer")
+    }
+
+    #[test]
+    fn send_from_earlier_in_the_long_recording() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
+        app.press("id:switch-session")?;
+        app.wait_for("text:/Batch 1:/")?;
+        app.scroll("id:transcript", px(12000.0))?;
+        app.type_text("id:composer", "Check once more")?;
+        app.press("id:send")?;
+        app.wait_for("id:transcript >> text:Check once more")?;
+        app.wait_for("text:/120,000 rows/")
+    }
 }

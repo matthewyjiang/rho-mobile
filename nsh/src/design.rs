@@ -67,12 +67,8 @@ pub(crate) fn removed() -> AdaptiveColor {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Icon {
     Panel,
-    More,
     Open,
     Folded,
-    Attach,
-    Shield,
-    Send,
     Failed,
     Stopped,
     Sessions,
@@ -89,12 +85,8 @@ impl Icon {
     fn asset(self) -> ImageAsset {
         match self {
             Self::Panel => asset!("icons/panel-left.svg"),
-            Self::More => asset!("icons/ellipsis.svg"),
             Self::Open => asset!("icons/chevron-down.svg"),
             Self::Folded => asset!("icons/chevron-right.svg"),
-            Self::Attach => asset!("icons/paperclip.svg"),
-            Self::Shield => asset!("icons/shield.svg"),
-            Self::Send => asset!("icons/arrow-up.svg"),
             Self::Failed => asset!("icons/circle-x.svg"),
             Self::Stopped => asset!("icons/circle-slash.svg"),
             Self::Sessions => asset!("icons/messages-square.svg"),

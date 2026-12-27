@@ -3,16 +3,19 @@
 use nsh_base::{button, input, theme};
 use nsh_core::prelude::*;
 
-use crate::design::{BODY, Icon, PART, SIBLING, SMALL, icon, ink, quiet};
+use crate::design::{BODY, PART, SIBLING, SMALL, ink, quiet};
 use crate::session::Open;
 
-pub(crate) fn composer(open: Open) -> impl IntoElement {
-    let draft = signal(String::new());
+pub(crate) fn composer(open: Open, draft: Signal<String>, list: ElementRef) -> impl IntoElement {
+    let editor = element_ref();
+    let height = signal(px(24.0));
     let send = move || {
         let text = draft.get();
         if !text.trim().is_empty() {
             open.send(text);
             draft.set(String::new());
+            editor.commit_composition();
+            list.scroll_to_end(false);
         }
     };
     let empty = move || draft.get().trim().is_empty();
@@ -26,15 +29,16 @@ pub(crate) fn composer(open: Open) -> impl IntoElement {
         .bg(move || theme().secondary)
         .child(
             input()
+                .element_ref(&editor)
                 .multiline(true)
+                .on_content_size_change(move |size: &Size<Points>| height.set(size.height))
                 .value(draft)
                 .on_change(move |text: &str| draft.set(text.to_owned()))
                 .placeholder("Ask Rho to do something")
                 .placeholder_color(|| color(quiet()))
                 .caret_color(|| color(ink()))
                 .test_id("composer")
-                .min_h(px(40.0))
-                .max_h(px(140.0))
+                .h(move || height.get().max(px(24.0)).min(px(124.0)) + px(16.0))
                 .px(SIBLING)
                 .py(SIBLING)
                 .text_size(BODY)
@@ -44,23 +48,45 @@ pub(crate) fn composer(open: Open) -> impl IntoElement {
             view()
                 .flex_row()
                 .items_center()
-                .child(control(Icon::Attach))
-                .child(control(Icon::Shield))
+                .child(when(
+                    move || open.running(),
+                    move || {
+                        button()
+                            .test_id("stop")
+                            .h(px(48.0))
+                            .px(SIBLING)
+                            .justify_center()
+                            .on_press(move || open.stop())
+                            .child(text("Stop").text_color(move || theme().destructive))
+                    },
+                ))
                 .child(view().flex_1())
                 .child(
-                    text("Claude Opus 5.5 · High")
-                        .text_size(SMALL)
-                        .text_color(quiet)
-                        .mr(SIBLING),
+                    text(move || {
+                        open.timeline.with(|t| {
+                            let Some(t) = t else { return String::new() };
+                            [
+                                t.composing.model.as_deref(),
+                                t.composing.reasoning.as_deref(),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            .collect::<Vec<_>>()
+                            .join(" · ")
+                        })
+                    })
+                    .text_size(SMALL)
+                    .text_color(quiet)
+                    .mr(SIBLING),
                 )
                 .child(
                     button()
                         .test_id("send")
-                        .accessibility_label("Send")
+                        .disabled(empty)
                         .active(|s| s.opacity(0.8))
-                        .size(px(40.0))
+                        .h(px(48.0))
+                        .px(px(12.0))
                         .rounded(px(8.0))
-                        .items_center()
                         .justify_center()
                         .bg(move || {
                             if empty() {
@@ -70,23 +96,29 @@ pub(crate) fn composer(open: Open) -> impl IntoElement {
                             }
                         })
                         .on_press(send)
-                        .child(icon(Icon::Send, 18.0, move || {
-                            if empty() {
-                                quiet()
-                            } else {
-                                theme().primary_foreground
-                            }
-                        })),
+                        .child(
+                            text(move || if open.running() { "Steer" } else { "Send" }).text_color(
+                                move || {
+                                    if empty() {
+                                        quiet()
+                                    } else {
+                                        theme().primary_foreground
+                                    }
+                                },
+                            ),
+                        ),
                 ),
         );
-    view().px(px(12.0)).pt(PART).pb(px(12.0)).child(card)
-}
-
-/// A quiet icon control, 40 points square.
-fn control(which: Icon) -> impl IntoElement {
     view()
-        .size(px(40.0))
-        .items_center()
-        .justify_center()
-        .child(icon(which, 18.0, ink))
+        .px(px(12.0))
+        .pt(PART)
+        .pb(move || {
+            px(12.0)
+                + if keyboard_height() > px(0.0) {
+                    px(0.0)
+                } else {
+                    safe_area().bottom
+                }
+        })
+        .child(card)
 }

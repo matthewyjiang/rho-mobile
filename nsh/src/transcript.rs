@@ -18,7 +18,10 @@ use crate::design::{
 /// The work rows whose steps show, by the entry each starts at.
 type Unfolded = Signal<BTreeSet<u32>>;
 
-pub(crate) fn transcript(timeline: Signal<Option<SessionTimeline>>) -> impl IntoElement {
+pub(crate) fn transcript(
+    timeline: Signal<Option<SessionTimeline>>,
+    handle: ElementRef,
+) -> impl IntoElement {
     provide_context(markdown_parts());
     let unfolded: Unfolded = signal(BTreeSet::new());
     let count = move || timeline.with(|t| t.as_ref().map_or(0, |t| t.rows.len()));
@@ -39,6 +42,9 @@ pub(crate) fn transcript(timeline: Signal<Option<SessionTimeline>>) -> impl Into
                     })),
             )
     })
+    .element_ref(&handle)
+    .follow_end(px(40.0))
+    .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)
     .estimated_item_size(px(120.0))
     .content_padding_top(px(16.0))
     .test_id("transcript")

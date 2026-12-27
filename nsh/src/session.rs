@@ -8,7 +8,6 @@ include!(concat!(env!("OUT_DIR"), "/recordings.rs"));
 #[derive(Clone, Copy)]
 pub struct Open {
     pub timeline: Signal<Option<SessionTimeline>>,
-    #[expect(dead_code, reason = "the composer branch selects between recordings")]
     pub recording: &'static str,
     pub title: &'static str,
 }
@@ -37,7 +36,6 @@ fn load(recording: &str) -> (&'static str, SessionTimeline) {
 }
 
 impl Open {
-    #[expect(dead_code, reason = "the composer's stop control calls it")]
     pub(crate) fn running(self) -> bool {
         self.timeline.with(|timeline| {
             timeline.as_ref().is_some_and(|timeline| {
@@ -64,7 +62,6 @@ impl Open {
         });
     }
 
-    #[expect(dead_code, reason = "the composer's stop control calls it")]
     pub(crate) fn stop(self) {
         if self.running() {
             self.timeline.update(|shown| {
