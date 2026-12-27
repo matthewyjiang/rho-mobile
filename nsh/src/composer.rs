@@ -1,29 +1,50 @@
-//! The composer: rho-ui's card, with thumb-sized controls.
+use std::time::Duration;
 
 use nsh_base::{button, input, theme};
-use nsh_core::prelude::*;
+use nsh_core::{prelude::*, time};
 
-use crate::design::{BODY, PART, SIBLING, SMALL, ink, quiet};
+use crate::design::{BODY, Icon, SIBLING, icon, ink, quiet};
 use crate::session::Open;
+
+// NSH's editor uses 300 ms for a double tap. Don't let the second tap cancel the send.
+const DOUBLE_TAP: Duration = Duration::from_millis(300);
 
 pub(crate) fn composer(open: Open, draft: Signal<String>, list: ElementRef) -> impl IntoElement {
     let editor = element_ref();
     let height = signal(px(24.0));
-    let send = move || {
-        let text = draft.get();
-        if !text.trim().is_empty() {
-            open.send(text);
+    let sent = signal(None::<time::Instant>);
+    let empty = move || draft.with(|text| text.trim().is_empty());
+    let stop = move || open.running() && empty();
+    let label = move || {
+        if stop() {
+            "Stop"
+        } else if open.running() {
+            "Steer"
+        } else {
+            "Send"
+        }
+    };
+    let submit = move || {
+        if stop() {
+            if sent
+                .get()
+                .is_none_or(|last| time::now().duration_since(last) >= DOUBLE_TAP)
+            {
+                open.stop();
+            }
+        } else if !empty() {
+            open.send(draft.get());
+            sent.set(Some(time::now()));
             draft.set(String::new());
             editor.commit_composition();
             list.scroll_to_end(false);
         }
     };
-    let empty = move || draft.get().trim().is_empty();
     let card = view()
-        .w_full()
-        .p(SIBLING)
-        .gap(PART)
-        .rounded(px(12.0))
+        .flex_row()
+        .items_end()
+        .p(px(4.0))
+        .rounded(px(20.0))
         .border_1()
         .border_color(move || theme().input)
         .bg(move || theme().secondary)
@@ -34,86 +55,66 @@ pub(crate) fn composer(open: Open, draft: Signal<String>, list: ElementRef) -> i
                 .on_content_size_change(move |size: &Size<Points>| height.set(size.height))
                 .value(draft)
                 .on_change(move |text: &str| draft.set(text.to_owned()))
-                .placeholder("Ask Rho to do something")
+                .placeholder("Message")
                 .placeholder_color(|| color(quiet()))
                 .caret_color(|| color(ink()))
                 .test_id("composer")
-                .h(move || height.get().max(px(24.0)).min(px(124.0)) + px(16.0))
-                .px(SIBLING)
-                .py(SIBLING)
+                .flex_1()
+                .h(move || height.get().max(px(24.0)).min(px(120.0)) + px(24.0))
+                .px(px(12.0))
+                .py(px(12.0))
                 .text_size(BODY)
                 .text_color(ink),
         )
         .child(
-            view()
-                .flex_row()
+            button()
+                .test_id("send")
+                .accessibility_label(move || Some(SharedString::from(label())))
+                .disabled(move || empty() && !open.running())
+                .active(|s| s.opacity(0.8))
+                .size(px(48.0))
                 .items_center()
-                .child(when(
-                    move || open.running(),
-                    move || {
-                        button()
-                            .test_id("stop")
-                            .h(px(48.0))
-                            .px(SIBLING)
-                            .justify_center()
-                            .on_press(move || open.stop())
-                            .child(text("Stop").text_color(move || theme().destructive))
-                    },
-                ))
-                .child(view().flex_1())
+                .justify_center()
+                .on_press(submit)
                 .child(
-                    text(move || {
-                        open.timeline.with(|t| {
-                            let Some(t) = t else { return String::new() };
-                            [
-                                t.composing.model.as_deref(),
-                                t.composing.reasoning.as_deref(),
-                            ]
-                            .into_iter()
-                            .flatten()
-                            .collect::<Vec<_>>()
-                            .join(" · ")
-                        })
-                    })
-                    .text_size(SMALL)
-                    .text_color(quiet)
-                    .mr(SIBLING),
-                )
-                .child(
-                    button()
-                        .test_id("send")
-                        .disabled(empty)
-                        .active(|s| s.opacity(0.8))
-                        .h(px(48.0))
-                        .px(px(12.0))
-                        .rounded(px(8.0))
+                    view()
+                        .size(px(40.0))
+                        .rounded(px(14.0))
+                        .items_center()
                         .justify_center()
                         .bg(move || {
-                            if empty() {
-                                theme().muted
+                            if stop() {
+                                theme().destructive
+                            } else if empty() {
+                                theme().border
                             } else {
                                 theme().primary
                             }
                         })
-                        .on_press(send)
                         .child(
-                            text(move || if open.running() { "Steer" } else { "Send" }).text_color(
-                                move || {
+                            when(stop, || {
+                                view()
+                                    .size(px(14.0))
+                                    .rounded(px(3.0))
+                                    .bg(move || theme().background)
+                            })
+                            .otherwise(move || {
+                                icon(Icon::Send, 22.0, move || {
                                     if empty() {
                                         quiet()
                                     } else {
                                         theme().primary_foreground
                                     }
-                                },
-                            ),
+                                })
+                            }),
                         ),
                 ),
         );
     view()
-        .px(px(12.0))
-        .pt(PART)
+        .px_4()
+        .pt(SIBLING)
         .pb(move || {
-            px(12.0)
+            SIBLING
                 + if keyboard_height() > px(0.0) {
                     px(0.0)
                 } else {

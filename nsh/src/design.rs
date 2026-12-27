@@ -66,7 +66,7 @@ pub(crate) fn removed() -> AdaptiveColor {
 /// The icons rho-ui draws, Lucide's, from the same files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Icon {
-    Panel,
+    Send,
     Open,
     Folded,
     Failed,
@@ -84,7 +84,7 @@ pub(crate) enum Icon {
 impl Icon {
     fn asset(self) -> ImageAsset {
         match self {
-            Self::Panel => asset!("icons/panel-left.svg"),
+            Self::Send => asset!("icons/arrow-up.svg"),
             Self::Open => asset!("icons/chevron-down.svg"),
             Self::Folded => asset!("icons/chevron-right.svg"),
             Self::Failed => asset!("icons/circle-x.svg"),
