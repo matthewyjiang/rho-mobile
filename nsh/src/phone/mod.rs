@@ -22,13 +22,17 @@ fn machines() -> Check<Vec<SavedMachine>> {
 }
 
 async fn register(machine: SavedMachine, status: Signal<&'static str>) -> Check<()> {
+    let token = keychain::token(&machine)?;
+    if !machine.can_register(&token) {
+        return Err("Registration unavailable");
+    }
     status.set(REQUESTING);
     let device = apns::device_token().await?;
     status.set("Connecting");
     let client = Client::new();
     client
         .connect(&Machine {
-            token: keychain::token(&machine)?,
+            token,
             id: machine.id.clone(),
             address: machine.address.clone(),
         })
@@ -63,15 +67,20 @@ const REQUESTING: &str = "Requesting notifications · Cancel";
 fn row(machine: SavedMachine, busy: Signal<bool>) -> impl IntoElement {
     let token = keychain::token(&machine);
     let read = token.is_ok();
+    let eligible = token
+        .as_ref()
+        .is_ok_and(|token| machine.can_register(token));
     let label = token.map_or_else(|error| error, |_| "Token read");
     let row =
         view().child(text(format!("{} · {label}", machine.label)).text_color(crate::design::ink));
     if !read {
         return row;
     }
-    // Without a Swift receipt, a machine with push off may never unregister.
     if !machine.push_on {
         return row.child(text("Notifications off").text_color(crate::design::quiet));
+    }
+    if !eligible {
+        return row.child(text("Registration unavailable").text_color(crate::design::quiet));
     }
     let status = signal("Register notifications");
     let task = stored(None::<Spawned<()>>);

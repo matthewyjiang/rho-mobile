@@ -15,9 +15,28 @@ pub struct SavedMachine {
     alternate_token: bool,
     #[serde(default)]
     pub push_on: bool,
+    push_record: Option<PushRecord>,
+}
+
+#[derive(Clone, Deserialize)]
+struct PushRecord {
+    fingerprint: Option<String>,
+    redeemed: bool,
+    receipt: String,
 }
 
 impl SavedMachine {
+    // Swift restores cleanup ownership only for this credential's receipt.
+    pub fn can_register(&self, token: &str) -> bool {
+        use sha2::{Digest, Sha256};
+        self.push_on
+            && self.push_record.as_ref().is_some_and(|record| {
+                (record.receipt == "registered"
+                    || (record.redeemed && record.receipt == "attempted"))
+                    && record.fingerprint.as_ref() == Some(&STANDARD.encode(Sha256::digest(token)))
+            })
+    }
+
     pub fn token_account(&self) -> String {
         if self.alternate_token {
             format!("{}.alternate", self.id)
@@ -76,6 +95,29 @@ mod tests {
             machines[1].committed_key(br#"{"alternate":true,"before":"AQ==","after":"Ag=="}"#),
             None
         );
+    }
+
+    #[test]
+    fn only_refresh_registrations_swift_can_remove() {
+        let mut machine: SavedMachine = serde_json::from_str(
+            r#"{
+            "id":"A","address":"a","label":"A","pushOn":true,
+            "pushRecord":{"fingerprint":"ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=",
+                          "redeemed":false,"receipt":"registered"}
+        }"#,
+        )
+        .unwrap();
+        assert!(machine.can_register("abc"));
+        assert!(!machine.can_register("replacement"));
+        machine.push_on = false;
+        assert!(!machine.can_register("abc"));
+        machine.push_on = true;
+        machine.push_record.as_mut().unwrap().receipt = "attempted".into();
+        assert!(!machine.can_register("abc"));
+        machine.push_record.as_mut().unwrap().redeemed = true;
+        assert!(machine.can_register("abc"));
+        machine.push_record.as_mut().unwrap().receipt = "idle".into();
+        assert!(!machine.can_register("abc"));
     }
 
     #[test]
