@@ -261,21 +261,45 @@ mod tests {
     }
 
     #[test]
+    fn open_and_reopen_at_the_last_reply() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
+        app.wait_for("id:composer")?;
+        let last = "text:/Both sorts agree on all 120,000/";
+        let open = |app: &mut Headless| -> Result<(), String> {
+            app.press("id:switch-session")?;
+            app.press("Compare sorting strategies")?;
+            app.wait_for(last)?;
+            let reply = app.screen().layout(last)?.unwrap();
+            let composer = app.screen().layout("id:composer")?.unwrap();
+            assert!(!reply.hidden && !reply.clipped);
+            assert!(reply.bounds.bottom() <= composer.bounds.top());
+            Ok(())
+        };
+        open(&mut app)?;
+        app.scroll("id:transcript", px(-2400.0))?;
+        assert!(app.screen().layout(last)?.is_none_or(|row| row.clipped));
+        app.press("id:switch-session")?;
+        app.press("Sort tally ties alphabetically and add test")?;
+        app.wait_for("text:/one-line change/")?;
+        open(&mut app)
+    }
+
+    #[test]
     fn send_from_earlier_in_the_long_recording() -> Result<(), String> {
         let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
         app.wait_for("id:composer")?;
         app.press("id:switch-session")?;
         app.wait_for("Compare sorting strategies")?;
         app.press("Compare sorting strategies")?;
-        app.wait_for("text:/Batch 1:/")?;
-        app.scroll("id:transcript", px(2400.0))?;
+        app.wait_for("text:/Both sorts agree on all 120,000/")?;
+        app.scroll("id:transcript", px(-2400.0))?;
         app.type_text("id:composer", "Check once more")?;
         app.press("id:send")?;
         app.wait_for("id:transcript >> text:Check once more")?;
         app.wait_for("text:/120,000 rows/")?;
         app.press("id:switch-session")?;
         app.press("Sort tally ties alphabetically and add test")?;
-        app.wait_for("text:/same count/")?;
+        app.wait_for("text:/one-line change/")?;
         app.press("id:switch-session")?;
         app.press("Compare sorting strategies")?;
         app.wait_for("label:Compare sorting strategies, switch session")?;

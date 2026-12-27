@@ -37,7 +37,7 @@ pub(crate) fn transcript(
             )
         })
         .element_ref(&handle)
-        .initial_scroll_index(0)
+        .initial_scroll_at_end()
         .follow_end(px(40.0))
         .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)
         .estimated_item_size(px(120.0))

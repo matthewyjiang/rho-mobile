@@ -7,8 +7,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       width: 393, height: 852, safeArea: { top: 59, bottom: 34 }, colorScheme,
     });
     const shot = (name: string) => app.screenshot(`shots/${colorScheme}-${name}.png`);
-    await app.waitFor("id:work-summary");
+    await app.waitFor("text:/one-line change/");
     await shot("idle");
+    await app.scroll("id:transcript", -852);
+    await app.waitFor("id:work-summary");
     await app.press("id:work-summary");
     await app.waitFor("Done");
     await shot("work");
@@ -26,7 +28,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const app = await open(".", {
       width: 393, height: 852, safeArea: { top: 59, bottom: 34 }, colorScheme, fontScale: 1.35,
     });
-    await app.waitFor("id:work-summary");
+    await app.waitFor("text:/one-line change/");
     await app.screenshot(`shots/${colorScheme}-large.png`);
   });
 }
