@@ -22,7 +22,7 @@ Conventional commits, as rho and rho-ui write them: `feat(core): …`, `fix(clie
 
 ## Before you hand back
 
-Only the TestFlight workflow starts macOS runners, from `main`; don't start one anywhere else. No pull request check compiles the Swift, so a broken app shows up as a failed upload after the merge. Run the Mac commands here on a Mac, or say in the pull request that you didn't.
+Only the TestFlight workflow starts macOS runners, by hand and from `main`; don't start one anywhere else. A merge uploads nothing. No check on a pull request or on `main` compiles the Swift, so a broken app shows up only at the next TestFlight run. Run the Mac commands here on a Mac, or say in the pull request that you didn't.
 
 ```bash
 cargo fmt --all

@@ -74,7 +74,7 @@ xcodebuild test -project apple/Rho.xcodeproj -scheme Rho \
 
 The `Rho` scheme runs `RhoTests`, which drives the core through its Swift bindings, and `RhoScreenTests`, which renders every screen state inside the app. The `RhoUITests` scheme drives the ordinary app, which pairs with a fake daemon and connects to it over a real socket.
 
-CI on a pull request doesn't build or test the iPhone app, so run the `Rho` scheme on a Mac first. The TestFlight workflow runs it on iOS 26.5 before each upload. No workflow runs `RhoUITests`, or any test on iOS 27.
+CI on a pull request doesn't build or test the iPhone app, so run the `Rho` scheme on a Mac first. The TestFlight workflow, started by hand, runs it on iOS 26.5 before each upload, so broken Swift on `main` shows up only then. No workflow runs `RhoUITests`, or any test on iOS 27.
 
 A Release build refuses a core built with `--test-support`. Run `scripts/build-xcframework.sh` again without the flag before you make one.
 

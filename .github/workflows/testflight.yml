@@ -1,8 +1,9 @@
 name: TestFlight
 
-# Only protected main can export. The test and archive jobs are the
-# repository's only macOS jobs, and a pull request runs the gate's checks
-# alone. The upload uses the verified IPA, not another export.
+# An upload starts by hand; a merge uploads nothing. Only protected main can
+# export. The test and archive jobs are the repository's only macOS jobs, and
+# a pull request runs the gate's checks alone. The upload uses the verified
+# IPA, not another export.
 on:
   pull_request:
     paths:
@@ -10,8 +11,6 @@ on:
       - apple/**
       - scripts/*signing*.py
       - scripts/check-layout-literals.py
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       testers:
@@ -149,7 +148,7 @@ jobs:
       github.repository == 'matthewyjiang/rho-mobile' &&
       (needs.gate.outputs.mode == 'upload' || needs.gate.outputs.mode == 'export') &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      github.event_name == 'workflow_dispatch'
     environment: ios-signing
     runs-on: xcode-27
     timeout-minutes: 60
@@ -205,7 +204,7 @@ jobs:
   testers:
     name: Hand to testers
     needs: [gate, archive]
-    # Not after a run by hand that only exported.
+    # Not after a run that only exported.
     if: >-
       github.ref == 'refs/heads/main' && github.ref_protected &&
       needs.gate.outputs.mode == 'upload' && needs.archive.outputs.uploaded == 'true'
@@ -251,7 +250,7 @@ jobs:
         env:
           ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
-          ASKED: ${{ inputs.testers == true }}
+          ASKED: ${{ inputs.testers }}
           GROUP: ${{ vars.TESTFLIGHT_GROUP }}
         run: |
           git fetch --quiet --tags --force origin
