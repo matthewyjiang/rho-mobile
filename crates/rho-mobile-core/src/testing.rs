@@ -465,7 +465,23 @@ pub fn recorded_timeline(text: &str) -> (String, Vec<u8>) {
                     state: ConnectionState::Failed { .. },
                     ..
                 } => panic!("cannot connect to the recorded machine"),
-                ClientEvent::TimelineReplaced { timeline, .. } => break timeline,
+                ClientEvent::TimelineReplaced { mut timeline, .. } => {
+                    while let Some(key) = timeline.earlier {
+                        client
+                            .load_earlier("local", &followed.id, key)
+                            .await
+                            .expect("load recorded history");
+                        timeline = client
+                            .timeline("local", &followed.id)
+                            .expect("a followed session");
+                        assert_ne!(
+                            timeline.earlier,
+                            Some(key),
+                            "recorded history did not advance"
+                        );
+                    }
+                    break timeline;
+                }
                 _ => {}
             }
         }

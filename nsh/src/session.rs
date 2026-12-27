@@ -8,6 +8,7 @@ include!(concat!(env!("OUT_DIR"), "/recordings.rs"));
 #[derive(Clone, Copy)]
 pub struct Open {
     pub timeline: Signal<Option<SessionTimeline>>,
+    #[expect(dead_code, reason = "the composer branch selects between recordings")]
     pub recording: &'static str,
     pub title: &'static str,
 }
@@ -36,6 +37,7 @@ fn load(recording: &str) -> (&'static str, SessionTimeline) {
 }
 
 impl Open {
+    #[expect(dead_code, reason = "the composer's stop control calls it")]
     pub(crate) fn running(self) -> bool {
         self.timeline.with(|timeline| {
             timeline.as_ref().is_some_and(|timeline| {
@@ -62,6 +64,7 @@ impl Open {
         });
     }
 
+    #[expect(dead_code, reason = "the composer's stop control calls it")]
     pub(crate) fn stop(self) {
         if self.running() {
             self.timeline.update(|shown| {
@@ -122,4 +125,55 @@ fn reply(timeline: &mut SessionTimeline, index: u32) {
     last.rows.end += 1;
     last.took = turn.since.elapsed().ok();
     timeline.state = TurnState::Idle;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_in_a_phone_container() {
+        // CI runs the test binary with an iPhone-length TMPDIR.
+        #[cfg(unix)]
+        if std::env::var_os("RHO_PHONE_CONTAINER").is_some() {
+            let path = std::env::temp_dir().join("run/daemon.sock");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            assert!(path.as_os_str().len() > 103);
+            assert!(std::os::unix::net::UnixListener::bind(path).is_err());
+        }
+        let (title, timeline) = load("recorded-session.jsonl");
+        assert!(title.contains("tally"));
+        assert_eq!(timeline.composing.model.as_deref(), Some("Claude Opus 5.5"));
+        assert!(
+            timeline
+                .rows
+                .iter()
+                .any(|r| matches!(r, TimelineRow::Work(_)))
+        );
+        assert!(matches!(
+            timeline.rows.last(),
+            Some(TimelineRow::Agent { .. })
+        ));
+    }
+
+    #[test]
+    fn steer_extends_a_turn_and_a_stopped_turn_cannot_reply_to_the_next_prompt() {
+        let (_, mut timeline) = load("recorded-session.jsonl");
+        let first = send(&mut timeline, "first".into()).unwrap();
+        assert!(send(&mut timeline, "steer".into()).is_none());
+        assert!(
+            matches!(timeline.rows.last(), Some(TimelineRow::User {text, ..}) if text == "steer")
+        );
+        timeline.state = TurnState::Cancelled;
+        let second = send(&mut timeline, "second".into()).unwrap();
+        assert_eq!(second, first + 1);
+        reply(&mut timeline, first);
+        assert!(matches!(timeline.state, TurnState::Running { .. }));
+        reply(&mut timeline, second);
+        assert_eq!(timeline.state, TurnState::Idle);
+        assert!(matches!(
+            timeline.rows.last(),
+            Some(TimelineRow::Agent { .. })
+        ));
+    }
 }
