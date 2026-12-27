@@ -1,7 +1,11 @@
 name: NSH
 on:
-  push:
-    branches: ['nsh/**']
+  pull_request:
+    paths:
+      - nsh/**
+      - crates/**
+      - Cargo.lock
+      - .github/workflows/nsh.yml
 permissions:
   contents: read
 concurrency:
