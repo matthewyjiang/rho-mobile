@@ -103,7 +103,7 @@ fn row(machine: SavedMachine, busy: Signal<bool>) -> impl IntoElement {
         }
     };
     row.child(
-        button()
+        nsh_base::button()
             .h(px(44.))
             .justify_center()
             .on_press(press)
