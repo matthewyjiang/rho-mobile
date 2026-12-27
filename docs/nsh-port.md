@@ -8,7 +8,7 @@ A brief for the lead of the port. The goal is one Rust app for iPhone and Androi
 
 - One codebase for both phones.
 - Matt wants the desktop app's look, not the native SwiftUI one.
-- Matt has no Mac. NSH draws on Linux, so screens can be built and reviewed there. Only iOS builds need macOS, and CI has it.
+- Matt's Mac is unstable, so daily work can't depend on it. NSH draws on Linux, so screens can be built and reviewed there. The Mac is only for putting builds on his iPhone.
 
 ## What the spike showed
 
@@ -40,11 +40,11 @@ This needs `libgtk-4-dev`.
 
 ## Milestone 1: the transcript on Matt's iPhone
 
-Build it in this repository. Its TestFlight workflow already signs and uploads, and its signing secrets are here.
+Build it on this branch, and install it on the iPhone straight from Matt's Mac. TestFlight, `main` and the signing secrets stay out of it.
 
 It includes:
 
-1. A build of the NSH app for a device and the Simulator on macOS CI.
+1. An unsigned release build for a device on macOS CI, from this branch, so compile errors are found without the Mac.
 2. The transcript, replaying the recorded session, plus a second, long one for judging scrolling.
 3. A composer that works: typing, several lines, sending, and the keyboard opening and closing.
 4. The existing notification extension in the package, and one Keychain round trip that uses the app's current access groups.
@@ -60,32 +60,30 @@ It passes when all of these hold:
 
 If scrolling or the keyboard feels wrong and NSH offers no fix, stop and report it. Don't build around it.
 
-### Signing
+### Getting it onto the iPhone
 
-This is the likeliest thing to go wrong, so settle it first.
+Keep Matt's part short: one script that he runs on the Mac, with the phone paired and Developer Mode on. It should be safe to run again if the Mac dies halfway.
 
-- `scripts/signing.py` archives with a development certificate, then `xcodebuild -exportArchive` signs for distribution in Apple's cloud. There is no distribution certificate among the secrets.
-- `nsh package --target ios` expects a signing identity and a provisioning profile for each bundle, and writes an IPA itself. For TestFlight those would be a distribution certificate and App Store profiles.
+- The script signs with his Apple Development certificate and a development profile that lists the phone, then installs with `xcrun devicectl`. `nsh package --target ios --sign … --profile …` writes the signed IPA. It needs a Mac with Apple silicon, so ask which he has.
+- If building on the Mac is what brings it down, have it only sign and install the app that CI built.
+- Judge scrolling on a release build. `nsh run --target ios --device …` also installs on a phone, but as a development host that needs the Mac running and on the same network.
+- Use the ID `com.matthewyjiang.rho`, not the one in `nsh/nsh.json`. The Keychain check needs it, and the development profiles made for `docs/testflight.md` should cover it and the extension. The build then replaces the SwiftUI app on Matt's phone, and TestFlight can put that back. Tell him before he installs.
+- A development build gets its pushes from Apple's sandbox, so register its token as a sandbox one.
 
-Two ways to join them, both untested:
-
-1. Keep the Xcode project as a thin shell that shows the Rust root in `nsh_platform_ios::AppView`. The archive, export, extension and entitlements then stay as they are. Try this first.
-2. Package with NSH, and add a distribution certificate and profiles to the secrets.
-
-`nsh/nsh.json` uses the ID `com.matthewyjiang.rho.nsh`, which the current profiles don't cover.
+None of this has been tried yet.
 
 ### Ask Matt before
 
-- **Uploading a build.** With the current ID, `com.matthewyjiang.rho`, it replaces the SwiftUI app on testers' phones. A separate ID needs its own registration and profiles, and can't read the old app's Keychain items without a shared access group.
-- **Merging to `main`.** Every push there uploads to internal testers, and only `main` can sign.
+- Merging to `main`. Every push there uploads to internal testers.
 - Changing signing secrets, or the rules for what may sign.
 
 ## After the gate
 
-1. Move the app into the [rho-ui](https://github.com/matthewyjiang/rho-ui) repository, so both apps share `rho-ui-core` and one source for colors and spacing. Read that repository's `CONTRIBUTING.md` first. Signing has to move too.
-2. Before adding screens, set up a shared layer of UI components, a `DESIGN.md` and a list of the app's animations, as the `nsh` skill advises.
-3. Port the remaining screens. `apple/Rho/Sources/Screens` is the list of what exists: pairing, sessions, starting a session, the transcript, input cards, surfaces, attachments, devices and bots.
-4. Delete the SwiftUI app, the Android app and the UniFFI bindings once the new app covers them. Archive this repository.
+1. Move the app into the [rho-ui](https://github.com/matthewyjiang/rho-ui) repository, so both apps share `rho-ui-core` and one source for colors and spacing. Read that repository's `CONTRIBUTING.md` first.
+2. Move TestFlight over. `scripts/signing.py` has Xcode sign for distribution in Apple's cloud, while `nsh package` expects a distribution certificate and App Store profiles. Either keep a thin Xcode project that shows the Rust root in `nsh_platform_ios::AppView`, or add the certificate and profiles to the secrets.
+3. Before adding screens, set up a shared layer of UI components, a `DESIGN.md` and a list of the app's animations, as the `nsh` skill advises.
+4. Port the remaining screens. `apple/Rho/Sources/Screens` is the list of what exists: pairing, sessions, starting a session, the transcript, input cards, surfaces, attachments, devices and bots.
+5. Delete the SwiftUI app, the Android app and the UniFFI bindings once the new app covers them. Archive this repository.
 
 Rho UI's desktop app stays on GPUI.
 
