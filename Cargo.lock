@@ -1926,8 +1926,8 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.36.0"
-source = "git+https://github.com/matthewyjiang/rho?rev=702f8a5e3f3fc9c1f996196c768b5bb8b4d0c240#702f8a5e3f3fc9c1f996196c768b5bb8b4d0c240"
+version = "1.38.0"
+source = "git+https://github.com/matthewyjiang/rho?rev=6a872b1250c05d24a400936cd66386ea7701aff7#6a872b1250c05d24a400936cd66386ea7701aff7"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -1947,7 +1947,7 @@ dependencies = [
 [[package]]
 name = "rho-ui-core"
 version = "0.23.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#3c49e4e1038d05488fe078ff39dc84672816dca8"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#207c0a70402cde1cc10c07442c1f647032622f2d"
 dependencies = [
  "base64 0.22.1",
  "blocking",
