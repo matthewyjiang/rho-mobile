@@ -89,7 +89,9 @@ jobs:
           mkdir -p "$phone"
           TMPDIR="$phone" RHO_PHONE_CONTAINER=1 cargo test --locked
       - if: ${{ !cancelled() && matrix.target == 'linux' }}
-        run: xvfb-run -a nsh test --target linux --headless
+        run: |
+          mkdir -p shots
+          xvfb-run -a nsh test --target linux --headless
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && matrix.target == 'linux' }}
         with:
@@ -104,9 +106,27 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$ndk"
           nsh package --target android --abi arm64-v8a,x86_64 --out dist
           unzip -Z1 dist/*.apk | grep '^lib/'
-      - name: Start the packaged app on x86_64 and wait for transcript text
+      - uses: actions/upload-artifact@v7
         if: matrix.target == 'android'
-        timeout-minutes: 15
+        with:
+          name: apk
+          path: nsh/dist/*.apk
+          if-no-files-found: error
+
+  emulator:
+    needs: app
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: apk
+          path: dist
+      - name: Start the packaged app on x86_64 and wait for transcript text
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
             sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -116,13 +136,13 @@ jobs:
           image='system-images;android-35;google_apis;x86_64'
           sdkmanager emulator "$image" > /dev/null
           echo no | avdmanager create avd -n phone -k "$image" --device pixel_6
-          emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu software -no-metrics &
           trap 'adb emu kill || true' EXIT
-          adb wait-for-device
+          timeout 180 adb wait-for-device
           until [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; do sleep 1; done
           adb shell wm dismiss-keyguard
           adb install dist/*.apk
-          id=$(jq -r .id nsh.json)
+          id=$(jq -r .id nsh/nsh.json)
           adb shell am start -W -n "$id/com.longbridge.nsh.AppActivity"
           transcript() {
             adb exec-out cat /sdcard/window.xml | grep -i 'same count' > /dev/null
@@ -136,8 +156,8 @@ jobs:
           transcript
           # Composer interactions start here, on the open transcript.
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && matrix.target == 'android' }}
+        if: ${{ !cancelled() }}
         with:
           name: android
-          path: nsh/android.png
+          path: android.png
           if-no-files-found: error
