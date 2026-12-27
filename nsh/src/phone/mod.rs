@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 pub(crate) use apns::observe;
 type Check<T> = Result<T, &'static str>;
+const PUSH_ENVIRONMENT: PushEnvironment = PushEnvironment::Production;
 
 fn machines() -> Check<Vec<SavedMachine>> {
     let path = PathBuf::from(NSHomeDirectory().to_string())
@@ -51,13 +52,7 @@ async fn register(machine: SavedMachine, status: Signal<&'static str>) -> Check<
         .ok_or("Pairing unavailable")?;
     let key = keychain::push_key(&machine)?;
     client
-        .register_push(
-            &machine.id,
-            pairing,
-            &device,
-            PushEnvironment::Sandbox,
-            &key,
-        )
+        .register_push(&machine.id, pairing, &device, PUSH_ENVIRONMENT, &key)
         .await
         .map_err(|_| "Registration failed")?;
     Ok(())
@@ -92,7 +87,7 @@ fn row(machine: SavedMachine, busy: Signal<bool>) -> impl IntoElement {
             let machine = machine.clone();
             let pending = spawn(async move {
                 let result = register(machine, status).await;
-                status.set(result.map_or_else(|error| error, |_| "Registered · Sandbox"));
+                status.set(result.map_or_else(|error| error, |_| "Registered"));
                 busy.set(false);
             });
             task.with(|slot| *slot = Some(pending));
