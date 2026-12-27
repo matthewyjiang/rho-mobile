@@ -107,23 +107,14 @@ struct SessionView: View {
     var body: some View {
         let title = row?.title ?? "Untitled"
         ScrollView {
-            VStack(alignment: .leading, spacing: layout[Space.group]) {
-                if let timeline {
-                    if timeline.earlier != nil { historyButton }
-                    TranscriptView(
-                        timeline: timeline, session: key, folds: transcriptFolds, clock: store.clock,
-                        showingInput: activeRequest != nil && !composing,
-                        marker: TranscriptMarker(
-                            target: marker(in: timeline), page: timeline.earlier,
-                            retained: restoring?.entry, restoration: restoring?.key, measure: measure
-                        )
-                    )
-                }
-            }
-            .environment(\.pictureSource, PictureSource(pictures: store.pictures, session: key))
-            .coordinateSpace(name: "transcript")
-            .padding(.horizontal)
-            .padding(.vertical, layout[Space.paneInset])
+            // The lazy stack is the scroll view's child so off-screen
+            // transcript rows, including a long message's Markdown blocks,
+            // stay unbuilt.
+            transcript
+                .environment(\.pictureSource, PictureSource(pictures: store.pictures, session: key))
+                .coordinateSpace(name: "transcript")
+                .padding(.horizontal)
+                .padding(.vertical, layout[Space.paneInset])
         }
         // Opens at the newest rows, once they're laid out: the anchor alone
         // stops short at large text sizes. A fold the user opens grows
@@ -457,6 +448,24 @@ struct SessionView: View {
     /// so the request's card shows.
     private func putKeyboardAway() {
         if asking != nil, draft.text.isEmpty { composing = false }
+    }
+
+    @ViewBuilder private var transcript: some View {
+        if let timeline {
+            TranscriptView(
+                timeline: timeline, session: key, folds: transcriptFolds, clock: store.clock,
+                showingInput: activeRequest != nil && !composing,
+                marker: TranscriptMarker(
+                    target: marker(in: timeline), page: timeline.earlier,
+                    retained: restoring?.entry, restoration: restoring?.key, measure: measure
+                )
+            ) {
+                if timeline.earlier != nil {
+                    historyButton
+                        .padding(.bottom, layout[Space.group])
+                }
+            }
+        }
     }
 
     private var historyButton: some View {

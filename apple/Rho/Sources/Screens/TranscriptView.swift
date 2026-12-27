@@ -1,5 +1,6 @@
 import RhoMobileCore
 import SwiftUI
+import Textual
 
 /// Measure only the same row (or visible step of a joined run) on both
 /// sides of a page. Late layout callbacks carry their original request.
@@ -27,7 +28,7 @@ struct TranscriptMarker {
 /// A session's rows, turn by turn. Under each prompt a header says
 /// "Working for 38s" while the turn runs; once it finishes, "Worked for
 /// 39s", and the turn's working folds behind it, leaving the reply below.
-struct TranscriptView: View {
+struct TranscriptView<History: View>: View {
     let timeline: LoadedTimeline
     let session: SessionKey
     @Binding var folds: Folds
@@ -36,27 +37,30 @@ struct TranscriptView: View {
     let clock: Date?
     let showingInput: Bool
     let marker: TranscriptMarker
+    @ViewBuilder var history: History
     @ScaledLayout private var layout
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.pictureSource) private var pictures
 
     var body: some View {
-        if let chat = timeline.botChat {
-            BotChatTranscript(chat: chat, session: session, folds: $folds, marker: marker)
-            TurnLine(state: timeline.state, showingInput: showingInput)
-        } else {
-        let split = splitItems
-        if !split.earlier.isEmpty {
-            LazyVStack(alignment: .leading, spacing: layout[Space.group]) {
-                ForEach(split.earlier) { itemView($0) }
+        // One lazy stack, as the scroll view's child, so a long message's
+        // blocks and earlier turns stay unbuilt off screen.
+        LazyVStack(alignment: .leading, spacing: Space.joined.points) {
+            history
+            if let chat = timeline.botChat {
+                BotChatTranscript(chat: chat, session: session, folds: $folds, marker: marker)
+                    .padding(.bottom, layout[Space.group])
+                TurnLine(state: timeline.state, showingInput: showingInput)
+            } else {
+                ForEach(flatItems) { item in
+                    itemView(item)
+                        .padding(.bottom, spacing(after: item))
+                }
+                TurnLine(state: timeline.state, showingInput: showingInput)
             }
         }
-        if !split.latest.isEmpty {
-            VStack(alignment: .leading, spacing: layout[Space.group]) {
-                ForEach(split.latest) { itemView($0) }
-            }
-            .accessibilityElement(children: .contain)
-        }
-        TurnLine(state: timeline.state, showingInput: showingInput)
-        }
+        .accessibilityElement(children: .contain)
+        .textual.textSelection(.enabled)
     }
 
     @ViewBuilder private func itemView(_ item: Item) -> some View {
@@ -69,6 +73,10 @@ struct TranscriptView: View {
             FoldButton(open: $folds[fold]) {
                 TurnHeader(label: label, open: folds[fold])
             }
+        case let .userImages(_, ix):
+            userImages(ix)
+        case let .markdownBlock(_, ix, block, count, user):
+            markdownBlock(ix, block: block, count: count, user: user)
         }
     }
 
@@ -76,11 +84,15 @@ struct TranscriptView: View {
         case row(entry: UInt32, index: Int)
         case working(entry: UInt32?, turn: RunningTurn)
         case fold(Fold, label: String)
+        case userImages(entry: UInt32, index: Int)
+        case markdownBlock(entry: UInt32, index: Int, block: Int, count: Int, user: Bool)
 
         enum ID: Hashable {
             case row(UInt32)
             case working(UInt32?)
             case fold(Fold)
+            case userImages(UInt32)
+            case markdownBlock(UInt32, Int)
         }
 
         var id: ID {
@@ -88,14 +100,59 @@ struct TranscriptView: View {
             case let .row(entry, _): .row(entry)
             case let .working(entry, _): .working(entry)
             case let .fold(fold, _): .fold(fold)
+            case let .userImages(entry, _): .userImages(entry)
+            case let .markdownBlock(entry, _, block, _, _): .markdownBlock(entry, block)
             }
         }
     }
 
-    /// Earlier turns live in a `LazyVStack` so long threads don't build every
-    /// off-screen row up front; the latest turn stays eager in the outer
-    /// `VStack` so a tall newly-arrived surface or streaming reply isn't
-    /// unmounted by `LazyVStack` when scrolled to the bottom above the keyboard.
+    /// Earlier turns, then the latest, with a long Markdown message split
+    /// into one item per top-level block.
+    private var flatItems: [Item] {
+        let split = splitItems
+        return (split.earlier + split.latest).flatMap(expand)
+    }
+
+    private func expand(_ item: Item) -> [Item] {
+        guard case let .row(entry, ix) = item, let text = markdownText(ix) else { return [item] }
+        let blocks = MarkdownBlocks.blocks(in: text)
+        guard blocks.count > MarkdownBlocks.lazyAfter else { return [item] }
+        var items: [Item] = []
+        let user: Bool
+        if case let .user(_, _, images, origin) = timeline.rows[ix], origin == nil {
+            user = true
+            if !images.isEmpty { items.append(.userImages(entry: entry, index: ix)) }
+        } else {
+            user = false
+        }
+        for block in blocks.indices {
+            items.append(.markdownBlock(entry: entry, index: ix, block: block, count: blocks.count, user: user))
+        }
+        return items
+    }
+
+    private func markdownText(_ ix: Int) -> String? {
+        switch timeline.rows[ix] {
+        case let .user(_, text, _, origin) where origin == nil && !text.isEmpty:
+            return text
+        case let .agent(_, text):
+            return text
+        default:
+            return nil
+        }
+    }
+
+    private func spacing(after item: Item) -> CGFloat {
+        if case let .markdownBlock(_, ix, block, count, _) = item, block + 1 < count,
+           let text = markdownText(ix)
+        {
+            return Markdown.gap(after: block, in: MarkdownBlocks.blocks(in: text), typeSize: typeSize)
+        }
+        return layout[Space.group]
+    }
+
+    /// Earlier turns, then the latest, so a long message can expand into
+    /// one lazy row per Markdown block.
     private var splitItems: (earlier: [Item], latest: [Item]) {
         var earlier: [Item] = []
         var latest: [Item] = []
@@ -147,6 +204,69 @@ struct TranscriptView: View {
 
     private func row(_ ix: Int) -> some View {
         content(ix).background { marker.at(.row(timeline.rows[ix].entry)) }
+    }
+
+    @ViewBuilder private func userImages(_ ix: Int) -> some View {
+        if case let .user(_, _, images, _) = timeline.rows[ix] {
+            PictureTiles(images: images, label: "Attached image", alignment: .trailing)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, layout[TranscriptLayout.promptOuterMargin])
+        }
+    }
+
+    @ViewBuilder private func markdownBlock(_ ix: Int, block: Int, count: Int, user: Bool) -> some View {
+        if let text = markdownText(ix) {
+            let blocks = MarkdownBlocks.blocks(in: text)
+            let entry = timeline.rows[ix].entry
+            let content = MarkdownBlock(block: blocks[block], text: text, entry: entry)
+                .font(.subheadline)
+            Group {
+                if user {
+                    content
+                        .padding(.horizontal, layout[TranscriptLayout.promptHorizontalInset])
+                        .padding(.top, promptTopInset(block))
+                        .padding(.bottom, promptBottomInset(block, count: count))
+                        .background(Color.rhoAccent.opacity(0.12), in: bubbleShape(block: block, count: count))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.leading, layout[TranscriptLayout.promptOuterMargin])
+                } else {
+                    content
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .background { marker.at(.row(entry)) }
+            .background(alignment: .bottom) {
+                if block + 1 == count, text.utf8.contains("![".utf8), let pictures {
+                    PictureMentions(
+                        pictures: pictures.pictures,
+                        mentions: pictures.pictures.mentioned(in: pictures.session, entry: entry)
+                    )
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(user ? "own-message" : "Message")
+        }
+    }
+
+    private func promptTopInset(_ block: Int) -> CGFloat {
+        block == 0 ? layout[TranscriptLayout.promptVerticalInset] : layout[Space.joined]
+    }
+
+    private func promptBottomInset(_ block: Int, count: Int) -> CGFloat {
+        block + 1 == count ? layout[TranscriptLayout.promptVerticalInset] : layout[Space.joined]
+    }
+
+    private func bubbleShape(block: Int, count: Int) -> UnevenRoundedRectangle {
+        let radius = Radius.promptBubble.points
+        let square = Space.joined.points
+        let top = block == 0 ? radius : square
+        let bottom = block + 1 == count ? radius : square
+        return UnevenRoundedRectangle(
+            topLeadingRadius: top,
+            bottomLeadingRadius: bottom,
+            bottomTrailingRadius: bottom,
+            topTrailingRadius: top
+        )
     }
 
     @ViewBuilder private func content(_ ix: Int) -> some View {

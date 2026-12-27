@@ -13,16 +13,12 @@ struct Markdown: View {
     /// The message it is, whose images it shows; nil for text that shows
     /// none, as a request's.
     var entry: UInt32?
-    /// False keeps a long message in one `StructuredText`, for comparing
-    /// spacing with the lazy path.
-    var lazy = true
     @Environment(\.pictureSource) private var source
     /// Opens when the message first shows, so the loader can wait without
     /// changing this view's identity. Even in a lazy stack, off-screen rows
     /// near the viewport can be prefetched; a message does not fetch its
     /// images until it comes into view.
     @State private var visible = PictureVisibility()
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         // Keep plain Markdown off `Pictures` observation and visibility
@@ -33,28 +29,11 @@ struct Markdown: View {
         let identity = hasPictures
             ? "\(source.map { $0.pictures.retries[$0.session] ?? 0 } ?? 0)"
             : "plain"
-        let blocks = MarkdownBlocks.blocks(in: text)
-        Group {
-            // Textual lays every block of one `StructuredText` out eagerly.
-            // A long message is split so the transcript can leave off-screen
-            // blocks unbuilt, as it already does for earlier turns. The
-            // split follows the parser's top-level blocks, so a lazy message
-            // draws as the same document.
-            if lazy, blocks.count > MarkdownBlocks.lazyAfter {
-                LazyVStack(alignment: .leading, spacing: Space.joined.points) {
-                    ForEach(blocks.indices, id: \.self) { index in
-                        rendered(blocks[index], hasPictures: hasPictures)
-                            .padding(.bottom, gap(after: index, in: blocks))
-                    }
-                }
-                // One selection for the split message, so a drag can run
-                // from one block into the next.
-                .textual.selectionContainer()
-                .textual.textSelection(.enabled)
-            } else {
-                rendered(text, hasPictures: hasPictures)
-            }
-        }
+        // Textual lays every block of one `StructuredText` out eagerly.
+        // A long transcript message is split into rows of the session's
+        // lazy stack instead: a `LazyVStack` nested in the prompt bubble
+        // or the latest turn still builds every block.
+        rendered(text, hasPictures: hasPictures)
         // Its pictures read again once its session's unread ones are
         // asked for again. First sight does not rebuild the text.
         .id(identity)
@@ -76,11 +55,17 @@ struct Markdown: View {
         styled(StructuredText(text, parser: MessageParser()), hasPictures: hasPictures)
     }
 
-    private func rendered(_ block: MarkdownBlocks.Block, hasPictures: Bool) -> some View {
-        styled(
-            StructuredText(block.markup, parser: ParsedMarkdown(content: block.content)),
-            hasPictures: hasPictures
-        )
+    /// The collapsed gap Textual puts between `blocks[index]` and the next
+    /// block: the larger of this block's bottom spacing and the next top.
+    static func gap(after index: Int, in blocks: [MarkdownBlocks.Block], typeSize: DynamicTypeSize) -> CGFloat {
+        guard index + 1 < blocks.count else { return 0 }
+        let current = blocks[index].spacing
+        let next = blocks[index + 1].spacing
+        let em = UIFont.preferredFont(
+            forTextStyle: .subheadline,
+            compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        ).pointSize
+        return max(current.bottom, next.top) * em
     }
 
     private func styled(_ text: StructuredText, hasPictures: Bool) -> some View {
@@ -106,19 +91,6 @@ struct Markdown: View {
                 }
                 return .handled
             })
-    }
-
-    /// The collapsed gap Textual puts between `blocks[index]` and the next
-    /// block: the larger of this block's bottom spacing and the next top.
-    private func gap(after index: Int, in blocks: [MarkdownBlocks.Block]) -> CGFloat {
-        guard index + 1 < blocks.count else { return 0 }
-        let current = blocks[index].spacing
-        let next = blocks[index + 1].spacing
-        let em = UIFont.preferredFont(
-            forTextStyle: .subheadline,
-            compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
-        ).pointSize
-        return max(current.bottom, next.top) * em
     }
 
     /// The first words of Markdown `text` as plain text, as rho-ui's
@@ -181,7 +153,7 @@ struct Markdown: View {
 /// whole message.
 @MainActor
 enum MarkdownBlocks {
-    /// Above this many blocks, `Markdown` builds only the ones on screen.
+    /// Above this many blocks, the transcript builds only the ones on screen.
     static let lazyAfter = 8
 
     struct Block {
@@ -190,7 +162,11 @@ enum MarkdownBlocks {
         let spacing: (top: CGFloat, bottom: CGFloat)
     }
 
+    private static var cache: [String: [Block]] = [:]
+    private static var cacheOrder: [String] = []
+
     static func blocks(in text: String) -> [Block] {
+        if let hit = cache[text] { return hit }
         let parsed = (try? MessageParser().attributedString(for: text)) ?? AttributedString()
         var blocks: [Block] = []
         var current: PresentationIntent.IntentType?
@@ -224,6 +200,11 @@ enum MarkdownBlocks {
             }
         }
         flush(upTo: parsed.endIndex)
+        cache[text] = blocks
+        cacheOrder.append(text)
+        if cacheOrder.count > 48 {
+            cache.removeValue(forKey: cacheOrder.removeFirst())
+        }
         return blocks
     }
 
@@ -240,6 +221,57 @@ enum MarkdownBlocks {
             let prose = MarkdownLayout.proseBlock.value
             return (prose.top ?? 0, prose.bottom ?? 0)
         }
+    }
+}
+
+/// One top-level block of a long transcript message, drawn on its own so
+/// the session's lazy stack can leave the others unbuilt.
+struct MarkdownBlock: View {
+    let block: MarkdownBlocks.Block
+    let text: String
+    var entry: UInt32?
+    @Environment(\.pictureSource) private var source
+    @State private var visible = PictureVisibility()
+
+    var body: some View {
+        let hasPictures = entry != nil && text.utf8.contains("![".utf8)
+        StructuredText(block.markup, parser: ParsedMarkdown(content: block.content))
+            .textual.structuredTextStyle(RhoMarkdownStyle())
+            .textual.textSelection(.enabled)
+            .textual.imageAttachmentLoader(
+                PictureLoader(source: hasPictures ? source : nil, entry: entry, visible: hasPictures ? visible : nil)
+            )
+            .environment(\.openURL, OpenURLAction { url in
+                if let src = PictureLink.src(of: url) {
+                    if let key = key(src) { source?.pictures.tapped(key) }
+                    return .handled
+                }
+                guard let src = imageLink(url), let key = key(src), let source else { return .systemAction }
+                Task {
+                    if case .shown = await source.pictures.load(key) {
+                        source.pictures.tapped(key)
+                    }
+                }
+                return .handled
+            })
+            .background {
+                if hasPictures {
+                    Color.clear.onScrollVisibilityChange(threshold: 0.01) { shown in
+                        if shown { visible.show() }
+                    }
+                }
+            }
+    }
+
+    private func key(_ src: String) -> PictureKey? {
+        guard let source, let entry else { return nil }
+        return source.key(.file(entry: entry, src: src))
+    }
+
+    private func imageLink(_ url: URL) -> String? {
+        guard url.scheme == nil || url.scheme == "file" || url.scheme?.count == 1 else { return nil }
+        let formats: Set = ["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "tif", "tiff", "webp"]
+        return formats.contains(url.pathExtension.lowercased()) ? url.absoluteString : nil
     }
 }
 
@@ -635,7 +667,7 @@ enum PictureMetrics {
 /// opening it full screen.
 // Textual: attachments draw in a Canvas, which neither VoiceOver nor a tap
 // reaches; a tap reaches them through `PictureLink`.
-private struct PictureMentions: View {
+struct PictureMentions: View {
     let pictures: Pictures
     let mentions: [Pictures.Mention]
 
