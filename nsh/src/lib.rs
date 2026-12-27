@@ -48,17 +48,19 @@ fn header(
     selected: Signal<bool>,
 ) -> impl IntoElement {
     let showing = signal(false);
-    let model = open.timeline.with(|t| {
-        let Some(t) = t else { return String::new() };
-        [
-            t.composing.model.as_deref(),
-            t.composing.reasoning.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ")
-    });
+    let model = move || {
+        open.timeline.with(|t| {
+            let Some(t) = t else { return String::new() };
+            [
+                t.composing.model.as_deref(),
+                t.composing.reasoning.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ")
+        })
+    };
     view()
         .bg(design::chrome)
         .border_b_1()
