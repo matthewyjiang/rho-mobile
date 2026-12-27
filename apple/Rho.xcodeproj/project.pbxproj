@@ -86,6 +86,7 @@
 		AC9FD5C17453660C8604E5B8 /* SurfaceRowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = A61BA03C7324B230439743C5 /* SurfaceRowLayout.swift */; };
 		B449E142E008D2B1D3171D73 /* SurfaceUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F37621CE6FB6675BC997B6CC /* SurfaceUITests.swift */; };
 		B77EF892713AECCA16F78ECA /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE3C1A83B2E7CF783062A4EC /* DevicesView.swift */; };
+		B8C91B5A8ACFE4BB2D8BA8D4 /* MarkdownBlocksTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FA0B03CCC2CFF1CAA33A65F /* MarkdownBlocksTests.swift */; };
 		B8F166CD7B9D6E6F297E0996 /* RhoMobileCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2BF6AAC507D91D223976D992 /* RhoMobileCore */; };
 		BB94FD0F621FD4C182D25F6C /* PushKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = A323929EBFD4C44154C61B0F /* PushKeychain.swift */; };
 		BBF48FDF0CE8C1A09B1E0D3B /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B13E5BD133FB5AE210B6D4D4 /* NotificationService.swift */; };
@@ -192,6 +193,7 @@
 		6B13F5400DEC0D830877DCD6 /* Pictures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pictures.swift; sourceTree = "<group>"; };
 		6EBCBBFEE7EC7703C5CD46A5 /* Markdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Markdown.swift; sourceTree = "<group>"; };
 		6F023971E5A6C88B29704A02 /* LICENSE-lobe-icons */ = {isa = PBXFileReference; path = "LICENSE-lobe-icons"; sourceTree = "<group>"; };
+		6FA0B03CCC2CFF1CAA33A65F /* MarkdownBlocksTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownBlocksTests.swift; sourceTree = "<group>"; };
 		70AE5ED1A42443745D5B1DFF /* Rho.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Rho.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		72C43186B268B3766259148E /* MockupCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockupCatalog.swift; sourceTree = "<group>"; };
 		7D2FC47A2F5F0729E1A3F7B4 /* DevicesUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesUITests.swift; sourceTree = "<group>"; };
@@ -439,6 +441,7 @@
 		C92E2DE3FDA54D0931DE4CBD /* RhoScreenTests */ = {
 			isa = PBXGroup;
 			children = (
+				6FA0B03CCC2CFF1CAA33A65F /* MarkdownBlocksTests.swift */,
 				3628C51A8FFDFA7C7FC43FAB /* MockupScreenTests.swift */,
 				A6F5C5F77ACF4966D1FA217E /* StoreScreenIntegrationTests.swift */,
 			);
@@ -816,6 +819,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B8C91B5A8ACFE4BB2D8BA8D4 /* MarkdownBlocksTests.swift in Sources */,
 				9692F6931A32A476AA152109 /* MockupScreenTests.swift in Sources */,
 				7B3EA66D95064FFA7CB70E60 /* StoreScreenIntegrationTests.swift in Sources */,
 			);

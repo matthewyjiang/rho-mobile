@@ -19,6 +19,7 @@ struct Markdown: View {
     /// near the viewport can be prefetched; a message does not fetch its
     /// images until it comes into view.
     @State private var visible = PictureVisibility()
+    @ScaledLayout private var layout
 
     var body: some View {
         // Keep plain Markdown off `Pictures` observation and visibility
@@ -29,6 +30,39 @@ struct Markdown: View {
         let identity = hasPictures
             ? "\(source.map { $0.pictures.retries[$0.session] ?? 0 } ?? 0)"
             : "plain"
+        let blocks = MarkdownBlocks.blocks(in: text)
+        Group {
+            // Textual lays every block of one `StructuredText` out eagerly.
+            // A long message is split so the transcript can leave off-screen
+            // blocks unbuilt, as it already does for earlier turns.
+            if blocks.count > MarkdownBlocks.lazyAfter {
+                LazyVStack(alignment: .leading, spacing: layout[Space.group]) {
+                    ForEach(blocks.indices, id: \.self) { index in
+                        rendered(blocks[index], hasPictures: hasPictures)
+                    }
+                }
+            } else {
+                rendered(text, hasPictures: hasPictures)
+            }
+        }
+        // Its pictures read again once its session's unread ones are
+        // asked for again. First sight does not rebuild the text.
+        .id(identity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(entry == nil ? "" : "Message")
+        .background(alignment: .bottom) {
+            if hasPictures {
+                Color.clear.onScrollVisibilityChange(threshold: 0.01) { shown in
+                    if shown { visible.show() }
+                }
+                if let source, let entry {
+                    PictureMentions(pictures: source.pictures, mentions: source.pictures.mentioned(in: source.session, entry: entry))
+                }
+            }
+        }
+    }
+
+    private func rendered(_ text: String, hasPictures: Bool) -> some View {
         StructuredText(text, parser: MessageParser())
             .textual.structuredTextStyle(RhoMarkdownStyle())
             .textual.textSelection(.enabled)
@@ -51,21 +85,6 @@ struct Markdown: View {
                 }
                 return .handled
             })
-            // Its pictures read again once its session's unread ones are
-            // asked for again. First sight does not rebuild the text.
-            .id(identity)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier(entry == nil ? "" : "Message")
-            .background(alignment: .bottom) {
-                if hasPictures {
-                    Color.clear.onScrollVisibilityChange(threshold: 0.01) { shown in
-                        if shown { visible.show() }
-                    }
-                    if let source, let entry {
-                        PictureMentions(pictures: source.pictures, mentions: source.pictures.mentioned(in: source.session, entry: entry))
-                    }
-                }
-            }
     }
 
     /// The first words of Markdown `text` as plain text, as rho-ui's
@@ -118,6 +137,113 @@ struct Markdown: View {
         guard url.scheme == nil || url.scheme == "file" || url.scheme?.count == 1 else { return nil }
         let formats: Set = ["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "tif", "tiff", "webp"]
         return formats.contains(url.pathExtension.lowercased()) ? url.absoluteString : nil
+    }
+}
+
+/// Top-level Markdown blocks, so a long message can render lazily.
+enum MarkdownBlocks {
+    /// Above this many blocks, `Markdown` builds only the ones on screen.
+    static let lazyAfter = 8
+
+    static func blocks(in text: String) -> [String] {
+        var blocks: [String] = []
+        var current: [String] = []
+        var fence: String?
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+
+        func flush() {
+            let block = current.joined(separator: "\n").trimmingCharacters(in: .newlines)
+            if !block.isEmpty { blocks.append(block) }
+            current.removeAll(keepingCapacity: true)
+        }
+
+        var math = false
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let open = fence {
+                current.append(line)
+                if trimmed.hasPrefix(open) { fence = nil; flush() }
+                index += 1
+                continue
+            }
+            if math {
+                current.append(line)
+                if trimmed.hasSuffix("$$") { math = false; flush() }
+                index += 1
+                continue
+            }
+            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+                flush()
+                fence = String(trimmed.prefix(3))
+                current.append(line)
+                index += 1
+                continue
+            }
+            if trimmed.hasPrefix("$$") {
+                flush()
+                current.append(line)
+                if trimmed == "$$" || !trimmed.hasSuffix("$$") {
+                    math = true
+                } else {
+                    flush()
+                }
+                index += 1
+                continue
+            }
+            if trimmed.isEmpty {
+                if !current.isEmpty, continuesAfterBlank(current, lines: lines, from: index + 1) {
+                    current.append(line)
+                } else {
+                    flush()
+                }
+                index += 1
+                continue
+            }
+            if startsBlock(trimmed), !current.isEmpty, !continues(current, with: trimmed) {
+                flush()
+            }
+            current.append(line)
+            index += 1
+        }
+        flush()
+        return blocks
+    }
+
+    /// A blank line stays inside a list, quote, or table when the next
+    /// content is still that same kind of block, so a loose list keeps
+    /// its numbering and a table is not split.
+    private static func continuesAfterBlank(_ current: [String], lines: [String], from start: Int) -> Bool {
+        var index = start
+        while index < lines.count, lines[index].trimmingCharacters(in: .whitespaces).isEmpty {
+            index += 1
+        }
+        guard index < lines.count else { return false }
+        return continues(current, with: lines[index].trimmingCharacters(in: .whitespaces))
+    }
+
+    private static func startsBlock(_ trimmed: String) -> Bool {
+        if trimmed.hasPrefix("#") { return true }
+        if trimmed.hasPrefix(">") { return true }
+        if trimmed.hasPrefix("|") { return true }
+        if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") { return true }
+        if trimmed.range(of: #"^\d+\.\s"#, options: .regularExpression) != nil { return true }
+        if trimmed == "$$" || trimmed.hasPrefix("$$") { return true }
+        return false
+    }
+
+    private static func continues(_ current: [String], with trimmed: String) -> Bool {
+        guard let last = current.last(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty })?
+            .trimmingCharacters(in: .whitespaces)
+        else { return false }
+        if last.hasPrefix("|"), trimmed.hasPrefix("|") { return true }
+        if last.hasPrefix(">"), trimmed.hasPrefix(">") { return true }
+        let lastList = last.hasPrefix("- ") || last.hasPrefix("* ") || last.hasPrefix("+ ")
+            || last.range(of: #"^\d+\.\s"#, options: .regularExpression) != nil
+        let nextList = trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ")
+            || trimmed.range(of: #"^\d+\.\s"#, options: .regularExpression) != nil
+        return lastList && nextList
     }
 }
 
