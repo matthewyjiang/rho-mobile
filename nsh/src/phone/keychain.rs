@@ -28,7 +28,7 @@ type Attributes = Vec<(CFString, CFType)>;
 fn group() -> Check<String> {
     CFBundle::main_bundle()
         .info_dictionary()
-        .find(&CFString::new("RhoKeychainAccessGroup"))
+        .find(CFString::new("RhoKeychainAccessGroup"))
         .and_then(|value| value.downcast::<CFString>())
         .map(|value| value.to_string())
         .filter(|value| {
