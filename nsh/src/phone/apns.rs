@@ -8,6 +8,7 @@ use objc2_ui_kit::UIApplication;
 use objc2_user_notifications::{UNAuthorizationOptions as Options, UNUserNotificationCenter};
 use std::{
     cell::Cell,
+    fmt::Write,
     sync::{Mutex, Once},
 };
 use tokio::sync::oneshot;
@@ -23,7 +24,11 @@ pub(crate) fn observe() {
         on_application_event(|event| {
             let result = match event {
                 ApplicationEvent::RegisteredForRemoteNotifications { device_token, .. } => {
-                    Ok(device_token.iter().map(|b| format!("{b:02x}")).collect())
+                    let mut token = String::new();
+                    for byte in *device_token {
+                        write!(token, "{byte:02x}").unwrap();
+                    }
+                    Ok(token)
                 }
                 ApplicationEvent::FailedToRegisterForRemoteNotifications { .. } => {
                     Err("APNs registration failed")

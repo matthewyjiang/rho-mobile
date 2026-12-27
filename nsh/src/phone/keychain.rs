@@ -13,7 +13,7 @@ use core_foundation::{
     string::{CFString, CFStringRef},
 };
 use security_framework_sys::{
-    access_control::kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, base::*, item::*,
+    access_control::kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, base, item::*,
     keychain_item::*,
 };
 
@@ -83,8 +83,8 @@ fn read(mut attrs: Attributes) -> Check<Option<Vec<u8>>> {
         let query = CFDictionary::from_CFType_pairs(&attrs);
         let mut result = ptr::null();
         match SecItemCopyMatching(query.as_concrete_TypeRef(), &mut result) {
-            errSecItemNotFound => Ok(None),
-            errSecSuccess if !result.is_null() => CFType::wrap_under_create_rule(result)
+            base::errSecItemNotFound => Ok(None),
+            base::errSecSuccess if !result.is_null() => CFType::wrap_under_create_rule(result)
                 .downcast_into::<CFData>()
                 .map(|data| Some(data.bytes().to_vec()))
                 .ok_or("Invalid Keychain data"),
@@ -133,7 +133,9 @@ pub(super) fn push_key(machine: &SavedMachine) -> Check<String> {
             let mut key = [0; 32];
             getrandom::fill(&mut key).map_err(|_| "Key generation failed")?;
             match add(item(), &key) {
-                errSecSuccess | errSecDuplicateItem => read(item())?.ok_or("Push key missing")?,
+                base::errSecSuccess | base::errSecDuplicateItem => {
+                    read(item())?.ok_or("Push key missing")?
+                }
                 _ => return Err("Push key save failed"),
             }
         }
@@ -147,7 +149,7 @@ pub(super) fn push_key(machine: &SavedMachine) -> Check<String> {
             CFData::from_buffer(&key),
         )]);
         if unsafe { SecItemUpdate(query.as_concrete_TypeRef(), update.as_concrete_TypeRef()) }
-            != errSecSuccess
+            != base::errSecSuccess
         {
             return Err("Key recovery failed");
         }
@@ -166,14 +168,14 @@ pub(super) fn round_trip(shared: bool) -> Check<()> {
     };
     let delete =
         || unsafe { SecItemDelete(CFDictionary::from_CFType_pairs(&item()).as_concrete_TypeRef()) };
-    if !matches!(delete(), errSecSuccess | errSecItemNotFound) {
+    if !matches!(delete(), base::errSecSuccess | base::errSecItemNotFound) {
         return Err("Reset failed");
     }
-    if add(item(), b"check") != errSecSuccess {
+    if add(item(), b"check") != base::errSecSuccess {
         return Err("Add failed");
     }
     let result = read(item());
-    if delete() != errSecSuccess || read(item())?.is_some() {
+    if delete() != base::errSecSuccess || read(item())?.is_some() {
         return Err("Delete failed");
     }
     if result?.as_deref() != Some(b"check") {
