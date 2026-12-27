@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       app:
-        description: App (NSH requires upload and testers off)
+        description: App (NSH uploads to internal testers by default; keep testers off)
         type: choice
         options: [swiftui, nsh]
         default: swiftui
@@ -155,7 +155,7 @@ jobs:
     if: >-
       needs.gate.result == 'success' && !cancelled() &&
       ((needs.gate.outputs.app == 'swiftui' && needs.test.result == 'success') ||
-       (needs.gate.outputs.app == 'nsh' && needs.test.result == 'skipped' && needs.gate.outputs.mode == 'export')) &&
+       (needs.gate.outputs.app == 'nsh' && needs.test.result == 'skipped')) &&
       github.repository == 'matthewyjiang/rho-mobile' &&
       (needs.gate.outputs.mode == 'upload' || needs.gate.outputs.mode == 'export') &&
       github.ref == 'refs/heads/main' && github.ref_protected &&

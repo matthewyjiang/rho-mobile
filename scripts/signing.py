@@ -62,8 +62,8 @@ def mode(env):
     require(env.get('ENABLED') == 'true' and env.get('GITHUB_REF_PROTECTED') == 'true',
             'main signing requires confirmed branch protection and setup')
     if app == 'nsh':
-        require(event == 'workflow_dispatch' and env.get('UPLOAD') == 'false' and env.get('TESTERS') == 'false',
-                'NSH is export only: disable upload and testers')
+        require(event == 'workflow_dispatch' and env.get('TESTERS') == 'false',
+                'NSH requires a manual run with external testers disabled')
     if event == 'push':
         return 'upload'
     require(env.get('UPLOAD') in ('true', 'false') and env.get('TESTERS') in ('true', 'false'),
