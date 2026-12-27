@@ -126,7 +126,7 @@ fn panel(
     content: impl IntoElement,
 ) -> impl IntoElement {
     sheet()
-        .open(showing)
+        .open(move || Some(showing.get()))
         .close_on_swipe(true)
         .accessibility_label(title)
         .backdrop_style(|s| s.bg(theme().foreground.opacity(0.32)))
