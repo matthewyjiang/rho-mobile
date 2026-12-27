@@ -9,10 +9,16 @@ on:
     paths:
       - .github/workflows/testflight.yml
       - apple/**
+      - nsh/ios/**
       - scripts/*signing*.py
       - scripts/check-layout-literals.py
   workflow_dispatch:
     inputs:
+      app:
+        description: App (NSH requires upload and testers off)
+        type: choice
+        options: [swiftui, nsh]
+        default: swiftui
       testers:
         description: Send to the external TestFlight group, even a version it has had
         type: boolean
@@ -41,6 +47,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       mode: ${{ steps.gate.outputs.mode }}
+      app: ${{ steps.gate.outputs.app }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -52,6 +59,7 @@ jobs:
           python3 scripts/test_signing.py
       - id: gate
         env:
+          IOS_APP: ${{ inputs.app || 'swiftui' }}
           ENABLED: ${{ vars.IOS_SIGNING_ENABLED }}
           UPLOAD: ${{ inputs.upload }}
           TESTERS: ${{ inputs.testers }}
@@ -64,7 +72,7 @@ jobs:
   test:
     name: XCTest (iOS 26)
     needs: gate
-    if: needs.gate.outputs.mode != 'skip'
+    if: needs.gate.outputs.mode != 'skip' && needs.gate.outputs.app == 'swiftui'
     runs-on: macos-26
     timeout-minutes: 30
     # One at a time, so that archives start in the order of their commits.
@@ -145,6 +153,9 @@ jobs:
     name: Archive and ${{ needs.gate.outputs.mode }}
     needs: [gate, test]
     if: >-
+      needs.gate.result == 'success' && !cancelled() &&
+      ((needs.gate.outputs.app == 'swiftui' && needs.test.result == 'success') ||
+       (needs.gate.outputs.app == 'nsh' && needs.test.result == 'skipped' && needs.gate.outputs.mode == 'export')) &&
       github.repository == 'matthewyjiang/rho-mobile' &&
       (needs.gate.outputs.mode == 'upload' || needs.gate.outputs.mode == 'export') &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
@@ -156,6 +167,7 @@ jobs:
       group: testflight-archive-${{ github.ref }}-${{ needs.gate.outputs.mode }}
       cancel-in-progress: false
     env:
+      IOS_APP: ${{ needs.gate.outputs.app }}
       DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
       BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
     outputs:
@@ -172,7 +184,16 @@ jobs:
         with:
           install_args: rust
           cache: false
-      - run: ./scripts/build-xcframework.sh
+      - if: needs.gate.outputs.app == 'swiftui'
+        run: ./scripts/build-xcframework.sh
+      - name: Build NSH and check an unsigned archive before signing
+        if: needs.gate.outputs.app == 'nsh'
+        run: |
+          python3 nsh/ios/build.py
+          xcodebuild archive -project nsh/ios/Rho.xcodeproj -scheme Rho -configuration Release \
+            -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/Unsigned.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/UnsignedData" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO
+          scripts/check-archive.sh "$RUNNER_TEMP/Unsigned.xcarchive" "$BUILD_NUMBER"
       - name: Archive offline and verify development signatures
         id: check
         env:
@@ -207,7 +228,7 @@ jobs:
     # Not after a run that only exported.
     if: >-
       github.ref == 'refs/heads/main' && github.ref_protected &&
-      needs.gate.outputs.mode == 'upload' && needs.archive.outputs.uploaded == 'true'
+      needs.gate.outputs.app == 'swiftui' && needs.gate.outputs.mode == 'upload' && needs.archive.outputs.uploaded == 'true'
     environment: ios-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 60

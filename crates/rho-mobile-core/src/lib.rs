@@ -81,7 +81,7 @@ pub use surface::{
     SurfaceOption, SurfaceTarget, SurfaceWidth,
 };
 #[cfg(feature = "test-support")]
-pub use testing::{FakeDevice, FakeMachine};
+pub use testing::{recorded_timeline, FakeDevice, FakeMachine};
 pub use timeline::{
     running_text, took_text, BadEnding, BotChat, BotChatActivity, BotChatRow, BotReaction,
     Composing, ContextUse, DeferredOutput, DiscordChatLine, FileDiff, NoticeLine, RowSpan,

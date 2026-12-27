@@ -9,8 +9,8 @@ use std::{path::PathBuf, sync::Mutex};
 use rho_ui_core::{
     fake_bridge::FakeBridge,
     fake_daemon::{
-        Answers, BotMethods, Delivered, DeviceMethods, FakeDaemon, MeshMethods, Pose, Script,
-        SessionLists, Started, LEAD_CARDS,
+        Answers, BotMethods, Delivered, DeviceMethods, FakeDaemon, MeshMethods, Pose, Recording,
+        Script, SessionLists, Started, LEAD_CARDS,
     },
     AwayReason, LinkState, Origin, SessionId, VouchSetting,
 };
@@ -408,7 +408,11 @@ impl FakeMachine {
     /// Starts one whose fake daemon runs `script`.
     fn with(script: Script) -> Self {
         short_temp_dir();
-        let daemon = FakeDaemon::start(script);
+        Self::serving(FakeDaemon::start(script))
+    }
+
+    /// Puts `daemon` behind a bridge, in a home of its own.
+    fn serving(daemon: FakeDaemon) -> Self {
         let bridge = FakeBridge::set_up(&daemon, TOKEN);
         let homes = tempfile::tempdir().expect("the OS gives a temporary directory");
         let root = std::fs::canonicalize(homes.path()).expect("the directory just made");
@@ -422,4 +426,74 @@ impl FakeMachine {
             folders: Mutex::default(),
         }
     }
+}
+
+/// Plays the followed session on the build host. The app reads this build's
+/// own UniFFI record encoding; it is not an on-disk compatibility format.
+///
+/// # Panics
+///
+/// If the fixture is invalid or its daemon cannot start, connect or attach.
+pub fn recorded_timeline(text: &str) -> (String, Vec<u8>) {
+    use crate::{Client, ClientEvent, ConnectionState, SessionTimeline, UniFfiTag};
+
+    short_temp_dir();
+    let recording = Recording::parse(text).expect("a daemon recording");
+    let followed = recording
+        .sessions
+        .iter()
+        .find(|s| s.options.is_some())
+        .expect("a followed session");
+    let machine = FakeMachine::serving(FakeDaemon::replaying(&recording));
+    let client = Client::new();
+    client
+        .connect(&machine.machine("local".to_owned()))
+        .expect("a local machine");
+    let timeline = futures::executor::block_on(async {
+        loop {
+            match client.next_event().await {
+                ClientEvent::Connection {
+                    state: ConnectionState::Connected,
+                    ..
+                } => {
+                    client
+                        .attach("local", &followed.id)
+                        .await
+                        .expect("attach to the recorded session");
+                }
+                ClientEvent::Connection {
+                    state: ConnectionState::Failed { .. },
+                    ..
+                } => panic!("cannot connect to the recorded machine"),
+                ClientEvent::TimelineReplaced { mut timeline, .. } => {
+                    while let Some(key) = timeline.earlier {
+                        client
+                            .load_earlier("local", &followed.id, key)
+                            .await
+                            .expect("load recorded history");
+                        timeline = client
+                            .timeline("local", &followed.id)
+                            .expect("a followed session");
+                        assert_ne!(
+                            timeline.earlier,
+                            Some(key),
+                            "recorded history did not advance"
+                        );
+                    }
+                    break timeline;
+                }
+                _ => {}
+            }
+        }
+    });
+    assert!(
+        !matches!(
+            timeline.state,
+            crate::TurnState::Running { .. } | crate::TurnState::NeedsYou { .. }
+        ),
+        "a recording must end with a finished turn"
+    );
+    let mut bytes = Vec::new();
+    <SessionTimeline as uniffi::FfiConverter<UniFfiTag>>::write(timeline, &mut bytes);
+    (followed.title.clone().unwrap_or_default(), bytes)
 }

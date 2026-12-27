@@ -1,0 +1,166 @@
+name: NSH
+on:
+  push:
+    branches: ['nsh/**']
+permissions:
+  contents: read
+concurrency:
+  group: nsh-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: rust
+      - uses: Swatinem/rust-cache@v2
+      - name: Compare rho-ui revisions
+        run: |
+          python3 - <<'PY'
+          import tomllib
+          def pins(path):
+              with open(path, 'rb') as file:
+                  return {p['name']: p['source'] for p in tomllib.load(file)['package']
+                          if 'github.com/matthewyjiang/rho-ui?' in p.get('source', '')}
+          root, app = pins('Cargo.lock'), pins('nsh/Cargo.lock')
+          assert root and root == app, (root, app)
+          PY
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+        if: ${{ !cancelled() }}
+
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: nsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install_args: rust
+      - name: Install NSH 0.11.1
+        run: |
+          cd "$RUNNER_TEMP"
+          base=https://github.com/longbridge/nsh/releases/download/v0.11.1
+          curl -fsSL --retry 3 -O "$base/nsh-linux-x86_64.tar.gz"
+          echo '2458511b198e31e2c561a5ca4ac34bc84d0f4bcf3359eff6980d3c23385087b5  nsh-linux-x86_64.tar.gz' | sha256sum -c
+          tar xzf nsh-linux-x86_64.tar.gz
+          if [[ '${{ matrix.target }}' == android ]]; then
+            curl -fsSL --retry 3 -O "$base/nsh-android.tar.gz"
+            echo '551749d79b656a8e786e6e30d475a055b6c01798676589b17dfd4e08494f8f89  nsh-android.tar.gz' | sha256sum -c
+            tar xzf nsh-android.tar.gz
+          fi
+          echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: nsh
+          key: ${{ matrix.target }}
+      - name: Install GTK for NSH's host build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev xvfb
+      - if: matrix.target == 'linux'
+        run: cargo fmt --all --check
+      - if: matrix.target == 'linux'
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - if: ${{ !cancelled() && matrix.target == 'linux' }}
+        run: |
+          cargo test --locked --no-run
+          phone="$RUNNER_TEMP/private/var/mobile/Containers/Data/Application/00000000-0000-0000-0000-000000000000/tmp/.tmpXXXXXX"
+          mkdir -p "$phone"
+          TMPDIR="$phone" RHO_PHONE_CONTAINER=1 cargo test --locked
+      - if: ${{ !cancelled() && matrix.target == 'linux' }}
+        run: |
+          mkdir -p shots
+          xvfb-run -a nsh test --target linux --headless
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && matrix.target == 'linux' }}
+        with:
+          name: transcript
+          path: nsh/shots/*.png
+          if-no-files-found: error
+      - name: Install NDK and package for device and emulator
+        if: matrix.target == 'android'
+        run: |
+          ndk=$(sed -n 's/^ndk_version=//p' ../scripts/build-android.sh)
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" > /dev/null
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$ndk"
+          nsh package --target android --abi arm64-v8a,x86_64 --out dist
+          unzip -Z1 dist/*.apk | grep '^lib/'
+      - uses: actions/upload-artifact@v7
+        if: matrix.target == 'android'
+        with:
+          name: apk
+          path: nsh/dist/*.apk
+          if-no-files-found: error
+
+  emulator:
+    needs: app
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: apk
+          path: dist
+      - name: Start the packaged app on x86_64 and wait for transcript text
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          image='system-images;android-35;google_apis;x86_64'
+          sdkmanager emulator "$image" > /dev/null
+          echo no | avdmanager create avd -n phone -k "$image" --device pixel_6
+          emulator -list-avds | grep -Fx phone
+          emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu software -no-metrics &
+          trap 'adb emu kill || true' EXIT
+          timeout 180 adb wait-for-device
+          until [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; do sleep 1; done
+          adb shell wm dismiss-keyguard
+          adb install dist/*.apk
+          id=$(jq -r .id nsh/nsh.json)
+          adb shell am start -W -n "$id/com.longbridge.nsh.AppActivity"
+          transcript() {
+            adb exec-out cat /sdcard/window.xml | grep -i 'same count' > /dev/null
+          }
+          for _ in {1..10}; do
+            adb shell uiautomator dump /sdcard/window.xml || continue
+            transcript && break
+          done
+          adb exec-out screencap -p > android.png
+          adb shell pidof "$id" || { adb logcat -d -b crash; exit 1; }
+          transcript
+          # Composer interactions start here, on the open transcript.
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: android
+          path: android.png
+          if-no-files-found: error
