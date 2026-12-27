@@ -1,0 +1,261 @@
+//! The transcript, as rho-ui's `transcript.rs` and `work.rs` draw it: the
+//! person's bubbles, runs of work that fold, and replies as Markdown.
+
+use std::collections::BTreeSet;
+
+use nsh_base::{TextViewCodeAction, TextViewPart, TextViewParts, button, text_view, theme};
+use nsh_core::prelude::*;
+use rho_mobile_core::{
+    Lead, SessionTimeline, TimelineRow, ToolFact, ToolKind, ToolState, ToolStep, WorkRow, WorkStep,
+    took_text,
+};
+
+use crate::design::{
+    self, BODY, BODY_LINE, CONTENT_WIDTH, GROUP, ICON_COLUMN, Icon, PART, SIBLING, SMALL,
+    SMALL_LINE, XSMALL, icon, ink, link, quiet, thought,
+};
+
+/// The work rows whose steps show, by the entry each starts at.
+type Unfolded = Signal<BTreeSet<u32>>;
+
+pub(crate) fn transcript(timeline: Signal<Option<SessionTimeline>>) -> impl IntoElement {
+    provide_context(markdown_parts());
+    let unfolded: Unfolded = signal(BTreeSet::new());
+    let count = move || timeline.with(|t| t.as_ref().map_or(0, |t| t.rows.len()));
+    list(count, move |at| {
+        let row =
+            move || timeline.with(|t| t.as_ref().and_then(|t| t.rows.get(at.index()).cloned()));
+        view()
+            .px_4()
+            .items_center()
+            .child(
+                view()
+                    .w_full()
+                    .max_w(CONTENT_WIDTH)
+                    .pb(GROUP)
+                    .child(dynamic(move || {
+                        let took = timeline.with(|t| took(t.as_ref()?, at.index()));
+                        row().map(|row| draw(row, took, unfolded))
+                    })),
+            )
+    })
+    .estimated_item_size(px(120.0))
+    .content_padding_top(px(16.0))
+    .test_id("transcript")
+    .flex_1()
+}
+
+/// How long the turn row `row` belongs to took, for its work's summary.
+fn took(timeline: &SessionTimeline, row: usize) -> Option<String> {
+    let row = u32::try_from(row).ok()?;
+    let turn = timeline
+        .turns
+        .iter()
+        .find(|turn| (turn.rows.start..turn.rows.end).contains(&row))?;
+    turn.took.map(took_text)
+}
+
+fn draw(row: TimelineRow, took: Option<String>, unfolded: Unfolded) -> AnyElement {
+    match row {
+        TimelineRow::User { text, .. } => bubble(text).into_element(),
+        TimelineRow::Agent { text, .. } => reply(text).into_element(),
+        TimelineRow::Work(work) => run(work, took, unfolded).into_element(),
+        // The spike draws what the recorded session holds; the port draws
+        // each of these.
+        TimelineRow::Notice { .. }
+        | TimelineRow::Compaction { .. }
+        | TimelineRow::Handoff(_)
+        | TimelineRow::Child { .. }
+        | TimelineRow::Wake { .. }
+        | TimelineRow::Surface { .. } => view().into_element(),
+    }
+}
+
+fn bubble(markdown: String) -> impl IntoElement {
+    view().flex_row().justify_end().child(
+        view()
+            .max_w(relative(0.8))
+            .px(GROUP)
+            .py(SIBLING)
+            .rounded(px(12.0))
+            .bg(move || theme().muted)
+            .child(
+                text_view()
+                    .markdown(markdown)
+                    .selectable(true)
+                    .text_size(SMALL)
+                    .line_height(SMALL_LINE)
+                    .text_color(ink),
+            ),
+    )
+}
+
+fn reply(markdown: String) -> impl IntoElement {
+    text_view()
+        .markdown(markdown)
+        .selectable(true)
+        .code_block_actions(vec![
+            TextViewCodeAction::new("copy").with_label("Copy code"),
+        ])
+        .gap(px(16.0))
+        .text_size(BODY)
+        .line_height(BODY_LINE)
+        .text_color(ink)
+}
+
+/// A run of work: its summary, which opens and folds its steps.
+fn run(work: WorkRow, took: Option<String>, unfolded: Unfolded) -> impl IntoElement {
+    let WorkRow {
+        entry,
+        steps,
+        summary,
+        ..
+    } = work;
+    let label = match took {
+        Some(took) => format!("{} · {took}", summary.text),
+        None => summary.text,
+    };
+    let is_open = move || unfolded.with(|open| open.contains(&entry));
+    view()
+        .child(
+            button()
+                .test_id("work-summary")
+                .active(|s| s.opacity(0.6))
+                .flex_row()
+                .items_center()
+                .gap(PART)
+                .min_h(px(32.0))
+                .on_press(move || {
+                    unfolded.update(|open| {
+                        if !open.remove(&entry) {
+                            open.insert(entry);
+                        }
+                    });
+                })
+                .child(
+                    text(label)
+                        .text_size(SMALL)
+                        .text_color(quiet)
+                        .number_of_lines(1)
+                        .flex_shrink_1(),
+                )
+                .child(
+                    when(is_open, || icon(Icon::Open, 14.0, quiet))
+                        .otherwise(|| icon(Icon::Folded, 14.0, quiet)),
+                ),
+        )
+        .child(when(is_open, move || {
+            view()
+                .ml(px(12.0))
+                .pl(px(12.0))
+                .border_l_1()
+                .border_color(move || theme().border)
+                .children(steps.iter().map(step))
+        }))
+}
+
+/// One step's line: its icon, what it did, and its facts.
+fn step(step: &WorkStep) -> AnyElement {
+    let line = view()
+        .flex_row()
+        .items_center()
+        .gap(PART)
+        .min_h(ICON_COLUMN);
+    match step {
+        WorkStep::Thought { line: label, .. } => line
+            .child(column(Icon::Think, thought))
+            .child(step_text(label).text_size(SMALL).text_color(quiet))
+            .into_element(),
+        WorkStep::Tool(tool) => {
+            let (mark, color) = tool_icon(tool);
+            let label = if tool.lead == Lead::Tool(ToolKind::Execute) {
+                step_text(&tool.line)
+                    .font_family("monospace")
+                    .text_size(XSMALL)
+            } else {
+                step_text(&tool.line).text_size(SMALL)
+            };
+            line.child(column(mark, color))
+                .child(label.text_color(quiet))
+                .children(tool.facts.iter().filter_map(fact))
+                .into_element()
+        }
+    }
+}
+
+fn step_text(label: &str) -> Text {
+    text(label.to_owned()).number_of_lines(1).flex_shrink_1()
+}
+
+fn column(which: Icon, color: fn() -> AdaptiveColor) -> impl IntoElement {
+    view()
+        .w(ICON_COLUMN)
+        .items_center()
+        .flex_shrink_0()
+        .child(icon(which, 14.0, color))
+}
+
+/// A tool's kind, or how it ended if not well.
+fn tool_icon(tool: &ToolStep) -> (Icon, fn() -> AdaptiveColor) {
+    match tool.status {
+        ToolState::Failed => return (Icon::Failed, || theme().destructive),
+        ToolState::Cancelled => return (Icon::Stopped, quiet),
+        ToolState::Pending | ToolState::Running | ToolState::Done => {}
+    }
+    let which = match tool.lead {
+        Lead::Sessions => Icon::Sessions,
+        Lead::Tool(kind) => match kind {
+            ToolKind::Read => Icon::Read,
+            ToolKind::Edit => Icon::Edit,
+            ToolKind::Search => Icon::Search,
+            ToolKind::Execute => Icon::Execute,
+            ToolKind::Think => Icon::Think,
+            ToolKind::Fetch => Icon::Fetch,
+            ToolKind::Other => Icon::Other,
+        },
+    };
+    (which, quiet)
+}
+
+/// What a step's line says of `fact`; its notes and errors open under it.
+fn fact(fact: &ToolFact) -> Option<AnyElement> {
+    let small = |label: String| {
+        text(label)
+            .font_family("monospace")
+            .text_size(XSMALL)
+            .flex_shrink_0()
+    };
+    match fact {
+        ToolFact::Changed { added, removed } => Some(
+            view()
+                .flex_row()
+                .gap(PART)
+                .flex_shrink_0()
+                .child(small(format!("+{added}")).text_color(design::added))
+                .child(small(format!("−{removed}")).text_color(design::removed))
+                .into_element(),
+        ),
+        ToolFact::Stat(stat) => Some(small(stat.clone()).text_color(quiet).into_element()),
+        ToolFact::Note(_) | ToolFact::Error(_) => None,
+    }
+}
+
+/// How Markdown's parts look, after rho-ui's `message_style`.
+fn markdown_parts() -> TextViewParts {
+    TextViewParts::new()
+        .part(TextViewPart::Strong, |s| s.font_weight(FontWeight::BOLD))
+        .part(TextViewPart::Code, |s| {
+            s.bg(theme().accent).rounded(px(4.0))
+        })
+        .part(TextViewPart::Link, |s| s.text_color(link()))
+        .part(TextViewPart::CodeBlock, |s| {
+            s.bg(theme().muted).border(px(0.0)).rounded(px(6.0))
+        })
+        .part(TextViewPart::CodeBlockCode, |s| {
+            s.px(px(18.0))
+                .pt(px(26.0))
+                .pb(px(21.0))
+                .text_size(px(13.0))
+                .line_height(px(22.0))
+        })
+}
