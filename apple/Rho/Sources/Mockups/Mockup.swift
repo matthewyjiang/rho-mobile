@@ -544,6 +544,15 @@ extension Mockup {
         Mockup(id: "11-markdown", path: [.session(Fixtures.notes)], change: media),
         // An image, and a diagram, which shows as its code.
         Mockup(id: "11-markdown-diagram", path: [.session(Fixtures.diagram)], change: media),
+        Mockup(id: "11-markdown-long", path: [.session(Fixtures.markdownLong)], seed: Seed(transcriptY: 0)) { store in
+            media(store)
+            store.timelines[Fixtures.markdownLong] = Fixtures.markdownLongDone
+        },
+        Mockup(id: "11-markdown-spacing", system: .markdownSpacing),
+        Mockup(id: "11-markdown-picture", path: [.session(Fixtures.markdownPicture)], seed: Seed(transcriptY: 0)) { store in
+            media(store)
+            store.timelines[Fixtures.markdownPicture] = Fixtures.markdownPictureDone
+        },
     ]
 
     // MARK: 12. Tables
@@ -644,7 +653,7 @@ extension Mockup {
 
 /// The screens iOS draws, which the notification mockups compose.
 enum SystemScreen {
-    case lockScreen, lockScreenActions, lockScreenSealed, banner
+    case lockScreen, lockScreenActions, lockScreenSealed, banner, markdownSpacing
 }
 
 /// A mockup, as the app opens it.
@@ -664,6 +673,7 @@ struct MockupHost: View {
         case .lockScreenActions: LockScreenMockup(expanded: true)
         case .lockScreenSealed: LockScreenMockup(content: NotificationContent(opened: false))
         case .banner: BannerMockup()
+        case .markdownSpacing: MarkdownSpacingMockup()
         case nil:
             if mockup.id == "15-bot-folders-unread" {
                 BotAddFolderSheet(

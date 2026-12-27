@@ -214,16 +214,16 @@ struct AnimatedBotFace: View {
     }
 }
 
-/// Rasterizes live mascot frames off the main thread, one at a time, and
-/// keeps only the latest request so a slow frame never queues behind ticks
-/// the face has already left.
+/// Rasterizes live mascot frames off the main thread, one tick at a time.
+/// Every tick is stepped: the animator eases gaze from the previous `now`,
+/// and a typing face's pose changes if a tick is skipped.
 @MainActor @Observable
 private final class LiveFace {
     private(set) var image: CGImage?
     private(set) var width = 1
     private(set) var height = 1
     private var busy = false
-    private var pending: Request?
+    private var queued: [Request] = []
 
     private struct Request: Sendable {
         var face: BotFace
@@ -247,13 +247,13 @@ private final class LiveFace {
             ))
             return
         }
-        pending = request
+        queued.append(request)
         pump(animator)
     }
 
     private func pump(_ animator: MascotAnimator) {
-        guard !busy, let request = pending else { return }
-        pending = nil
+        guard !busy, !queued.isEmpty else { return }
+        let request = queued.removeFirst()
         busy = true
         Task.detached(priority: .userInitiated) {
             let frame = animator.frame(

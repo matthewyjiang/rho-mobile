@@ -13,13 +13,16 @@ struct Markdown: View {
     /// The message it is, whose images it shows; nil for text that shows
     /// none, as a request's.
     var entry: UInt32?
+    /// False keeps a long message in one `StructuredText`, for comparing
+    /// spacing with the lazy path.
+    var lazy = true
     @Environment(\.pictureSource) private var source
     /// Opens when the message first shows, so the loader can wait without
     /// changing this view's identity. Even in a lazy stack, off-screen rows
     /// near the viewport can be prefetched; a message does not fetch its
     /// images until it comes into view.
     @State private var visible = PictureVisibility()
-    @ScaledLayout private var layout
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         // Keep plain Markdown off `Pictures` observation and visibility
@@ -34,13 +37,20 @@ struct Markdown: View {
         Group {
             // Textual lays every block of one `StructuredText` out eagerly.
             // A long message is split so the transcript can leave off-screen
-            // blocks unbuilt, as it already does for earlier turns.
-            if blocks.count > MarkdownBlocks.lazyAfter {
-                LazyVStack(alignment: .leading, spacing: layout[Space.group]) {
+            // blocks unbuilt, as it already does for earlier turns. The
+            // split follows the parser's top-level blocks, so a lazy message
+            // draws as the same document.
+            if lazy, blocks.count > MarkdownBlocks.lazyAfter {
+                LazyVStack(alignment: .leading, spacing: Space.joined.points) {
                     ForEach(blocks.indices, id: \.self) { index in
                         rendered(blocks[index], hasPictures: hasPictures)
+                            .padding(.bottom, gap(after: index, in: blocks))
                     }
                 }
+                // One selection for the split message, so a drag can run
+                // from one block into the next.
+                .textual.selectionContainer()
+                .textual.textSelection(.enabled)
             } else {
                 rendered(text, hasPictures: hasPictures)
             }
@@ -63,7 +73,18 @@ struct Markdown: View {
     }
 
     private func rendered(_ text: String, hasPictures: Bool) -> some View {
-        StructuredText(text, parser: MessageParser())
+        styled(StructuredText(text, parser: MessageParser()), hasPictures: hasPictures)
+    }
+
+    private func rendered(_ block: MarkdownBlocks.Block, hasPictures: Bool) -> some View {
+        styled(
+            StructuredText(block.markup, parser: ParsedMarkdown(content: block.content)),
+            hasPictures: hasPictures
+        )
+    }
+
+    private func styled(_ text: StructuredText, hasPictures: Bool) -> some View {
+        text
             .textual.structuredTextStyle(RhoMarkdownStyle())
             .textual.textSelection(.enabled)
             .textual.imageAttachmentLoader(
@@ -85,6 +106,19 @@ struct Markdown: View {
                 }
                 return .handled
             })
+    }
+
+    /// The collapsed gap Textual puts between `blocks[index]` and the next
+    /// block: the larger of this block's bottom spacing and the next top.
+    private func gap(after index: Int, in blocks: [MarkdownBlocks.Block]) -> CGFloat {
+        guard index + 1 < blocks.count else { return 0 }
+        let current = blocks[index].spacing
+        let next = blocks[index + 1].spacing
+        let em = UIFont.preferredFont(
+            forTextStyle: .subheadline,
+            compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        ).pointSize
+        return max(current.bottom, next.top) * em
     }
 
     /// The first words of Markdown `text` as plain text, as rho-ui's
@@ -141,109 +175,81 @@ struct Markdown: View {
 }
 
 /// Top-level Markdown blocks, so a long message can render lazily.
+/// Textual's parser does not expose source ranges, so the split walks the
+/// same presentation intents Textual lays out: a list, a fence, a table
+/// and a quote stay one block, and reference links resolve against the
+/// whole message.
+@MainActor
 enum MarkdownBlocks {
     /// Above this many blocks, `Markdown` builds only the ones on screen.
     static let lazyAfter = 8
 
-    static func blocks(in text: String) -> [String] {
-        var blocks: [String] = []
-        var current: [String] = []
-        var fence: String?
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    struct Block {
+        let markup: String
+        let content: AttributedString
+        let spacing: (top: CGFloat, bottom: CGFloat)
+    }
 
-        func flush() {
-            let block = current.joined(separator: "\n").trimmingCharacters(in: .newlines)
-            if !block.isEmpty { blocks.append(block) }
-            current.removeAll(keepingCapacity: true)
+    static func blocks(in text: String) -> [Block] {
+        let parsed = (try? MessageParser().attributedString(for: text)) ?? AttributedString()
+        var blocks: [Block] = []
+        var current: PresentationIntent.IntentType?
+        var start = parsed.startIndex
+        var started = false
+
+        func flush(upTo end: AttributedString.Index) {
+            guard started, start < end else { return }
+            let slice = AttributedString(parsed[start ..< end])
+            blocks.append(
+                Block(
+                    markup: "\(blocks.count):\(String(slice.characters))",
+                    content: slice,
+                    spacing: spacing(for: current)
+                )
+            )
         }
 
-        var math = false
-        var index = 0
-        while index < lines.count {
-            let line = lines[index]
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if let open = fence {
-                current.append(line)
-                if trimmed.hasPrefix(open) { fence = nil; flush() }
-                index += 1
+        for run in parsed.runs {
+            let intent = run.presentationIntent?.components.last
+            if !started {
+                current = intent
+                start = run.range.lowerBound
+                started = true
                 continue
             }
-            if math {
-                current.append(line)
-                if trimmed.hasSuffix("$$") { math = false; flush() }
-                index += 1
-                continue
+            if intent != current {
+                flush(upTo: run.range.lowerBound)
+                current = intent
+                start = run.range.lowerBound
             }
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                flush()
-                fence = String(trimmed.prefix(3))
-                current.append(line)
-                index += 1
-                continue
-            }
-            if trimmed.hasPrefix("$$") {
-                flush()
-                current.append(line)
-                if trimmed == "$$" || !trimmed.hasSuffix("$$") {
-                    math = true
-                } else {
-                    flush()
-                }
-                index += 1
-                continue
-            }
-            if trimmed.isEmpty {
-                if !current.isEmpty, continuesAfterBlank(current, lines: lines, from: index + 1) {
-                    current.append(line)
-                } else {
-                    flush()
-                }
-                index += 1
-                continue
-            }
-            if startsBlock(trimmed), !current.isEmpty, !continues(current, with: trimmed) {
-                flush()
-            }
-            current.append(line)
-            index += 1
         }
-        flush()
+        flush(upTo: parsed.endIndex)
         return blocks
     }
 
-    /// A blank line stays inside a list, quote, or table when the next
-    /// content is still that same kind of block, so a loose list keeps
-    /// its numbering and a table is not split.
-    private static func continuesAfterBlank(_ current: [String], lines: [String], from start: Int) -> Bool {
-        var index = start
-        while index < lines.count, lines[index].trimmingCharacters(in: .whitespaces).isEmpty {
-            index += 1
+    /// Unscaled em spacing, matching `RhoMarkdownStyle`.
+    static func spacing(for intent: PresentationIntent.IntentType?) -> (top: CGFloat, bottom: CGFloat) {
+        switch intent?.kind {
+        case .header:
+            let heading = MarkdownLayout.headingBlock.value
+            return (heading.top ?? 0, heading.bottom ?? 0)
+        case .thematicBreak:
+            let rule = MarkdownLayout.thematicBreakBlock.value
+            return (rule.top ?? 0, rule.bottom ?? 0)
+        default:
+            let prose = MarkdownLayout.proseBlock.value
+            return (prose.top ?? 0, prose.bottom ?? 0)
         }
-        guard index < lines.count else { return false }
-        return continues(current, with: lines[index].trimmingCharacters(in: .whitespaces))
     }
+}
 
-    private static func startsBlock(_ trimmed: String) -> Bool {
-        if trimmed.hasPrefix("#") { return true }
-        if trimmed.hasPrefix(">") { return true }
-        if trimmed.hasPrefix("|") { return true }
-        if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") { return true }
-        if trimmed.range(of: #"^\d+\.\s"#, options: .regularExpression) != nil { return true }
-        if trimmed == "$$" || trimmed.hasPrefix("$$") { return true }
-        return false
-    }
+/// Renders one already-parsed block. The message was parsed whole, so
+/// this slice keeps resolved links, list structure and code.
+private struct ParsedMarkdown: MarkupParser {
+    let content: AttributedString
 
-    private static func continues(_ current: [String], with trimmed: String) -> Bool {
-        guard let last = current.last(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty })?
-            .trimmingCharacters(in: .whitespaces)
-        else { return false }
-        if last.hasPrefix("|"), trimmed.hasPrefix("|") { return true }
-        if last.hasPrefix(">"), trimmed.hasPrefix(">") { return true }
-        let lastList = last.hasPrefix("- ") || last.hasPrefix("* ") || last.hasPrefix("+ ")
-            || last.range(of: #"^\d+\.\s"#, options: .regularExpression) != nil
-        let nextList = trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ")
-            || trimmed.range(of: #"^\d+\.\s"#, options: .regularExpression) != nil
-        return lastList && nextList
+    func attributedString(for _: String) throws -> AttributedString {
+        content
     }
 }
 

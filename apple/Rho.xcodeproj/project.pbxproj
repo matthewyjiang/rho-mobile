@@ -35,6 +35,7 @@
 		4077A771FDB9D694A0EF42D6 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 6985AC7031EC4951B4CC8083 /* PrivacyInfo.xcprivacy */; };
 		42BA64789F49FD5AA43EB714 /* LeadsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F8803C611CC85FC208AC043 /* LeadsUITests.swift */; };
 		484CAAAFC5B192B708E591C6 /* AgentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0912AE6DAE1B003D4FFB933 /* AgentsView.swift */; };
+		4FF0DE4E2222A3E2A27A8BE4 /* MarkdownSpacingMockup.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFD2572BD03A56A486363E9C /* MarkdownSpacingMockup.swift */; };
 		5146C79730666AB0AD587A3B /* AppRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29198F6BCABAC31E0AC85D35 /* AppRoot.swift */; };
 		530F43BE1D01B78A7C014649 /* Textual in Frameworks */ = {isa = PBXBuildFile; productRef = D4101B3E84DBEA5F48B2F11E /* Textual */; };
 		539FD6E752047C81E1D6BCE0 /* SurfaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B375EE567110999DB56A9B7 /* SurfaceView.swift */; };
@@ -196,6 +197,7 @@
 		6FA0B03CCC2CFF1CAA33A65F /* MarkdownBlocksTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownBlocksTests.swift; sourceTree = "<group>"; };
 		70AE5ED1A42443745D5B1DFF /* Rho.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Rho.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		72C43186B268B3766259148E /* MockupCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockupCatalog.swift; sourceTree = "<group>"; };
+		759313BB9AD3D231034CC674 /* textual */ = {isa = PBXFileReference; lastKnownFileType = folder; name = textual; path = textual; sourceTree = SOURCE_ROOT; };
 		7D2FC47A2F5F0729E1A3F7B4 /* DevicesUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesUITests.swift; sourceTree = "<group>"; };
 		7DBF35CF054AB1C9AD272346 /* WorkRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkRowView.swift; sourceTree = "<group>"; };
 		83D4EF3CB50ED0AE493DD699 /* JoinTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JoinTests.swift; sourceTree = "<group>"; };
@@ -248,6 +250,7 @@
 		F8B9FA0612BDC94E1A731665 /* PushAppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushAppDelegate.swift; sourceTree = "<group>"; };
 		F8EEB06622F230B7AA3CED53 /* Design.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Design.swift; sourceTree = "<group>"; };
 		FBFA39E56DC4B16AE8F3F67E /* QuestionsForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionsForm.swift; sourceTree = "<group>"; };
+		FFD2572BD03A56A486363E9C /* MarkdownSpacingMockup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownSpacingMockup.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -296,6 +299,7 @@
 				219041F53682C2DC1FB18D01 /* Fixtures.swift */,
 				C38BD46257F867F8EF620CA5 /* HandoffFixtures.swift */,
 				0B6199DAE68FE520353F89D6 /* ListFixtures.swift */,
+				FFD2572BD03A56A486363E9C /* MarkdownSpacingMockup.swift */,
 				D4FD0FDAAEA2FFA5E07A0DD5 /* Mockup.swift */,
 				72C43186B268B3766259148E /* MockupCatalog.swift */,
 				2EA136B76CEA113E989209A1 /* NotificationMockups.swift */,
@@ -371,6 +375,7 @@
 			isa = PBXGroup;
 			children = (
 				47548686C35CD20C1C9B7608 /* RhoMobileCore */,
+				759313BB9AD3D231034CC674 /* textual */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
@@ -644,8 +649,8 @@
 			mainGroup = 80CEE3220C258B584A4BF49F;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				4257F37D48E1AEAA16D2128E /* XCRemoteSwiftPackageReference "textual" */,
 				33CD9CB420DEE8DAC7125DEF /* XCLocalSwiftPackageReference "RhoMobileCore" */,
+				3E6ADFC8A528E51C88B86E50 /* XCLocalSwiftPackageReference "textual" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = FBCD0C933855014C15C5704E /* Products */;
@@ -766,6 +771,7 @@
 				A6542F7557440EF8426B70B7 /* MachineBook.swift in Sources */,
 				7BBD03312735B082614C2835 /* MachinesView.swift in Sources */,
 				36BA74B17EB51FD0393E261B /* Markdown.swift in Sources */,
+				4FF0DE4E2222A3E2A27A8BE4 /* MarkdownSpacingMockup.swift in Sources */,
 				812F01E205A1CD82763F4442 /* MessageRow.swift in Sources */,
 				F9E77A8D3CF7910B370CBCBE /* Mockup.swift in Sources */,
 				EC7D1A4989D9A7F12F940E35 /* MockupCatalog.swift in Sources */,
@@ -1222,18 +1228,11 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = RhoMobileCore;
 		};
-/* End XCLocalSwiftPackageReference section */
-
-/* Begin XCRemoteSwiftPackageReference section */
-		4257F37D48E1AEAA16D2128E /* XCRemoteSwiftPackageReference "textual" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/gonzalezreal/textual";
-			requirement = {
-				kind = revision;
-				revision = 647070aec3cd5a857db1060418d08b37fca82c1a;
-			};
+		3E6ADFC8A528E51C88B86E50 /* XCLocalSwiftPackageReference "textual" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = textual;
 		};
-/* End XCRemoteSwiftPackageReference section */
+/* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		2BF6AAC507D91D223976D992 /* RhoMobileCore */ = {
@@ -1254,7 +1253,6 @@
 		};
 		D4101B3E84DBEA5F48B2F11E /* Textual */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 4257F37D48E1AEAA16D2128E /* XCRemoteSwiftPackageReference "textual" */;
 			productName = Textual;
 		};
 /* End XCSwiftPackageProductDependency section */
