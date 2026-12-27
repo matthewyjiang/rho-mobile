@@ -4,12 +4,14 @@ The TestFlight workflow (`.github/workflows/testflight.yml`) builds the app and 
 
 | Run | Result |
 | --- | --- |
-| Pull request matching the workflow paths | An unsigned archive, with no signing secrets or deployment environment |
+| Pull request matching the workflow paths | The layout and signing-rule checks, on Linux. This workflow builds nothing |
 | Push to protected `main` | An upload for internal testers; external delivery is also possible if configured |
 | Manual run on `main` | An upload for internal testers, and for the external group with `testers` on |
 | Manual run on `main` with `upload` and `testers` both off | A signed and checked export, with no upload |
 
 Uploads happen only on the upstream repository, only from `main`, and only while the repository variable `IOS_SIGNING_ENABLED` is `true`. The run number and attempt give the build number, such as `12.1`. The commit subject gives What to Test.
+
+Only this workflow uses macOS runners: one runs the app's XCTest (`RhoTests` and `RhoScreenTests`) in the iOS 26.5 Simulator, then another signs and uploads. If a test fails, nothing is signed or uploaded, and the run keeps the result bundle under Artifacts. The next push to `main` tries again. While signing is off, a push to `main` skips both, so no workflow builds the app.
 
 ## Set up signing from a Mac
 
