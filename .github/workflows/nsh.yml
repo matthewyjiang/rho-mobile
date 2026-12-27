@@ -74,11 +74,12 @@ jobs:
         with:
           workspaces: nsh
           key: ${{ matrix.target }}
-      - if: matrix.target == 'linux'
+      - name: Install GTK for NSH's host build
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-4-dev xvfb
-          cargo fmt --all --check
+      - if: matrix.target == 'linux'
+        run: cargo fmt --all --check
       - if: matrix.target == 'linux'
         run: cargo clippy --locked --all-targets -- -D warnings
       - if: ${{ !cancelled() && matrix.target == 'linux' }}
@@ -123,13 +124,16 @@ jobs:
           adb install dist/*.apk
           id=$(jq -r .id nsh.json)
           adb shell am start -W -n "$id/com.longbridge.nsh.AppActivity"
+          transcript() {
+            adb exec-out cat /sdcard/window.xml | grep -i 'same count' > /dev/null
+          }
           for _ in {1..10}; do
             adb shell uiautomator dump /sdcard/window.xml || continue
-            adb exec-out cat /sdcard/window.xml | grep -iE 'same count|ties alphabetical|Worked for' > /dev/null && break
+            transcript && break
           done
           adb exec-out screencap -p > android.png
           adb shell pidof "$id" || { adb logcat -d -b crash; exit 1; }
-          adb exec-out cat /sdcard/window.xml | grep -iE 'same count|ties alphabetical|Worked for' > /dev/null
+          transcript
           # Composer interactions start here, on the open transcript.
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && matrix.target == 'android' }}

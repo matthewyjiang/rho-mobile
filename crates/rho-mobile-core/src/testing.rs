@@ -486,6 +486,13 @@ pub fn recorded_timeline(text: &str) -> (String, Vec<u8>) {
             }
         }
     });
+    assert!(
+        !matches!(
+            timeline.state,
+            crate::TurnState::Running { .. } | crate::TurnState::NeedsYou { .. }
+        ),
+        "a recording must end with a finished turn"
+    );
     let mut bytes = Vec::new();
     <SessionTimeline as uniffi::FfiConverter<UniFfiTag>>::write(timeline, &mut bytes);
     (followed.title.clone().unwrap_or_default(), bytes)
