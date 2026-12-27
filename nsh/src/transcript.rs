@@ -16,6 +16,7 @@ use crate::design::{
 pub(crate) fn transcript(
     timeline: Signal<Option<SessionTimeline>>,
     handle: ElementRef,
+    start_at_end: bool,
 ) -> impl IntoElement {
     provide_context(markdown_parts());
     let showing = signal(false);
@@ -43,6 +44,11 @@ pub(crate) fn transcript(
         .content_padding_top(px(16.0))
         .test_id("transcript")
         .flex_1();
+    let rows = if start_at_end {
+        rows.initial_scroll_at_end()
+    } else {
+        rows.initial_scroll_index(0)
+    };
     let details = scroll()
         .h(move || window().height * 0.55)
         .child(dynamic(move || {

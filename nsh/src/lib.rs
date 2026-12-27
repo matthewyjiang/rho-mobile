@@ -36,7 +36,7 @@ pub fn App() -> impl IntoElement {
                 .pt_safe_area()
                 .pb_keyboard()
                 .child(header(open, [short, long], selected))
-                .child(transcript::transcript(open.timeline, list))
+                .child(transcript::transcript(open.timeline, list, is_long))
                 .child(composer::composer(open, drafts[usize::from(is_long)], list))
         })
     })
@@ -189,15 +189,17 @@ mod tests {
 
     #[test]
     fn send_two_lines_above_the_keyboard() -> Result<(), String> {
-        let mut config = EngineConfig::new(Root::of::<App>());
-        config.environment.keyboard_height = px(336.0);
-        let mut app = Headless::start(config).unwrap();
+        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
         app.wait_for("id:composer")?;
         let bounds = |app: &Headless, id| app.screen().layout(id).unwrap().unwrap().bounds;
-        let list = bounds(&app, "id:transcript");
         app.type_text("id:composer", "Try again")?;
+        let list = bounds(&app, "id:transcript");
+        app.set_environment("keyboard opens", |e| e.keyboard_height = px(336.0))?;
         let line = bounds(&app, "id:composer");
-        assert!(bounds(&app, "id:transcript").size.height <= list.size.height - px(336.0));
+        assert_eq!(
+            bounds(&app, "id:transcript").size.height,
+            list.size.height - px(336.0)
+        );
         app.type_text("id:composer", "\nwith ties")?;
         assert!(bounds(&app, "id:composer").size.height > line.size.height);
         assert_eq!(
@@ -218,7 +220,9 @@ mod tests {
         let mut app = Headless::start(config).unwrap();
         app.wait_for("id:composer")?;
         app.type_text("id:composer", "Check mixed case")?;
+        app.pause_clock()?;
         app.press("id:send")?;
+        app.wait_for("label:Stop")?;
         app.press("id:send")?;
         app.wait_for("label:Stop")?;
         app.run_for(Duration::from_millis(500))?;
@@ -233,8 +237,8 @@ mod tests {
         app.press("id:switch-session")?;
         app.wait_for("Compare sorting strategies")?;
         app.press("Compare sorting strategies")?;
-        app.wait_for("text:/Batch 1:/")?;
-        app.scroll("id:transcript", px(12000.0))?;
+        app.wait_for("text:/120,000 rows/")?;
+        app.scroll("id:transcript", px(-2400.0))?;
         app.type_text("id:composer", "Check once more")?;
         app.press("id:send")?;
         app.wait_for("id:transcript >> text:Check once more")?;
