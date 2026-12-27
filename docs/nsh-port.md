@@ -1,13 +1,13 @@
 # Porting the app to Native Shell
 
-A brief for the lead of the port. The goal is one Rust app for iPhone and Android on [Native Shell](https://nsh.dev) (NSH), drawn like the Rho UI desktop app, in place of the SwiftUI app and the Android app that has no screens yet.
+A brief for the lead of the port. The goal is one Rust app for iPhone and Android on [Native Shell](https://nsh.dev) (NSH), designed for the hand in Rho’s style, in place of the SwiftUI app and the Android app that has no screens yet.
 
 **Milestone 1 is a gate.** Do only that milestone, then stop until Matt has used the build on his iPhone and said to go on.
 
 ## Why
 
 - One codebase for both phones.
-- Matt wants the desktop app's look, not the native SwiftUI one.
+- Keep Rho's colors, type and icons. Choose layout, navigation, controls and density for a phone, not to match a desktop screenshot.
 - Matt's Mac is unstable, so daily work can't depend on it. NSH draws on Linux, so screens can be built and reviewed there. The Mac is only for putting builds on his iPhone.
 
 ## What the spike showed
@@ -44,7 +44,7 @@ Build it on this branch, and install it on the iPhone straight from Matt's Mac. 
 
 It includes:
 
-1. An unsigned release build for a device on macOS CI, from this branch, so compile errors are found without the Mac.
+1. An unsigned release build for a device from Linux. No macOS CI for the port: GitHub Macs are for TestFlight and releases only.
 2. The transcript, replaying the recorded session, plus a second, long one for judging scrolling.
 3. A composer that works: typing, several lines, sending, and the keyboard opening and closing.
 4. The existing notification extension in the package, and one Keychain round trip that uses the app's current access groups.
@@ -56,7 +56,7 @@ It passes when all of these hold:
 - [ ] Matt says scrolling, the keyboard and text selection feel right on his iPhone.
 - [ ] A real push arrives and the extension decrypts it.
 - [ ] The app reads a token that the SwiftUI app stored in the Keychain.
-- [ ] Pictures of the desktop app and the phone, side by side, still look like one product.
+- [ ] The phone is recognizably Rho and feels designed for a phone, even where it differs from the desktop.
 
 If scrolling or the keyboard feels wrong and NSH offers no fix, stop and report it. Don't build around it.
 
@@ -64,13 +64,15 @@ If scrolling or the keyboard feels wrong and NSH offers no fix, stop and report 
 
 Keep Matt's part short: one script that he runs on the Mac, with the phone paired and Developer Mode on. It should be safe to run again if the Mac dies halfway.
 
-- The script signs with his Apple Development certificate and a development profile that lists the phone, then installs with `xcrun devicectl`. `nsh package --target ios --sign … --profile …` writes the signed IPA. It needs a Mac with Apple silicon, which his is.
-- If building on the Mac is what brings it down, have it only sign and install the app that CI built.
-- Judge scrolling on a release build. `nsh run --target ios --device …` also installs on a phone, but as a development host that needs the Mac running and on the same network.
-- Use the ID `com.matthewyjiang.rho`, not the one in `nsh/nsh.json`. The Keychain check needs it, and the development profiles made for `docs/testflight.md` should cover it and the extension. The build then replaces the SwiftUI app on Matt's phone, and TestFlight can put that back. Tell him before he installs.
+- Build the unsigned device app on Linux. Matt's Mac signs and installs with `xcrun devicectl`. The setup in `docs/testflight.md` leaves neither a certificate nor a profile on the Mac. Signing needs an Apple Development identity and development profiles for both the app and its extension, covering the phone.
+- Use the ID `com.matthewyjiang.rho` for Keychain access. The build replaces the SwiftUI app on Matt's phone, and TestFlight can put that back. Tell him before he installs.
 - A development build gets its pushes from Apple's sandbox, so register its token as a sandbox one.
 
-None of this has been tried yet.
+### Replaying on a phone
+
+The spike's fake daemon binds a Unix socket. An iPhone container path can exceed the protocol's 103-byte limit, and an app can't fall back to `/tmp`. Android's `/data/local/tmp` is off limits too. `nsh/build.rs` runs the real client against that daemon on the build host and bundles its timelines. A phone opens them in memory. Subsequent turns are scripted for trying the composer, not a test of a live connection or paged history.
+
+Before connecting over `wss://` on Android, initialize `rustls-platform-verifier` with the JVM and application context as `crates/rho-mobile-core/src/android.rs` does. Otherwise it panics.
 
 ### Ask Matt before
 
@@ -79,8 +81,8 @@ None of this has been tried yet.
 
 ## After the gate
 
-1. Move the app into the [rho-ui](https://github.com/matthewyjiang/rho-ui) repository, so both apps share `rho-ui-core` and one source for colors and spacing. Read that repository's `CONTRIBUTING.md` first.
-2. Move TestFlight over. `scripts/signing.py` has Xcode sign for distribution in Apple's cloud, while `nsh package` expects a distribution certificate and App Store profiles. Either keep a thin Xcode project that shows the Rust root in `nsh_platform_ios::AppView`, or add the certificate and profiles to the secrets.
+1. Move `nsh/`, with its own Cargo workspace and lockfile, into the [rho-ui](https://github.com/matthewyjiang/rho-ui) repository, so both apps share `rho-ui-core` and one source for colors and spacing. Read that repository's `CONTRIBUTING.md` first.
+2. Build phones only on phone changes. Start TestFlight by hand or from a release, never on merge to `main`. Only that path gets signing secrets. `scripts/signing.py` has Xcode sign for distribution in Apple's cloud, while `nsh package` expects a distribution certificate and App Store profiles. Either keep a thin Xcode project that shows the Rust root in `nsh_platform_ios::AppView`, or add the certificate and profiles to the secrets.
 3. Before adding screens, set up a shared layer of UI components, a `DESIGN.md` and a list of the app's animations, as the `nsh` skill advises.
 4. Port the remaining screens. `apple/Rho/Sources/Screens` is the list of what exists: pairing, sessions, starting a session, the transcript, input cards, surfaces, attachments, devices and bots.
 5. Delete the SwiftUI app, the Android app and the UniFFI bindings once the new app covers them. Archive this repository.
@@ -93,8 +95,8 @@ Rho UI's desktop app stays on GPUI.
 - `nsh/` is its own Cargo workspace. Its `Cargo.lock` must lock rho-ui's crates where the root one does. It drifted once in the spike, and copying the root lock over it fixed that.
 - `nsh/theme.json` is generated from rho-ui's theme by `nsh/theme.py`. Don't edit it by hand.
 - The notification extension stays in Swift. Extensions have a memory limit of about 24 MB, too little for the Rust core.
-- The spike turns on `test-support`, for the recorded session. No build that ships to users may.
-- `mise.toml` installs NSH's Linux release only. macOS CI needs its own.
+- Only the build host needs `test-support` for replay, not the phone.
+- `mise.toml` installs NSH's Linux release only.
 
 ## Risks
 
