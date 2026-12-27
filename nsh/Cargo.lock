@@ -2477,6 +2477,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nsh-ios-app"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a83eeb9a63182f20cd0c9c5de9256bb5c39452609fc7c14eeb0231fb0318206"
+dependencies = [
+ "log",
+ "nsh-base",
+ "nsh-engine",
+ "nsh-platform-apple",
+ "nsh-platform-ios",
+]
+
+[[package]]
 name = "nsh-macros"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2515,6 +2528,35 @@ dependencies = [
  "rustc-hash",
  "serde_json",
  "unicode-bidi",
+]
+
+[[package]]
+name = "nsh-platform-ios"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd1ef29817bf1f99b75e12a64416fc71b11005c0ea6d19f936a5d97165c4f22c"
+dependencies = [
+ "block2",
+ "dispatch2",
+ "libc",
+ "log",
+ "nsh-base",
+ "nsh-core",
+ "nsh-engine",
+ "nsh-platform-apple",
+ "objc2",
+ "objc2-authentication-services",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-text",
+ "objc2-foundation",
+ "objc2-image-io",
+ "objc2-io-surface",
+ "objc2-quartz-core",
+ "objc2-ui-kit",
+ "rustc-hash",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -2692,6 +2734,18 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation",
  "objc2-quartz-core",
+]
+
+[[package]]
+name = "objc2-authentication-services"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee6d6f7dab884a28adaec1012eb3889257a49cc145724e35f93ece2d209f8b25"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -3353,6 +3407,17 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "uniffi",
+]
+
+[[package]]
+name = "rho-nsh"
+version = "0.1.0"
+dependencies = [
+ "nsh-app-nsh",
+ "nsh-base",
+ "nsh-core",
+ "nsh-ios-app",
+ "nsh-platform-ios",
 ]
 
 [[package]]

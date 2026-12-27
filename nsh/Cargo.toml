@@ -5,9 +5,10 @@ edition = "2024"
 publish = false
 
 [workspace]
+members = ["ios"]
 
 [dependencies]
-nsh-core = "0.11.1"
+nsh-core = { version = "0.11.1", features = ["svg"] }
 nsh-base = "0.11.1"
 env_logger = "0.11"
 log = "0.4"
