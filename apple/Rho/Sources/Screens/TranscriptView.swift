@@ -36,6 +36,9 @@ struct TranscriptView<History: View>: View {
     /// in the mockups; nil follows the real one.
     let clock: Date?
     let showingInput: Bool
+    /// Whether the session opened on its newest rows, so a long message
+    /// draws those first.
+    var opensAtBottom = true
     let marker: TranscriptMarker
     @ViewBuilder var history: History
     @ScaledLayout private var layout
@@ -218,8 +221,11 @@ struct TranscriptView<History: View>: View {
         if let text = markdownText(ix) {
             let blocks = MarkdownBlocks.blocks(in: text)
             let entry = timeline.rows[ix].entry
-            let content = MarkdownBlock(block: blocks[block], text: text, entry: entry)
-                .font(.subheadline)
+            let content = MarkdownBlockSlot(
+                block: blocks[block], text: text, entry: entry,
+                index: block, count: count, opensAtBottom: opensAtBottom
+            )
+            .font(.subheadline)
             Group {
                 if user {
                     content

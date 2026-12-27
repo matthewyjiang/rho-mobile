@@ -155,6 +155,10 @@ struct Markdown: View {
 enum MarkdownBlocks {
     /// Above this many blocks, the transcript builds only the ones on screen.
     static let lazyAfter = 8
+    /// Blocks drawn on first paint at the end the session opens on, before
+    /// visibility can name the ones on screen. A long paste is hundreds of
+    /// blocks; drawing them all to find the bottom is what stalled layout.
+    static let nearby = 16
 
     struct Block {
         let markup: String
@@ -208,6 +212,27 @@ enum MarkdownBlocks {
         return blocks
     }
 
+    /// A stand-in height until the block has been drawn: its text at the
+    /// transcript's line height, plus the block's own margins.
+    static func estimatedHeight(of block: Block, typeSize: DynamicTypeSize) -> CGFloat {
+        if let hit = heights[block.markup] { return hit }
+        let font = UIFont.preferredFont(
+            forTextStyle: .subheadline,
+            compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        )
+        let chars = max(block.content.characters.count, 1)
+        let columns = 40 // layout: a stand-in line length until the block is drawn
+        let lines = (chars + columns - 1) / columns
+        let em = font.pointSize
+        return CGFloat(lines) * font.lineHeight + (block.spacing.top + block.spacing.bottom) * em
+    }
+
+    static func remember(height: CGFloat, of block: Block) {
+        heights[block.markup] = height
+    }
+
+    private static var heights: [String: CGFloat] = [:]
+
     /// Unscaled em spacing, matching `RhoMarkdownStyle`.
     static func spacing(for intent: PresentationIntent.IntentType?) -> (top: CGFloat, bottom: CGFloat) {
         switch intent?.kind {
@@ -220,6 +245,39 @@ enum MarkdownBlocks {
         default:
             let prose = MarkdownLayout.proseBlock.value
             return (prose.top ?? 0, prose.bottom ?? 0)
+        }
+    }
+}
+
+/// One block of a long message. Off-screen blocks keep a stand-in height
+/// so opening at the bottom does not draw every block on the way there.
+struct MarkdownBlockSlot: View {
+    let block: MarkdownBlocks.Block
+    let text: String
+    var entry: UInt32?
+    let index: Int
+    let count: Int
+    let opensAtBottom: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var visible = false
+
+    var body: some View {
+        let nearby = opensAtBottom
+            ? index >= max(0, count - MarkdownBlocks.nearby)
+            : index < MarkdownBlocks.nearby
+        Group {
+            if visible || nearby {
+                MarkdownBlock(block: block, text: text, entry: entry)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        MarkdownBlocks.remember(height: height, of: block)
+                    }
+            } else {
+                Color.clear
+                    .frame(height: MarkdownBlocks.estimatedHeight(of: block, typeSize: typeSize))
+                    .onScrollVisibilityChange(threshold: 0.01) { shown in
+                        if shown { visible = true }
+                    }
+            }
         }
     }
 }

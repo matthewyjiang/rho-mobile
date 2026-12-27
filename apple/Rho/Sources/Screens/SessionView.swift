@@ -455,6 +455,7 @@ struct SessionView: View {
             TranscriptView(
                 timeline: timeline, session: key, folds: transcriptFolds, clock: store.clock,
                 showingInput: activeRequest != nil && !composing,
+                opensAtBottom: opensAtBottom,
                 marker: TranscriptMarker(
                     target: marker(in: timeline), page: timeline.earlier,
                     retained: restoring?.entry, restoration: restoring?.key, measure: measure
