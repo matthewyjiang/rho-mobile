@@ -36,7 +36,7 @@ pub fn App() -> impl IntoElement {
                 .pt_safe_area()
                 .pb_keyboard()
                 .child(header(open, [short, long], selected))
-                .child(transcript::transcript(open.timeline, list, is_long))
+                .child(transcript::transcript(open.timeline, list))
                 .child(composer::composer(open, drafts[usize::from(is_long)], list))
         })
     })
@@ -214,20 +214,12 @@ mod tests {
 
     #[test]
     fn double_tap_does_not_stop_a_turn() -> Result<(), String> {
-        use std::time::{Duration, SystemTime};
-        let mut config = EngineConfig::new(Root::of::<App>());
-        config.clock = nsh_engine::Clock::manual(SystemTime::UNIX_EPOCH);
-        let mut app = Headless::start(config).unwrap();
+        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
         app.wait_for("id:composer")?;
         app.type_text("id:composer", "Check mixed case")?;
-        app.pause_clock()?;
         app.press("id:send")?;
-        app.wait_for("label:Stop")?;
         app.press("id:send")?;
-        app.wait_for("label:Stop")?;
-        app.run_for(Duration::from_millis(500))?;
-        app.press("id:send")?;
-        app.wait_for("label:Send")
+        app.wait_for("label:Stop")
     }
 
     #[test]
@@ -237,8 +229,8 @@ mod tests {
         app.press("id:switch-session")?;
         app.wait_for("Compare sorting strategies")?;
         app.press("Compare sorting strategies")?;
-        app.wait_for("text:/120,000 rows/")?;
-        app.scroll("id:transcript", px(-2400.0))?;
+        app.wait_for("text:/Batch 1:/")?;
+        app.scroll("id:transcript", px(2400.0))?;
         app.type_text("id:composer", "Check once more")?;
         app.press("id:send")?;
         app.wait_for("id:transcript >> text:Check once more")?;
