@@ -2637,7 +2637,7 @@ dependencies = [
  "objc2-io-surface",
  "objc2-quartz-core",
  "objc2-ui-kit",
- "rustc-hash",
+ "rustc-hash 2.1.4",
  "serde_json",
  "tokio",
 ]
