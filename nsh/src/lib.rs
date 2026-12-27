@@ -1,10 +1,12 @@
-//! rho's phone app on Native Shell: a spike of the transcript screen, on
-//! `rho-mobile-core`, drawn with rho-ui's colors and spacing.
+//! rho's phone home and recorded sessions on Native Shell.
 
 mod composer;
 mod design;
+mod fixtures;
 #[cfg(target_os = "ios")]
 mod phone;
+mod rows;
+mod search;
 mod session;
 mod transcript;
 
@@ -22,60 +24,206 @@ fn native(registry: &mut Registry) {
     registry.assets(assets!());
 }
 
-/// The application's root: one session's transcript over its composer.
+use nsh_base::{nav_page, nav_stack, toast};
+use std::{collections::HashMap, time::Duration};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Session(&'static str, session::Open),
+    #[cfg(target_os = "ios")]
+    Settings,
+}
+
+/// Phone home, with a page for the selected session or settings.
 #[component]
 pub fn App() -> impl IntoElement {
-    let sessions = Owner::current();
-    let short = session::open();
-    let long = session::open_recording("long-session.jsonl");
-    let drafts = [signal(String::new()), signal(String::new())];
-    let selected = signal(false);
-    #[cfg(target_os = "ios")]
-    let checking = signal(false);
+    let owner = Owner::current();
+    let sessions = stored(HashMap::new());
+    let page = signal(None);
+    let open = move |title: &'static str| {
+        dismiss_keyboard();
+        let session = owner.run(|| {
+            sessions.with(|map| {
+                *map.entry(title).or_insert_with(|| {
+                    let recording = if title == "Ship the offline field guide" {
+                        "long-session.jsonl"
+                    } else {
+                        "recorded-session.jsonl"
+                    };
+                    session::open(recording)
+                })
+            })
+        });
+        page.set(Some(Page::Session(title, session)));
+    };
     app_window().id("main").content(move || {
-        dynamic(move || {
-            #[cfg(target_os = "ios")]
-            if checking.get() {
-                return view()
-                    .flex_1()
-                    .bg(move || theme().background)
-                    .pt_safe_area()
-                    .pb(move || safe_area().bottom)
-                    .child(phone::screen(checking));
-            }
-            let is_long = selected.get();
-            let open = if is_long { long } else { short };
-            let list = element_ref();
-            view()
-                .flex_1()
-                .bg(move || nsh_base::theme().background)
-                .pt_safe_area()
-                .pb_keyboard()
-                .child(header(
-                    open,
-                    [short, long],
-                    selected,
-                    #[cfg(target_os = "ios")]
-                    checking,
-                ))
-                .child(transcript::transcript(open.timeline, list))
-                .child(composer::composer(
-                    open,
-                    drafts[usize::from(is_long)],
-                    list,
-                    sessions,
-                ))
-        })
+        let notice = signal(false);
+        let later = move || notice.set(true);
+        #[cfg(target_os = "ios")]
+        let settings = move || {
+            dismiss_keyboard();
+            page.set(Some(Page::Settings));
+        };
+        #[cfg(not(target_os = "ios"))]
+        let settings = later;
+        let back = move || page.set(None);
+        nav_stack()
+            .flex_1()
+            .child(
+                nav_page()
+                    .header_visible(false)
+                    .child(home(open, settings, later, notice)),
+            )
+            .child(when(
+                move || page.get().is_some(),
+                move || {
+                    let body = view()
+                        .flex_1()
+                        .bg(move || theme().background)
+                        .pt_safe_area();
+                    let body = match page.get_untracked().unwrap() {
+                        Page::Session(title, open) => {
+                            let list = element_ref();
+                            body.pb_keyboard()
+                                .child(header(title, back, Some(open)))
+                                .child(transcript::transcript(open.timeline, list))
+                                .child(composer::composer(open, list, owner))
+                        }
+                        #[cfg(target_os = "ios")]
+                        Page::Settings => body
+                            .pb(move || safe_area().bottom)
+                            .child(header(phone::TITLE, back, None))
+                            .child(phone::screen()),
+                    };
+                    nav_page()
+                        .header_visible(false)
+                        .on_dismiss(back)
+                        .child(body)
+                },
+            ))
     })
 }
 
-fn header(
-    open: session::Open,
-    recordings: [session::Open; 2],
-    selected: Signal<bool>,
-    #[cfg(target_os = "ios")] checking: Signal<bool>,
+fn home(
+    open: impl Fn(&'static str) + Copy + 'static,
+    settings: impl Fn() + 'static,
+    later: impl Fn() + Copy + 'static,
+    notice: Signal<bool>,
 ) -> impl IntoElement {
-    let showing = signal(false);
+    let query = signal(String::new());
+    let filter = signal(None);
+    let controls_height = signal(Points::ZERO);
+    #[cfg(target_os = "linux")]
+    let picture = std::env::var("RHO_HOME_PICTURE").ok();
+    #[cfg(not(target_os = "linux"))]
+    let picture: Option<String> = None;
+    view()
+        .flex_1()
+        .bg(design::chrome)
+        .pt_safe_area()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .min_h(px(52.))
+                .pl_4()
+                .pr(px(12.))
+                .gap(SIBLING)
+                .child(icon(Icon::Mark, 24., || theme().primary))
+                .child(
+                    text("Rho")
+                        .flex_1()
+                        .text_size(px(22.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(ink),
+                )
+                .child(
+                    button()
+                        .accessibility_label("Settings")
+                        .size(px(48.))
+                        .items_center()
+                        .justify_center()
+                        .active(|s| s.opacity(0.65))
+                        .on_press(settings)
+                        .child(icon(Icon::Settings, 22., ink)),
+                ),
+        )
+        .child(
+            scroll().flex_1().test_id("home-list").child(
+                view()
+                    .pb(move || keyboard_height() + controls_height.get())
+                    .child(rows::rows(
+                        query,
+                        filter,
+                        picture.as_deref() == Some("offline"),
+                        picture.as_deref() == Some("bots"),
+                        open,
+                    )),
+            ),
+        )
+        .child(search::controls(query, filter, later, controls_height))
+        .child(when(
+            move || notice.get(),
+            move || {
+                set_timeout(Duration::from_secs(2), move || notice.set(false));
+                toast()
+                    .accessibility_label("Coming later")
+                    .on_dismiss_request(move || notice.set(false))
+                    .absolute()
+                    .top(move || safe_area().top + px(56.))
+                    .self_center()
+                    .rounded_xl()
+                    .bg(ink)
+                    .child(
+                        button()
+                            .accessibility_label("Dismiss")
+                            .on_press(move || notice.set(false))
+                            .min_h(px(48.))
+                            .px_4()
+                            .justify_center()
+                            .child(text("Coming later").text_color(move || theme().background)),
+                    )
+            },
+        ))
+}
+
+fn header(
+    title: &'static str,
+    back: impl Fn() + 'static,
+    session: Option<session::Open>,
+) -> impl IntoElement {
+    view()
+        .bg(design::chrome)
+        .border_b_1()
+        .border_color(move || theme().border)
+        .flex_row()
+        .items_center()
+        .min_h(px(56.))
+        .pr_4()
+        .child(
+            button()
+                .accessibility_label("Back")
+                .size(px(48.))
+                .items_center()
+                .justify_center()
+                .active(|s| s.opacity(0.65))
+                .on_press(back)
+                .child(icon(Icon::Back, 23., ink)),
+        )
+        .child(
+            view()
+                .flex_1()
+                .child(
+                    text(title)
+                        .text_size(BODY)
+                        .text_color(ink)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .number_of_lines(1),
+                )
+                .children(session.map(model)),
+        )
+}
+fn model(open: session::Open) -> impl IntoElement {
     let model = move || {
         open.timeline.with(|t| {
             let Some(t) = t else { return String::new() };
@@ -89,73 +237,10 @@ fn header(
             .join(" · ")
         })
     };
-    let rows = view().children(recordings.into_iter().map(move |target| {
-        let current = target.recording == open.recording;
-        button()
-            .min_h(px(56.0))
-            .justify_center()
-            .selected(current)
-            .on_press(move || {
-                showing.set(false);
-                selected.set(target.recording == recordings[1].recording);
-            })
-            .child(
-                text(target.title)
-                    .text_size(BODY)
-                    .text_color(move || if current { theme().primary } else { ink() }),
-            )
-    }));
-    #[cfg(target_os = "ios")]
-    let rows = rows.child(
-        button()
-            .min_h(px(56.0))
-            .justify_center()
-            .on_press(move || {
-                showing.set(false);
-                checking.set(true);
-            })
-            .child(text(phone::TITLE).text_size(BODY).text_color(ink)),
-    );
-    view()
-        .bg(design::chrome)
-        .border_b_1()
-        .border_color(move || theme().border)
-        .child(
-            button()
-                .test_id("switch-session")
-                .accessibility_label(format!("{}, switch session", open.title))
-                .on_press(move || {
-                    dismiss_keyboard();
-                    showing.set(true)
-                })
-                .active(|s| s.opacity(0.7))
-                .min_h(px(56.0))
-                .py(SIBLING)
-                .px_4()
-                .flex_row()
-                .gap(px(12.0))
-                .items_center()
-                .child(icon(Icon::Sessions, 22.0, || theme().primary))
-                .child(
-                    view()
-                        .flex_1()
-                        .child(
-                            text(open.title)
-                                .text_size(BODY)
-                                .text_color(ink)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .number_of_lines(1),
-                        )
-                        .child(
-                            text(model)
-                                .text_size(SMALL)
-                                .text_color(quiet)
-                                .number_of_lines(1),
-                        ),
-                )
-                .child(icon(Icon::Open, 20.0, ink)),
-        )
-        .child(panel(showing, "Sessions", rows))
+    text(model)
+        .text_size(SMALL)
+        .text_color(quiet)
+        .number_of_lines(1)
 }
 
 fn panel(
@@ -204,6 +289,7 @@ fn panel(
                         )
                         .child(
                             button()
+                                .test_id("done")
                                 .min_w(px(48.0))
                                 .min_h(px(48.0))
                                 .justify_center()
@@ -224,10 +310,89 @@ mod tests {
     use super::*;
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
+    const LEAD: &str = "label:Ship the offline field guide";
+
+    #[test]
+    fn back_keeps_folds_and_scroll() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
+        app.wait_for(LEAD)?;
+        app.press("label:Leads")?;
+        app.scroll("id:home-list", px(120.))?;
+        let row = "label:Export a route";
+        let before = app.screen().layout(row)?.unwrap();
+        app.press(row)?;
+        app.wait_for("id:composer")?;
+        app.press_key("Escape")?;
+        app.wait_for(row)?;
+        assert_eq!(before, app.screen().layout(row)?.unwrap());
+        assert!(!app.screen().matches(LEAD)?);
+        app.scroll("id:home-list", px(-119.))?;
+        app.scroll("id:home-list", px(-1.))?;
+        assert!(app.scroll("id:home-list", px(-1.)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn last_result_clears_keyboard_and_filter() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
+        app.wait_for("label:Search")?;
+        app.press("label:Search")?;
+        app.press("label:Filter")?;
+        app.press("label:studio")?;
+        app.type_text("id:search-input", "a")?;
+        app.set_environment("keyboard opens", |e| e.keyboard_height = px(336.0))?;
+        app.scroll("id:home-list", px(3000.0))?;
+        let last = app.screen().layout("label:Save alternate paths")?.unwrap();
+        let controls = app.screen().layout("label:Clear filter")?.unwrap();
+        assert!(
+            !last.clipped && last.bounds.bottom() <= controls.bounds.top(),
+            "{last:?} vs {controls:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn same_recording_keeps_separate_messages_and_drafts() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
+        app.wait_for("label:Pip")?;
+        app.press("label:Pip")?;
+        app.type_text("id:composer", "Check the trail")?;
+        app.press("id:send")?;
+        app.wait_for("id:transcript >> text:Check the trail")?;
+        app.type_text("id:composer", "Pip draft")?;
+        app.press("label:Back")?;
+        app.press("label:Export a route")?;
+        app.wait_for("text:/one-line change/")?;
+        assert_eq!(app.screen().input_text("id:composer")?, Some(""));
+        assert!(!app.screen().shows("Check the trail"));
+        app.press("label:Back")?;
+        app.press("label:Pip")?;
+        app.wait_for("id:transcript >> text:Check the trail")?;
+        assert_eq!(app.screen().input_text("id:composer")?, Some("Pip draft"));
+        Ok(())
+    }
+
+    #[test]
+    fn search_and_filter() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
+        app.wait_for("label:Search")?;
+        app.press("label:Search")?;
+        app.type_text("id:search-input", "ROUTE")?;
+        app.wait_for("label:Export a route")?;
+        assert!(!app.screen().matches(LEAD)?);
+        app.press("label:Filter")?;
+        app.press("label:studio")?;
+        app.wait_for("label:Clear filter")?;
+        assert!(!app.screen().matches("label:Export a route")?);
+        app.press("label:Clear filter")?;
+        app.wait_for("label:Export a route")
+    }
 
     #[test]
     fn send_two_lines_above_the_keyboard() -> Result<(), String> {
         let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
+        app.wait_for("label:Pip")?;
+        app.press("label:Pip")?;
         app.wait_for("id:composer")?;
         let bounds = |app: &Headless, id| app.screen().layout(id).unwrap().unwrap().bounds;
         app.type_text("id:composer", "Try again")?;
@@ -253,6 +418,8 @@ mod tests {
     #[test]
     fn double_tap_does_not_stop_a_turn() -> Result<(), String> {
         let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
+        app.wait_for("label:Pip")?;
+        app.press("label:Pip")?;
         app.wait_for("id:composer")?;
         app.type_text("id:composer", "Check mixed case")?;
         app.press("id:send")?;
@@ -263,11 +430,10 @@ mod tests {
     #[test]
     fn open_and_reopen_at_the_last_reply() -> Result<(), String> {
         let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
-        app.wait_for("id:composer")?;
+        app.wait_for(LEAD)?;
         let last = "text:/Both sorts agree on all 120,000/";
         let open = |app: &mut Headless| -> Result<(), String> {
-            app.press("id:switch-session")?;
-            app.press("Compare sorting strategies")?;
+            app.press(LEAD)?;
             app.wait_for(last)?;
             let reply = app.screen().layout(last)?.unwrap();
             let composer = app.screen().layout("id:composer")?.unwrap();
@@ -278,31 +444,31 @@ mod tests {
         open(&mut app)?;
         app.scroll("id:transcript", px(-2400.0))?;
         assert!(app.screen().layout(last)?.is_none_or(|row| row.clipped));
-        app.press("id:switch-session")?;
-        app.press("Sort tally ties alphabetically and add test")?;
+        app.press("label:Back")?;
+        app.press("label:Pip")?;
         app.wait_for("text:/one-line change/")?;
+        app.press_key("Escape")?;
         open(&mut app)
     }
 
     #[test]
     fn send_from_earlier_in_the_long_recording() -> Result<(), String> {
         let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
-        app.wait_for("id:composer")?;
-        app.press("id:switch-session")?;
-        app.wait_for("Compare sorting strategies")?;
-        app.press("Compare sorting strategies")?;
+        app.wait_for(LEAD)?;
+        app.press(LEAD)?;
         app.wait_for("text:/Both sorts agree on all 120,000/")?;
         app.scroll("id:transcript", px(-2400.0))?;
         app.type_text("id:composer", "Check once more")?;
         app.press("id:send")?;
         app.wait_for("id:transcript >> text:Check once more")?;
         app.wait_for("text:/120,000 rows/")?;
-        app.press("id:switch-session")?;
-        app.press("Sort tally ties alphabetically and add test")?;
+        app.press("label:Back")?;
+        app.press("label:Pip")?;
         app.wait_for("text:/one-line change/")?;
-        app.press("id:switch-session")?;
-        app.press("Compare sorting strategies")?;
-        app.wait_for("label:Compare sorting strategies, switch session")?;
+        assert!(!app.screen().shows("Check once more"));
+        app.press("label:Back")?;
+        app.press(LEAD)?;
+        app.wait_for("id:transcript >> text:Check once more")?;
         app.wait_for_within("label:Send", std::time::Duration::from_secs(10))
     }
 }

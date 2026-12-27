@@ -130,7 +130,7 @@ jobs:
         with:
           name: apk
           path: dist
-      - name: Scroll a long session and send two lines on x86_64
+      - name: Exercise home, scroll and send two lines on x86_64
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
             sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -151,10 +151,9 @@ jobs:
           adb shell settings put secure show_ime_with_hard_keyboard 1
           adb install dist/*.apk
           id=$(jq -r .id nsh/nsh.json)
-          adb shell am start -W -n "$id/com.longbridge.nsh.AppActivity"
           mkdir shots
-          python3 - <<'PY'
-          import re, subprocess, xml.etree.ElementTree as ET
+          python3 - "$id" <<'PY'
+          import re, subprocess, sys, xml.etree.ElementTree as ET
           from pathlib import Path
 
           def shell(*args):
@@ -177,11 +176,25 @@ jobs:
               left, top, right, bottom = map(int, re.findall(r"\d+", find(label).get("bounds")))
               shell("input", "tap", (left + right) // 2, (top + bottom) // 2)
 
+          package = sys.argv[1]
+          lead = "Ship the offline field guide"
+
+          def home(mode, scale):
+              shell("cmd", "uimode", "night", mode)
+              shell("settings", "put", "system", "font_scale", scale)
+              shell("am", "start", "-S", "-W", "-n", f"{package}/com.longbridge.nsh.AppActivity")
+              find("Pip")
+
           try:
+              home("no", 1)
+              shot("home-light")
+              tap("Pip")
               find("one-line change")
               shot("01-open")
-              tap("switch session")
-              tap("Compare sorting strategies")
+              tap("Back")
+              find(lead)
+              shot("home-back")
+              tap(lead)
               find("Both sorts agree on all 120,000")
               shot("02-long")
               shell("input", "swipe", 540, 450, 540, 1900, 600)
@@ -204,6 +217,43 @@ jobs:
               find("Then repeat")
               shot("07-closed")
               assert "mInputShown=false" in shell("dumpsys", "input_method")
+              shell("input", "keyevent", "BACK")
+              find("Pip")
+
+              shell("dumpsys", "gfxinfo", package, "reset")
+              shell("input", "swipe", 540, 1900, 540, 450, 600)
+              find("Settled")
+              shot("home-scrolled")
+              shell("input", "swipe", 540, 450, 540, 1900, 600)
+              find("Pip")
+              stats = shell("dumpsys", "gfxinfo", package)
+              Path("shots/home-scroll.txt").write_text(stats)
+              for line in stats.splitlines():
+                  if line.startswith(("Total frames", "Janky frames")) or "percentile:" in line:
+                      print(line)
+
+              tap("Sessions")
+              find("Settled")
+              shot("home-folded")
+              tap("Sessions")
+              tap("Search")
+              tap("search-input")
+              shell("input", "text", "offline")
+              find("Pack the offline tiles")  # Only visible when search includes folded sections.
+              find(lead)
+              assert "mInputShown=true" in shell("dumpsys", "input_method")
+              shot("home-search")
+
+              home("yes", 1)
+              shot("home-dark")
+              tap("New session")
+              find("Coming later")
+              shot("home-new-session")
+              home("no", 1.5)
+              shot("home-large-text")
+              tap("Settings")
+              find("Coming later")
+              shot("home-settings")
           except Exception:
               shot("failure")
               raise

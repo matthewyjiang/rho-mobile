@@ -7,14 +7,31 @@ for (const colorScheme of ["light", "dark"] as const) {
       width: 393, height: 852, safeArea: { top: 59, bottom: 34 }, colorScheme,
     });
     const shot = (name: string) => app.screenshot(`shots/${colorScheme}-${name}.png`);
+    await app.waitFor("label:Pip");
+    await shot("home");
+    await app.scroll("id:home-list", 419);
+    await shot("scrolled");
+    await app.scroll("id:home-list", -419);
+    await app.press("label:Search");
+    await app.type("id:search-input", "route");
+    await shot("search");
+    await app.press("label:Filter");
+    await app.waitFor("label:studio");
+    await shot("sheet");
+    await app.press("label:studio");
+    await app.press("label:Cancel");
+    await app.waitFor("label:Clear filter");
+    await shot("filtered");
+    await app.press("label:Clear filter");
+    await app.press("label:Export a route");
     await app.waitFor("text:/one-line change/");
-    await shot("idle");
+    await shot("session");
     await app.scroll("id:transcript", -852);
     await app.waitFor("id:work-summary");
     await app.press("id:work-summary");
-    await app.waitFor("Done");
+    await app.waitFor("id:done");
     await shot("work");
-    await app.press("Done");
+    await app.press("id:done");
     await app.type("id:composer", "Check mixed case too.");
     await shot("send");
     await app.press("id:send");
@@ -28,7 +45,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const app = await open(".", {
       width: 393, height: 852, safeArea: { top: 59, bottom: 34 }, colorScheme, fontScale: 1.35,
     });
-    await app.waitFor("text:/one-line change/");
+    await app.waitFor("label:Pip");
     await app.screenshot(`shots/${colorScheme}-large.png`);
   });
 }

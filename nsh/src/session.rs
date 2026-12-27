@@ -5,23 +5,16 @@ use rho_mobile_core::{RowSpan, SessionTimeline, TimelineRow, Turn, TurnState, Un
 
 include!(concat!(env!("OUT_DIR"), "/recordings.rs"));
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Open {
     pub timeline: Signal<Option<SessionTimeline>>,
-    pub recording: &'static str,
-    pub title: &'static str,
+    pub draft: Signal<String>,
 }
 
-pub(crate) fn open() -> Open {
-    open_recording("recorded-session.jsonl")
-}
-
-pub(crate) fn open_recording(recording: &'static str) -> Open {
-    let (title, snapshot) = load(recording);
+pub(crate) fn open(recording: &'static str) -> Open {
     Open {
-        recording,
-        title,
-        timeline: signal(Some(snapshot)),
+        timeline: signal(Some(load(recording).1)),
+        draft: signal(String::new()),
     }
 }
 
