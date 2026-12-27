@@ -23,12 +23,11 @@ The spike is in `nsh/`: the transcript screen in Rust, with rho-ui's colors. It 
 
 A Rust edit restarts the app and loses its state. TSX screens would reload in place, but would need a bridge to the core. The spike's edit loop is fast enough to stay in Rust.
 
-Not built or not proven:
+## Trying the recorded sessions
 
-- Only the user's message, the work summary and the reply are drawn. Every other row type is an empty view.
-- File links, row chevrons, the copy button, jump to bottom and most composer controls are missing. The model name and session title are hardcoded.
-- Sending is written but has never been tested.
-- Nothing has run on a phone: not scrolling, the keyboard, text selection, VoiceOver or Dynamic Type.
+Tap the title to switch between the short recording and 120 synthetic turns. The build host replays both through the core. The phone displays the saved rows, not a live daemon. Tap a work summary to inspect the steps. Only user messages, work and replies are drawn.
+
+Return adds a line. The arrow sends, or steers while the local stand-in is running. Clear the draft to show Stop during a turn. The Android emulator exercises scrolling, the keyboard and sending. Matt still needs to judge scrolling, the keyboard, text selection, VoiceOver and larger text on iPhone.
 
 To take the pictures again:
 
