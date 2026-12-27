@@ -36,7 +36,9 @@ class Gate(unittest.TestCase):
         nsh = dict(self.manual, IOS_APP='nsh')
         self.assertEqual(project(nsh), 'nsh/ios/Rho.xcodeproj')
         self.assertEqual(mode(nsh), 'export')
-        for change in [dict(UPLOAD='true'), dict(TESTERS='true'), dict(IOS_APP='other')]:
+        self.assertEqual(mode(dict(nsh, UPLOAD='true')), 'upload')
+        for change in [dict(UPLOAD='true', TESTERS='true'), dict(TESTERS='true'),
+                       dict(GITHUB_EVENT_NAME='push'), dict(IOS_APP='other')]:
             with self.subTest(change=change), self.assertRaises(Failure):
                 mode(dict(nsh, **change))
 
@@ -100,6 +102,14 @@ class Distribution(unittest.TestCase):
     def test_nsh_internal_only(self):
         with patch.dict(os.environ, IOS_APP='nsh'):
             self.test_manual_export_never_uploads()
+        options = plistlib.loads((self.work / 'ExportOptions.plist').read_bytes())
+        self.assertTrue(options['testFlightInternalTestingOnly'])
+
+    def test_nsh_upload_is_internal_only(self):
+        with patch.dict(os.environ, Gate.manual, IOS_APP='nsh', UPLOAD='true'), \
+                patch('signing.run', self.tool), patch('signing.verify', self.check):
+            distribute(self.work)
+        self.assertEqual(self.events, ['xcodebuild', 'ditto', 'verified', 'xcrun'])
         options = plistlib.loads((self.work / 'ExportOptions.plist').read_bytes())
         self.assertTrue(options['testFlightInternalTestingOnly'])
 
