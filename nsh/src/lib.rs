@@ -21,6 +21,7 @@ fn native(registry: &mut Registry) {
 /// The application's root: one session's transcript over its composer.
 #[component]
 pub fn App() -> impl IntoElement {
+    let sessions = Owner::current();
     let short = session::open();
     let long = session::open_recording("long-session.jsonl");
     let drafts = [signal(String::new()), signal(String::new())];
@@ -37,7 +38,12 @@ pub fn App() -> impl IntoElement {
                 .pb_keyboard()
                 .child(header(open, [short, long], selected))
                 .child(transcript::transcript(open.timeline, list))
-                .child(composer::composer(open, drafts[usize::from(is_long)], list))
+                .child(composer::composer(
+                    open,
+                    drafts[usize::from(is_long)],
+                    list,
+                    sessions,
+                ))
         })
     })
 }
@@ -236,6 +242,13 @@ mod tests {
         app.type_text("id:composer", "Check once more")?;
         app.press("id:send")?;
         app.wait_for("id:transcript >> text:Check once more")?;
-        app.wait_for("text:/120,000 rows/")
+        app.wait_for("text:/120,000 rows/")?;
+        app.press("id:switch-session")?;
+        app.press("Sort tally ties alphabetically and add test")?;
+        app.wait_for("text:/same count/")?;
+        app.press("id:switch-session")?;
+        app.press("Compare sorting strategies")?;
+        app.wait_for("text:/Batch 1:/")?;
+        app.wait_for_within("label:Send", std::time::Duration::from_secs(10))
     }
 }
