@@ -178,13 +178,13 @@ jobs:
               shell("input", "tap", (left + right) // 2, (top + bottom) // 2)
 
           try:
-              find("same count")
+              find("one-line change")
               shot("01-open")
               tap("switch session")
               tap("Compare sorting strategies")
-              find("Batch 1:")
+              find("Both sorts agree on all 120,000")
               shot("02-long")
-              shell("input", "swipe", 540, 1900, 540, 450, 600)
+              shell("input", "swipe", 540, 450, 540, 1900, 600)
               find("Message")
               shot("03-scrolled")
               tap("Message")
