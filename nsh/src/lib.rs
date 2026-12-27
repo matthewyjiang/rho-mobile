@@ -34,6 +34,7 @@ enum Page {
     Settings,
 }
 
+/// Phone home, with a page for the selected session or settings.
 #[component]
 pub fn App() -> impl IntoElement {
     let owner = Owner::current();
@@ -111,6 +112,7 @@ fn home(
 ) -> impl IntoElement {
     let query = signal(String::new());
     let filter = signal(None);
+    let controls_height = signal(Points::ZERO);
     #[cfg(target_os = "linux")]
     let picture = std::env::var("RHO_HOME_PICTURE").ok();
     #[cfg(not(target_os = "linux"))]
@@ -149,7 +151,7 @@ fn home(
         .child(
             scroll().flex_1().test_id("home-list").child(
                 view()
-                    .pb(move || safe_area().bottom + px(100.))
+                    .pb(move || keyboard_height() + controls_height.get())
                     .child(rows::rows(
                         query,
                         filter,
@@ -159,7 +161,7 @@ fn home(
                     )),
             ),
         )
-        .child(search::controls(query, filter, later))
+        .child(search::controls(query, filter, later, controls_height))
         .child(when(
             move || notice.get(),
             move || {
@@ -327,6 +329,46 @@ mod tests {
         app.scroll("id:home-list", px(-119.))?;
         app.scroll("id:home-list", px(-1.))?;
         assert!(app.scroll("id:home-list", px(-1.)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn last_result_clears_keyboard_and_filter() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
+        app.wait_for("label:Search")?;
+        app.press("label:Search")?;
+        app.press("label:Filter")?;
+        app.press("label:studio")?;
+        app.type_text("id:search-input", "a")?;
+        app.set_environment("keyboard opens", |e| e.keyboard_height = px(336.0))?;
+        app.scroll("id:home-list", px(3000.0))?;
+        let last = app.screen().layout("label:Save alternate paths")?.unwrap();
+        let controls = app.screen().layout("label:Clear filter")?.unwrap();
+        assert!(
+            !last.clipped && last.bounds.bottom() <= controls.bounds.top(),
+            "{last:?} vs {controls:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn same_recording_keeps_separate_messages_and_drafts() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
+        app.wait_for("label:Pip")?;
+        app.press("label:Pip")?;
+        app.type_text("id:composer", "Check the trail")?;
+        app.press("id:send")?;
+        app.wait_for("id:transcript >> text:Check the trail")?;
+        app.type_text("id:composer", "Pip draft")?;
+        app.press("label:Back")?;
+        app.press("label:Export a route")?;
+        app.wait_for("text:/one-line change/")?;
+        assert_eq!(app.screen().input_text("id:composer")?, Some(""));
+        assert!(!app.screen().shows("Check the trail"));
+        app.press("label:Back")?;
+        app.press("label:Pip")?;
+        app.wait_for("id:transcript >> text:Check the trail")?;
+        assert_eq!(app.screen().input_text("id:composer")?, Some("Pip draft"));
         Ok(())
     }
 

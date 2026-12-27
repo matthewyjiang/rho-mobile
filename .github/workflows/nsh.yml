@@ -239,7 +239,7 @@ jobs:
               tap("Search")
               tap("search-input")
               shell("input", "text", "offline")
-              assert find("search-input").get("text") == "offline"
+              find("Pack the offline tiles")  # Only visible when search includes folded sections.
               find(lead)
               assert "mInputShown=true" in shell("dumpsys", "input_method")
               shot("home-search")

@@ -12,6 +12,7 @@ pub fn controls(
     query: Signal<String>,
     filter: Signal<Option<&'static str>>,
     later: impl Fn() + Copy + 'static,
+    height: Signal<Points>,
 ) -> impl IntoElement {
     let searching = signal(false);
     let showing = signal(false);
@@ -21,6 +22,7 @@ pub fn controls(
         .left(px(0.0))
         .right(px(0.0))
         .bottom(keyboard_height)
+        .on_layout(move |frame: &Bounds<Points>| height.set(frame.size.height))
         .px_4()
         .pt(px(31.0))
         .pb(|| {
@@ -193,6 +195,7 @@ fn editor(
                             move || {
                                 clear("Clear search", move || {
                                     query.set(String::new());
+                                    field.commit_composition();
                                     field.focus();
                                 })
                             },
