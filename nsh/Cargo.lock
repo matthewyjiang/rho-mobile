@@ -2387,6 +2387,7 @@ dependencies = [
  "nsh-platform-macos",
  "nsh-platform-windows",
  "rho-mobile-core",
+ "uniffi",
 ]
 
 [[package]]

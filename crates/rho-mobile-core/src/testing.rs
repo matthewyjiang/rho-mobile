@@ -66,20 +66,6 @@ impl FakeMachine {
         })
     }
 
-    /// Starts one that serves `recording`, a real daemon's sessions as
-    /// rho-ui-core's `Recording` keeps them (JSON Lines).
-    ///
-    /// # Panics
-    ///
-    /// If `recording` doesn't read, or the OS refuses a temporary
-    /// directory, a socket or a thread.
-    #[uniffi::constructor]
-    pub fn start_replaying(recording: &str) -> Self {
-        short_temp_dir();
-        let recording = Recording::parse(recording).expect("the recording reads");
-        Self::serving(FakeDaemon::replaying(&recording))
-    }
-
     /// A windowed session titled History with sixty saved turns.
     ///
     /// # Panics
@@ -440,4 +426,51 @@ impl FakeMachine {
             folders: Mutex::default(),
         }
     }
+}
+
+/// Plays the followed session on the build host. The app reads this build's
+/// own UniFFI record encoding; it is not an on-disk compatibility format.
+///
+/// # Panics
+///
+/// If the fixture is invalid or its daemon cannot start, connect or attach.
+pub fn recorded_timeline(text: &str) -> (String, Vec<u8>) {
+    use crate::{Client, ClientEvent, ConnectionState, SessionTimeline, UniFfiTag};
+
+    short_temp_dir();
+    let recording = Recording::parse(text).expect("a daemon recording");
+    let followed = recording
+        .sessions
+        .iter()
+        .find(|s| s.options.is_some())
+        .expect("a followed session");
+    let machine = FakeMachine::serving(FakeDaemon::replaying(&recording));
+    let client = Client::new();
+    client
+        .connect(&machine.machine("local".to_owned()))
+        .expect("a local machine");
+    let timeline = futures::executor::block_on(async {
+        loop {
+            match client.next_event().await {
+                ClientEvent::Connection {
+                    state: ConnectionState::Connected,
+                    ..
+                } => {
+                    client
+                        .attach("local", &followed.id)
+                        .await
+                        .expect("attach to the recorded session");
+                }
+                ClientEvent::Connection {
+                    state: ConnectionState::Failed { .. },
+                    ..
+                } => panic!("cannot connect to the recorded machine"),
+                ClientEvent::TimelineReplaced { timeline, .. } => break timeline,
+                _ => {}
+            }
+        }
+    });
+    let mut bytes = Vec::new();
+    <SessionTimeline as uniffi::FfiConverter<UniFfiTag>>::write(timeline, &mut bytes);
+    (followed.title.clone().unwrap_or_default(), bytes)
 }

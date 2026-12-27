@@ -27,13 +27,13 @@ pub fn App() -> impl IntoElement {
             .bg(move || nsh_base::theme().background)
             .pt_safe_area()
             .pb_keyboard()
-            .child(header())
+            .child(header(open.title))
             .child(transcript::transcript(open.timeline))
             .child(composer::composer(open))
     })
 }
 
-fn header() -> impl IntoElement {
+fn header(title: &'static str) -> impl IntoElement {
     view()
         .flex_row()
         .items_center()
@@ -47,7 +47,7 @@ fn header() -> impl IntoElement {
         .child(text("tally").text_size(px(14.0)).text_color(quiet))
         .child(text("/").text_size(px(14.0)).text_color(quiet))
         .child(
-            text(session::TITLE)
+            text(title)
                 .flex_1()
                 .number_of_lines(1)
                 .text_size(px(14.0))

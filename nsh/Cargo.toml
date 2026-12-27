@@ -11,7 +11,10 @@ nsh-core = "0.11.1"
 nsh-base = "0.11.1"
 env_logger = "0.11"
 log = "0.4"
-# `test-support` is the fake machine the spike replays its session from.
+rho-mobile-core = { path = "../crates/rho-mobile-core" }
+uniffi = "=0.33.0"
+
+[build-dependencies]
 rho-mobile-core = { path = "../crates/rho-mobile-core", features = ["test-support"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
