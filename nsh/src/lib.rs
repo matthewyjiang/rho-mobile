@@ -248,7 +248,7 @@ mod tests {
         app.wait_for("text:/same count/")?;
         app.press("id:switch-session")?;
         app.press("Compare sorting strategies")?;
-        app.wait_for("text:/Batch 1:/")?;
+        app.wait_for("label:Compare sorting strategies, switch session")?;
         app.wait_for_within("label:Send", std::time::Duration::from_secs(10))
     }
 }
