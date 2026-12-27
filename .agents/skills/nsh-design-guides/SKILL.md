@@ -1,6 +1,6 @@
 ---
 name: nsh-design-guides
-description: 'The normative Design Guides for Native Shell (NSH) apps. Read before designing or changing any screen, layout, spacing, visual hierarchy, color, density, component choice, interaction state, overlay, motion (transitions, springs, gestures, layout animation, shaders), data-heavy view or interface copy in an NSH app, in TSX or Rust, and before reviewing UI work for design quality. Also use when asked what the design rules are, or whether a UI decision follows them.'
+description: 'Only for changes to the NSH app in nsh/ (currently the phone app). Design and review screens, layout, components, motion and copy. Not for SwiftUI, the Android app in android/, or Rho UI on desktop or web.'
 ---
 
 # NSH Design Guides

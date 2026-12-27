@@ -2,6 +2,12 @@
 
 rho-mobile is the iPhone and Android app for rho on a shared Rust core, `crates/rho-mobile-core`: SwiftUI in `apple`, and in `android` a bare app so far, whose screens will be Jetpack Compose.
 
+## NSH
+
+Load `nsh` and `nsh-design-guides` only for changes to `nsh/` (currently the phone app, Rust only), not for SwiftUI, `android/`, or Rho UI on desktop or web.
+
+To refresh the skills, run `npx skills update -p` in a clean checkout and review the upstream changes. Keep `skills-lock.json` as the installer wrote it. Before committing, put the two `description:` lines from `HEAD` back in `.agents/skills/{nsh,nsh-design-guides}/SKILL.md`. These local edits make `skills check -p` report both skills as modified; check the upstream copies before restoring the descriptions.
+
 ## Rules
 
 - `rho-mobile-core` talks to rho only through `rho-ui-core`, from [rho-ui](https://github.com/matthewyjiang/rho-ui), built with `default-features = false`: the bridge transport alone, with the token the app hands in. Never depend on `rho-protocol` for anything `rho-ui-core` already does, nor on `rho-sdk`.

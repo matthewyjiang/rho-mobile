@@ -1,6 +1,6 @@
 ---
 name: nsh
-description: 'Build, run, test and package Native Shell (NSH) apps in Rust, TSX or both. Use for NSH development requests and projects with nsh.json, nsh-* crate dependencies or imports from nsh modules. Covers NSH reactivity, components, styling and tooling, with Coding Guides and working app recipes.'
+description: 'Only for changes to the NSH app in nsh/ (currently the phone app). Build, run, test and package the Rust app. Not for SwiftUI, the Android app in android/, or Rho UI on desktop or web.'
 ---
 
 # Native Shell
