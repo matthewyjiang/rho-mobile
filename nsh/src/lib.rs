@@ -6,7 +6,8 @@ mod design;
 mod session;
 mod transcript;
 
-use design::{Icon, SIBLING, icon, ink, quiet};
+use design::{BODY, Icon, SIBLING, SMALL, icon, ink, quiet};
+use nsh_base::{SheetEvent, button, sheet, theme};
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
 
@@ -20,38 +21,234 @@ fn native(registry: &mut Registry) {
 /// The application's root: one session's transcript over its composer.
 #[component]
 pub fn App() -> impl IntoElement {
-    let open = session::open();
+    let sessions = Owner::current();
+    let short = session::open();
+    let long = session::open_recording("long-session.jsonl");
+    let drafts = [signal(String::new()), signal(String::new())];
+    let selected = signal(false);
     app_window().id("main").content(move || {
-        view()
-            .flex_1()
-            .bg(move || nsh_base::theme().background)
-            .pt_safe_area()
-            .pb_keyboard()
-            .child(header(open.title))
-            .child(transcript::transcript(open.timeline))
-            .child(composer::composer(open))
+        dynamic(move || {
+            let is_long = selected.get();
+            let open = if is_long { long } else { short };
+            let list = element_ref();
+            view()
+                .flex_1()
+                .bg(move || nsh_base::theme().background)
+                .pt_safe_area()
+                .pb_keyboard()
+                .child(header(open, [short, long], selected))
+                .child(transcript::transcript(open.timeline, list))
+                .child(composer::composer(
+                    open,
+                    drafts[usize::from(is_long)],
+                    list,
+                    sessions,
+                ))
+        })
     })
 }
 
-fn header(title: &'static str) -> impl IntoElement {
+fn header(
+    open: session::Open,
+    recordings: [session::Open; 2],
+    selected: Signal<bool>,
+) -> impl IntoElement {
+    let showing = signal(false);
+    let model = move || {
+        open.timeline.with(|t| {
+            let Some(t) = t else { return String::new() };
+            [
+                t.composing.model.as_deref(),
+                t.composing.reasoning.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ")
+        })
+    };
     view()
-        .flex_row()
-        .items_center()
-        .h(px(44.0))
-        .px_4()
-        .gap(SIBLING)
         .bg(design::chrome)
         .border_b_1()
-        .border_color(move || nsh_base::theme().border)
-        .child(icon(Icon::Panel, 18.0, quiet))
-        .child(text("tally").text_size(px(14.0)).text_color(quiet))
-        .child(text("/").text_size(px(14.0)).text_color(quiet))
+        .border_color(move || theme().border)
         .child(
-            text(title)
-                .flex_1()
-                .number_of_lines(1)
-                .text_size(px(14.0))
-                .text_color(ink),
+            button()
+                .test_id("switch-session")
+                .accessibility_label(format!("{}, switch session", open.title))
+                .on_press(move || {
+                    dismiss_keyboard();
+                    showing.set(true)
+                })
+                .active(|s| s.opacity(0.7))
+                .min_h(px(56.0))
+                .py(SIBLING)
+                .px_4()
+                .flex_row()
+                .gap(px(12.0))
+                .items_center()
+                .child(icon(Icon::Sessions, 22.0, || theme().primary))
+                .child(
+                    view()
+                        .flex_1()
+                        .child(
+                            text(open.title)
+                                .text_size(BODY)
+                                .text_color(ink)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .number_of_lines(1),
+                        )
+                        .child(
+                            text(model)
+                                .text_size(SMALL)
+                                .text_color(quiet)
+                                .number_of_lines(1),
+                        ),
+                )
+                .child(icon(Icon::Open, 20.0, ink)),
         )
-        .child(icon(Icon::More, 18.0, ink))
+        .child(panel(
+            showing,
+            "Sessions",
+            view().children(recordings.into_iter().map(move |target| {
+                let current = target.recording == open.recording;
+                button()
+                    .min_h(px(56.0))
+                    .justify_center()
+                    .selected(current)
+                    .on_press(move || {
+                        showing.set(false);
+                        selected.set(target.recording == recordings[1].recording);
+                    })
+                    .child(
+                        text(target.title)
+                            .text_size(BODY)
+                            .text_color(move || if current { theme().primary } else { ink() }),
+                    )
+            })),
+        ))
+}
+
+fn panel(
+    showing: Signal<bool>,
+    title: &'static str,
+    content: impl IntoElement,
+) -> impl IntoElement {
+    sheet()
+        .open(move || Some(showing.get()))
+        .close_on_swipe(true)
+        .accessibility_label(title)
+        .backdrop_style(|s| s.bg(theme().foreground.opacity(0.32)))
+        .on_open_change(move |e: &SheetEvent| {
+            if let SheetEvent::OpenChange(next, _) = e {
+                showing.set(*next);
+            }
+        })
+        .child(
+            view()
+                .rounded_t(px(20.0))
+                .bg(move || theme().card)
+                .px_4()
+                .pt(SIBLING)
+                .pb(move || safe_area().bottom + SIBLING)
+                .child(
+                    view().items_center().child(
+                        view()
+                            .w(px(48.0))
+                            .h(px(4.0))
+                            .rounded(px(2.0))
+                            .bg(move || theme().input),
+                    ),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .border_b_1()
+                        .border_color(move || theme().border)
+                        .child(
+                            text(title)
+                                .text_size(BODY)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(ink)
+                                .flex_1(),
+                        )
+                        .child(
+                            button()
+                                .min_w(px(48.0))
+                                .min_h(px(48.0))
+                                .justify_center()
+                                .on_press(move || showing.set(false))
+                                .child(
+                                    text("Done")
+                                        .text_size(BODY)
+                                        .text_color(move || theme().primary),
+                                ),
+                        ),
+                )
+                .child(content),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_engine::{EngineConfig, Root};
+    use nsh_testing::Headless;
+
+    #[test]
+    fn send_two_lines_above_the_keyboard() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
+        app.wait_for("id:composer")?;
+        let bounds = |app: &Headless, id| app.screen().layout(id).unwrap().unwrap().bounds;
+        app.type_text("id:composer", "Try again")?;
+        let list = bounds(&app, "id:transcript");
+        app.set_environment("keyboard opens", |e| e.keyboard_height = px(336.0))?;
+        let line = bounds(&app, "id:composer");
+        assert_eq!(
+            bounds(&app, "id:transcript").size.height,
+            list.size.height - px(336.0)
+        );
+        app.type_text("id:composer", "\nwith ties")?;
+        assert!(bounds(&app, "id:composer").size.height > line.size.height);
+        assert_eq!(
+            app.screen().input_text("id:composer")?,
+            Some("Try again\nwith ties")
+        );
+        app.press("id:send")?;
+        assert_eq!(app.screen().input_text("id:composer")?, Some(""));
+        app.wait_for("id:transcript >> text:/Try again/")?;
+        app.wait_for("label:Stop")
+    }
+
+    #[test]
+    fn double_tap_does_not_stop_a_turn() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
+        app.wait_for("id:composer")?;
+        app.type_text("id:composer", "Check mixed case")?;
+        app.press("id:send")?;
+        app.press("id:send")?;
+        app.wait_for("label:Stop")
+    }
+
+    #[test]
+    fn send_from_earlier_in_the_long_recording() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
+        app.wait_for("id:composer")?;
+        app.press("id:switch-session")?;
+        app.wait_for("Compare sorting strategies")?;
+        app.press("Compare sorting strategies")?;
+        app.wait_for("text:/Batch 1:/")?;
+        app.scroll("id:transcript", px(2400.0))?;
+        app.type_text("id:composer", "Check once more")?;
+        app.press("id:send")?;
+        app.wait_for("id:transcript >> text:Check once more")?;
+        app.wait_for("text:/120,000 rows/")?;
+        app.press("id:switch-session")?;
+        app.press("Sort tally ties alphabetically and add test")?;
+        app.wait_for("text:/same count/")?;
+        app.press("id:switch-session")?;
+        app.press("Compare sorting strategies")?;
+        app.wait_for("label:Compare sorting strategies, switch session")?;
+        app.wait_for_within("label:Send", std::time::Duration::from_secs(10))
+    }
 }

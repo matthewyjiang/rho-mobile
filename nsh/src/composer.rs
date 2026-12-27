@@ -1,92 +1,130 @@
-//! The composer: rho-ui's card, with thumb-sized controls.
+use std::time::Duration;
 
 use nsh_base::{button, input, theme};
-use nsh_core::prelude::*;
+use nsh_core::{prelude::*, time};
 
-use crate::design::{BODY, Icon, PART, SIBLING, SMALL, icon, ink, quiet};
+use crate::design::{BODY, Icon, SIBLING, icon, ink, quiet};
 use crate::session::Open;
 
-pub(crate) fn composer(open: Open) -> impl IntoElement {
-    let draft = signal(String::new());
-    let send = move || {
-        let text = draft.get();
-        if !text.trim().is_empty() {
-            open.send(text);
-            draft.set(String::new());
+// NSH's editor uses 300 ms for a double tap. Don't let the second tap cancel the send.
+const DOUBLE_TAP: Duration = Duration::from_millis(300);
+
+pub(crate) fn composer(
+    open: Open,
+    draft: Signal<String>,
+    list: ElementRef,
+    sessions: Owner,
+) -> impl IntoElement {
+    let editor = element_ref();
+    let height = signal(px(24.0));
+    let sent = signal(None::<time::Instant>);
+    let empty = move || draft.with(|text| text.trim().is_empty());
+    let stop = move || open.running() && empty();
+    let label = move || {
+        if stop() {
+            "Stop"
+        } else if open.running() {
+            "Steer"
+        } else {
+            "Send"
         }
     };
-    let empty = move || draft.get().trim().is_empty();
+    let submit = move || {
+        if stop() {
+            if sent
+                .get()
+                .is_none_or(|last| time::now().duration_since(last) >= DOUBLE_TAP)
+            {
+                open.stop();
+            }
+        } else if !empty() {
+            sessions.run(|| open.send(draft.get()));
+            sent.set(Some(time::now()));
+            draft.set(String::new());
+            editor.commit_composition();
+            list.scroll_to_end(false);
+        }
+    };
     let card = view()
-        .w_full()
-        .p(SIBLING)
-        .gap(PART)
-        .rounded(px(12.0))
+        .flex_row()
+        .items_end()
+        .p(px(4.0))
+        .rounded(px(20.0))
         .border_1()
         .border_color(move || theme().input)
         .bg(move || theme().secondary)
         .child(
             input()
+                .element_ref(&editor)
                 .multiline(true)
+                .on_content_size_change(move |size: &Size<Points>| height.set(size.height))
                 .value(draft)
                 .on_change(move |text: &str| draft.set(text.to_owned()))
-                .placeholder("Ask Rho to do something")
+                .placeholder("Message")
                 .placeholder_color(|| color(quiet()))
                 .caret_color(|| color(ink()))
                 .test_id("composer")
-                .min_h(px(40.0))
-                .max_h(px(140.0))
-                .px(SIBLING)
-                .py(SIBLING)
+                .flex_1()
+                .h(move || height.get().max(px(24.0)).min(px(120.0)) + px(24.0))
+                .px(px(12.0))
+                .py(px(12.0))
                 .text_size(BODY)
                 .text_color(ink),
         )
         .child(
-            view()
-                .flex_row()
+            button()
+                .test_id("send")
+                .accessibility_label(move || Some(SharedString::from(label())))
+                .disabled(move || empty() && !open.running())
+                .active(|s| s.opacity(0.8))
+                .size(px(48.0))
                 .items_center()
-                .child(control(Icon::Attach))
-                .child(control(Icon::Shield))
-                .child(view().flex_1())
+                .justify_center()
+                .on_press(submit)
                 .child(
-                    text("Claude Opus 5.5 · High")
-                        .text_size(SMALL)
-                        .text_color(quiet)
-                        .mr(SIBLING),
-                )
-                .child(
-                    button()
-                        .test_id("send")
-                        .accessibility_label("Send")
-                        .active(|s| s.opacity(0.8))
+                    view()
                         .size(px(40.0))
-                        .rounded(px(8.0))
+                        .rounded(px(14.0))
                         .items_center()
                         .justify_center()
                         .bg(move || {
-                            if empty() {
-                                theme().muted
+                            if stop() {
+                                theme().destructive
+                            } else if empty() {
+                                theme().border
                             } else {
                                 theme().primary
                             }
                         })
-                        .on_press(send)
-                        .child(icon(Icon::Send, 18.0, move || {
-                            if empty() {
-                                quiet()
-                            } else {
-                                theme().primary_foreground
-                            }
-                        })),
+                        .child(
+                            when(stop, || {
+                                view()
+                                    .size(px(14.0))
+                                    .rounded(px(3.0))
+                                    .bg(move || theme().background)
+                            })
+                            .otherwise(move || {
+                                icon(Icon::Send, 22.0, move || {
+                                    if empty() {
+                                        quiet()
+                                    } else {
+                                        theme().primary_foreground
+                                    }
+                                })
+                            }),
+                        ),
                 ),
         );
-    view().px(px(12.0)).pt(PART).pb(px(12.0)).child(card)
-}
-
-/// A quiet icon control, 40 points square.
-fn control(which: Icon) -> impl IntoElement {
     view()
-        .size(px(40.0))
-        .items_center()
-        .justify_center()
-        .child(icon(which, 18.0, ink))
+        .px_4()
+        .pt(SIBLING)
+        .pb(move || {
+            SIBLING
+                + if keyboard_height() > px(0.0) {
+                    px(0.0)
+                } else {
+                    safe_area().bottom
+                }
+        })
+        .child(card)
 }

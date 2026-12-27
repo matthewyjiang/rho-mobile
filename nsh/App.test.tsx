@@ -1,20 +1,32 @@
-// Pictures of the transcript on a real platform, for review beside rho-ui's:
-// `nsh test --target linux --headless` writes them to shots/.
+// Linux renders the actual app at phone size for review.
 import { open, test } from "nsh/test";
 
-const SIZES = {
-  // The desktop window's session column, and a phone.
-  column: { width: 712, height: 900 },
-  phone: { width: 390, height: 844 },
-};
-
-for (const [name, size] of Object.entries(SIZES)) {
-  for (const colorScheme of ["dark", "light"] as const) {
-    test(`${name} ${colorScheme}`, async () => {
-      const app = await open(".", { ...size, colorScheme });
-      await app.waitFor("id:work-summary");
-      await app.press("id:work-summary");
-      await app.screenshot(`shots/${name}-${colorScheme}.png`);
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`phone ${colorScheme}`, async () => {
+    const app = await open(".", {
+      width: 393, height: 852, safeArea: { top: 59, bottom: 34 }, colorScheme,
     });
-  }
+    const shot = (name: string) => app.screenshot(`shots/${colorScheme}-${name}.png`);
+    await app.waitFor("id:work-summary");
+    await shot("idle");
+    await app.press("id:work-summary");
+    await app.waitFor("Done");
+    await shot("work");
+    await app.press("Done");
+    await app.type("id:composer", "Check mixed case too.");
+    await shot("send");
+    await app.press("id:send");
+    await app.waitFor("label:Stop");
+    await shot("stop");
+    await app.type("id:composer", "Keep the old behavior\nfor non-ASCII names.");
+    await app.waitFor("label:Steer");
+    await shot("steer");
+  });
+  test(`larger text ${colorScheme}`, async () => {
+    const app = await open(".", {
+      width: 393, height: 852, safeArea: { top: 59, bottom: 34 }, colorScheme, fontScale: 1.35,
+    });
+    await app.waitFor("id:work-summary");
+    await app.screenshot(`shots/${colorScheme}-large.png`);
+  });
 }

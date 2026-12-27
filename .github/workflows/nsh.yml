@@ -1,7 +1,11 @@
 name: NSH
 on:
-  push:
-    branches: ['nsh/**']
+  pull_request:
+    paths:
+      - nsh/**
+      - crates/**
+      - Cargo.lock
+      - .github/workflows/nsh.yml
 permissions:
   contents: read
 concurrency:
@@ -126,7 +130,7 @@ jobs:
         with:
           name: apk
           path: dist
-      - name: Start the packaged app on x86_64 and wait for transcript text
+      - name: Scroll a long session and send two lines on x86_64
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
             sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -144,23 +148,70 @@ jobs:
           timeout 180 adb wait-for-device
           until [[ $(adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; do sleep 1; done
           adb shell wm dismiss-keyguard
+          adb shell settings put secure show_ime_with_hard_keyboard 1
           adb install dist/*.apk
           id=$(jq -r .id nsh/nsh.json)
           adb shell am start -W -n "$id/com.longbridge.nsh.AppActivity"
-          transcript() {
-            adb exec-out cat /sdcard/window.xml | grep -i 'same count' > /dev/null
-          }
-          for _ in {1..10}; do
-            adb shell uiautomator dump /sdcard/window.xml || continue
-            transcript && break
-          done
-          adb exec-out screencap -p > android.png
+          mkdir shots
+          python3 - <<'PY'
+          import re, subprocess, xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          def shell(*args):
+              return subprocess.check_output(["adb", "shell", *map(str, args)], text=True)
+
+          def shot(name):
+              Path(f"shots/{name}.png").write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
+
+          def find(label):
+              for _ in range(10):
+                  shell("uiautomator", "dump", "/sdcard/window.xml")
+                  xml = shell("cat", "/sdcard/window.xml")
+                  for node in ET.fromstring(xml).iter("node"):
+                      if any(label in node.get(key, "") for key in ("text", "content-desc", "resource-id")):
+                          return node
+              Path("shots/missing.xml").write_text(xml)
+              raise AssertionError(f"Missing {label}")
+
+          def tap(label):
+              left, top, right, bottom = map(int, re.findall(r"\d+", find(label).get("bounds")))
+              shell("input", "tap", (left + right) // 2, (top + bottom) // 2)
+
+          try:
+              find("same count")
+              shot("01-open")
+              tap("switch session")
+              tap("Compare sorting strategies")
+              find("Batch 1:")
+              shot("02-long")
+              shell("input", "swipe", 540, 1900, 540, 450, 600)
+              find("Message")
+              shot("03-scrolled")
+              tap("Message")
+              find("Message")
+              shot("04-keyboard")
+              assert "mInputShown=true" in shell("dumpsys", "input_method")
+              shell("input", "text", "Check%sties")
+              shell("input", "keyevent", "ENTER")
+              shell("input", "text", "Then%srepeat")
+              find("Check ties\nThen repeat")
+              shot("05-draft")
+              tap("Send")
+              assert find("Then repeat").get("class") != "android.widget.EditText"
+              find("Message")
+              shot("06-sent")
+              shell("input", "keyevent", "BACK")
+              find("Then repeat")
+              shot("07-closed")
+              assert "mInputShown=false" in shell("dumpsys", "input_method")
+          except Exception:
+              shot("failure")
+              raise
+          PY
           adb shell pidof "$id" || { adb logcat -d -b crash; exit 1; }
-          transcript
-          # Composer interactions start here, on the open transcript.
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: android
-          path: android.png
+          path: shots/
           if-no-files-found: error
