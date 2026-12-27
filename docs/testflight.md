@@ -1,15 +1,20 @@
 # TestFlight releases
 
-The TestFlight workflow (`.github/workflows/testflight.yml`) builds the app and uploads it for testers.
+The TestFlight workflow (`.github/workflows/testflight.yml`) builds the app and uploads it for testers. Uploads start by hand; a merge to `main` uploads nothing and uses no Mac:
+
+```bash
+gh workflow run testflight.yml
+```
 
 | Run | Result |
 | --- | --- |
-| Pull request matching the workflow paths | An unsigned archive, with no signing secrets or deployment environment |
-| Push to protected `main` | An upload for internal testers; external delivery is also possible if configured |
+| Pull request matching the workflow paths | The layout and signing-rule checks, on Linux. This workflow builds nothing |
 | Manual run on `main` | An upload for internal testers, and for the external group with `testers` on |
 | Manual run on `main` with `upload` and `testers` both off | A signed and checked export, with no upload |
 
 Uploads happen only on the upstream repository, only from `main`, and only while the repository variable `IOS_SIGNING_ENABLED` is `true`. The run number and attempt give the build number, such as `12.1`. The commit subject gives What to Test.
+
+Only this workflow uses macOS runners: one runs the app's XCTest (`RhoTests` and `RhoScreenTests`) in the iOS 26.5 Simulator, then another signs and uploads. If a test fails, nothing is signed or uploaded, and the run keeps the result bundle under Artifacts. No other workflow builds the iPhone app, so broken Swift on `main` shows up only at the next run. While signing is off, a run fails before it starts a Mac.
 
 ## Set up signing from a Mac
 
@@ -65,7 +70,7 @@ Only the owner can write to `main`, and there is no second approval, so anyone w
 2. Confirm all eight `IOS_*` names are in the environment, and that no workflow on `main` reads the old repository secrets `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` and `DEVELOPMENT_TEAM`. Then remove those four.
 3. Confirm `TESTFLIGHT_GROUP` is unset, so nothing can reach external testers.
 4. Set the repository variable `IOS_SIGNING_ENABLED` to `true`. Run TestFlight on `main` with `upload` and `testers` both **off**; `upload` defaults to on.
-5. If the run passes, lift the freeze. Every push to `main` then uploads for internal testers. If it fails, unset the variable first.
+5. If the run passes, lift the freeze. Uploads are then ready to start by hand. If it fails, unset the variable first.
 
 Setup proves development signing only. The export run in step 4 is the first proof that the key can sign for distribution. Processing and availability to testers show only in App Store Connect.
 
@@ -88,7 +93,7 @@ Send the first build by hand. The same command sends the latest `main` at any la
 gh workflow run testflight.yml -f testers=true
 ```
 
-After that first build, `main` also sends the group the first build of each new version. To start a version, bump `MARKETING_VERSION` in `apple/project.yml` and regenerate the project.
+After that first build, an upload also sends the group the first build of each new version, even with `testers` off. To start a version, bump `MARKETING_VERSION` in `apple/project.yml` and regenerate the project.
 
 Each build for the group goes to beta review. Review takes about a day for a version's first build and is usually immediate after that. The build's What to Test lists the commits since the last build the group got, which a `testflight/<version>-<build>` tag on `main` marks.
 

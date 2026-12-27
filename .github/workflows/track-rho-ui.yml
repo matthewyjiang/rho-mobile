@@ -3,11 +3,12 @@ name: Track rho-ui
 # Moves Cargo.lock to the latest commit of the rho-ui branch Cargo.toml
 # tracks (scripts/track-rho-ui.sh), in one pull request from
 # chore/track-rho-ui, so every other pull request builds the committed lock.
-# A move that breaks the build turns that pull request red, and the
-# adaptation is pushed onto its branch: while it is open, a later move goes
-# on top of the branch, never in place of it. Once it merges or closes, the
-# next move starts the branch again from main. A rerun finishes what a
-# failed run left: the pull request and its CI.
+# A move that breaks the Rust or Android build turns that pull request red
+# (CI doesn't build the iPhone app), and the adaptation is pushed onto its
+# branch: while it is open, a later move goes on top of the branch, never in
+# place of it. Once it merges or closes, the next move starts the branch
+# again from main. A rerun finishes what a failed run left: the pull request
+# and its CI.
 on:
   schedule:
     - cron: "41 9 * * *"
@@ -94,6 +95,8 @@ jobs:
           body=$(mktemp)
           cat > "$body" <<EOF
           Moves \`Cargo.lock\` to the latest commit of the rho-ui branch \`Cargo.toml\` tracks, through \`scripts/track-rho-ui.sh\`. Opened by the [Track rho-ui workflow]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/track-rho-ui.yml), which dispatches CI on the branch.
+
+          CI doesn't build the iPhone app: before merging, run the Mac commands in AGENTS.md on this branch.
 
           When CI fails here, push the adaptation onto \`$BRANCH\`. While this pull request is open, a newer rho-ui commit lands on top of the branch as one more commit, and the title follows it. When main changes \`Cargo.lock\` or \`scripts/track-rho-ui.sh\`, merge main into the branch.
           EOF

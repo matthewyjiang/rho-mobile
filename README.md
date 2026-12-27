@@ -72,7 +72,9 @@ xcodebuild test -project apple/Rho.xcodeproj -scheme Rho \
   -destination 'platform=iOS Simulator,name=iPhone 17' -test-timeouts-enabled YES
 ```
 
-`RhoTests` drives the core through its Swift bindings. `RhoUITests` drives the ordinary app, which pairs with a fake daemon and connects to it over a real socket. CI runs both on iOS 26.5 and iOS 27.0.
+The `Rho` scheme runs `RhoTests`, which drives the core through its Swift bindings, and `RhoScreenTests`, which renders every screen state inside the app. The `RhoUITests` scheme drives the ordinary app, which pairs with a fake daemon and connects to it over a real socket.
+
+CI on a pull request doesn't build or test the iPhone app, so run the `Rho` scheme on a Mac first. The TestFlight workflow, started by hand, runs it on iOS 26.5 before each upload, so broken Swift on `main` shows up only then. No workflow runs `RhoUITests`, or any test on iOS 27.
 
 A Release build refuses a core built with `--test-support`. Run `scripts/build-xcframework.sh` again without the flag before you make one.
 
@@ -106,7 +108,7 @@ CI keeps the release app as `rho.apk` under Artifacts on each run's page. Each b
 
 `rho-ui-core` tracks rho-ui's `main` branch, and `Cargo.lock` records the commit that every build uses. A change in rho-ui therefore never breaks an unrelated pull request.
 
-The Track rho-ui workflow runs `scripts/track-rho-ui.sh` once a day. When the lock moves, it opens or updates one pull request from `chore/track-rho-ui` and runs CI on it. If the move breaks the build, push the fix onto that branch. To run the workflow now:
+The Track rho-ui workflow runs `scripts/track-rho-ui.sh` once a day. When the lock moves, it opens or updates one pull request from `chore/track-rho-ui` and runs CI on it. CI there doesn't build the iPhone app, so build and test it on a Mac before merging. If the move breaks the build, push the fix onto that branch. To run the workflow now:
 
 ```bash
 gh workflow run track-rho-ui.yml

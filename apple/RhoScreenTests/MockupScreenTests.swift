@@ -30,7 +30,9 @@ final class MockupScreenTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        executionTimeAllowance = 120
+        // A hang watchdog: laying out every mockup has taken 51 to 162 s on
+        // GitHub's Macs.
+        executionTimeAllowance = 300
         previousPushPermission = UserDefaults.standard.object(forKey: "push-permission")
         // Keep `08-permission` from raising SpringBoard's system alert during the suite.
         UserDefaults.standard.set("granted", forKey: "push-permission")
