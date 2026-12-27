@@ -13,6 +13,8 @@ pub struct SavedMachine {
     pub label: String,
     #[serde(default)]
     alternate_token: bool,
+    #[serde(default)]
+    pub push_on: bool,
 }
 
 impl SavedMachine {
@@ -61,6 +63,8 @@ mod tests {
         ]"#,
         )
         .unwrap();
+        assert!(!machines[0].push_on);
+        assert!(machines[1].push_on);
         assert_eq!(machines[0].token_account(), "A");
         assert_eq!(machines[1].token_account(), "B.alternate");
         let rotation = br#"{"alternate":true,"before":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=","after":"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="}"#;

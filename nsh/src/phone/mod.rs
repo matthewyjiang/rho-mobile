@@ -74,6 +74,10 @@ fn row(machine: SavedMachine, busy: Signal<bool>) -> impl IntoElement {
     if !read {
         return row;
     }
+    // Without a Swift receipt, a machine with push off may never unregister.
+    if !machine.push_on {
+        return row.child(text("Notifications off").text_color(crate::design::quiet));
+    }
     let status = signal("Register notifications");
     let task = stored(None::<Spawned<()>>);
     let press = move || {
