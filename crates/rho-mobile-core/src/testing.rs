@@ -9,8 +9,8 @@ use std::{path::PathBuf, sync::Mutex};
 use rho_ui_core::{
     fake_bridge::FakeBridge,
     fake_daemon::{
-        Answers, BotMethods, Delivered, DeviceMethods, FakeDaemon, MeshMethods, Pose, Script,
-        SessionLists, Started, LEAD_CARDS,
+        Answers, BotMethods, Delivered, DeviceMethods, FakeDaemon, MeshMethods, Pose, Recording,
+        Script, SessionLists, Started, LEAD_CARDS,
     },
     AwayReason, LinkState, Origin, SessionId, VouchSetting,
 };
@@ -64,6 +64,20 @@ impl FakeMachine {
             bot: BotMethods::Served,
             ..Script::default()
         })
+    }
+
+    /// Starts one that serves `recording`, a real daemon's sessions as
+    /// rho-ui-core's `Recording` keeps them (JSON Lines).
+    ///
+    /// # Panics
+    ///
+    /// If `recording` doesn't read, or the OS refuses a temporary
+    /// directory, a socket or a thread.
+    #[uniffi::constructor]
+    pub fn start_replaying(recording: &str) -> Self {
+        short_temp_dir();
+        let recording = Recording::parse(recording).expect("the recording reads");
+        Self::serving(FakeDaemon::replaying(&recording))
     }
 
     /// A windowed session titled History with sixty saved turns.
@@ -408,7 +422,11 @@ impl FakeMachine {
     /// Starts one whose fake daemon runs `script`.
     fn with(script: Script) -> Self {
         short_temp_dir();
-        let daemon = FakeDaemon::start(script);
+        Self::serving(FakeDaemon::start(script))
+    }
+
+    /// Puts `daemon` behind a bridge, in a home of its own.
+    fn serving(daemon: FakeDaemon) -> Self {
         let bridge = FakeBridge::set_up(&daemon, TOKEN);
         let homes = tempfile::tempdir().expect("the OS gives a temporary directory");
         let root = std::fs::canonicalize(homes.path()).expect("the directory just made");
