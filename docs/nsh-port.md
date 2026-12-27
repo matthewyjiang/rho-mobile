@@ -8,7 +8,7 @@ A brief for the lead of the port. The goal is one Rust app for iPhone and Androi
 
 - One codebase for both phones.
 - Keep Rho's colors, type and icons. Choose layout, navigation, controls and density for a phone, not to match a desktop screenshot.
-- Matt's Mac is unstable, so daily work can't depend on it. NSH draws on Linux, so screens can be built and reviewed there. The Mac is only for putting builds on his iPhone.
+- Matt's Mac is unstable, so daily work can't depend on it. NSH draws on Linux, so screens can be built and reviewed there. TestFlight gets the build onto his iPhone.
 
 ## What the spike showed
 
@@ -40,11 +40,11 @@ This needs `libgtk-4-dev`.
 
 ## Milestone 1: the transcript on Matt's iPhone
 
-Build it on this branch, and install it on the iPhone straight from Matt's Mac. TestFlight, `main` and the signing secrets stay out of it.
+Check the port on Linux. With Matt's approval, deliver the build through TestFlight from protected `main`.
 
 It includes:
 
-1. An unsigned release build for a device from Linux. No macOS CI for the port: GitHub Macs are for TestFlight and releases only.
+1. A Linux link check of the iPhone app before a Mac starts. GitHub Macs are for TestFlight and releases only.
 2. The transcript, replaying the recorded session, plus a second, long one for judging scrolling.
 3. A composer that works: typing, several lines, sending, and the keyboard opening and closing.
 4. The existing notification extension in the package, and one Keychain round trip that uses the app's current access groups.
@@ -62,11 +62,9 @@ If scrolling or the keyboard feels wrong and NSH offers no fix, stop and report 
 
 ### Getting it onto the iPhone
 
-Keep Matt's part short: one script that he runs on the Mac, with the phone paired and Developer Mode on. It should be safe to run again if the Mac dies halfway.
+After Matt approves the merge and the run, start TestFlight by hand on protected `main`. Matt installs from TestFlight, without a script or signing setup on his Mac.
 
-- Build the unsigned device app on Linux. Matt's Mac signs and installs with `xcrun devicectl`. The setup in `docs/testflight.md` leaves neither a certificate nor a profile on the Mac. Signing needs an Apple Development identity and development profiles for both the app and its extension, covering the phone.
-- Use the ID `com.matthewyjiang.rho` for Keychain access. The build replaces the SwiftUI app on Matt's phone, and TestFlight can put that back. Tell him before he installs.
-- A development build gets its pushes from Apple's sandbox, so register its token as a sandbox one.
+Use `com.matthewyjiang.rho` for Keychain continuity. Tell Matt before installing: this replaces the SwiftUI app on his phone. Register the push token for production APNs, not the sandbox.
 
 ### Replaying on a phone
 
@@ -76,13 +74,14 @@ Before connecting over `wss://` on Android, initialize `rustls-platform-verifier
 
 ### Ask Matt before
 
-- Merging to `main`. Every push there uploads to internal testers.
+- Merging to `main`, even though a merge no longer uploads anything.
+- Starting any TestFlight or macOS run.
 - Changing signing secrets, or the rules for what may sign.
 
 ## After the gate
 
 1. Move `nsh/`, with its own Cargo workspace and lockfile, into the [rho-ui](https://github.com/matthewyjiang/rho-ui) repository, so both apps share `rho-ui-core` and one source for colors and spacing. Read that repository's `CONTRIBUTING.md` first.
-2. Build phones only on phone changes. Start TestFlight by hand or from a release, never on merge to `main`. Only that path gets signing secrets. `scripts/signing.py` has Xcode sign for distribution in Apple's cloud, while `nsh package` expects a distribution certificate and App Store profiles. Either keep a thin Xcode project that shows the Rust root in `nsh_platform_ios::AppView`, or add the certificate and profiles to the secrets.
+2. Build phones only on phone changes. Start TestFlight by hand or from a release, never on merge to `main`. Only that path gets signing secrets.
 3. Before adding screens, set up a shared layer of UI components, a `DESIGN.md` and a list of the app's animations, as the `nsh` skill advises.
 4. Port the remaining screens. `apple/Rho/Sources/Screens` is the list of what exists: pairing, sessions, starting a session, the transcript, input cards, surfaces, attachments, devices and bots.
 5. Delete the SwiftUI app, the Android app and the UniFFI bindings once the new app covers them. Archive this repository.
