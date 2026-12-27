@@ -64,7 +64,7 @@ If scrolling or the keyboard feels wrong and NSH offers no fix, stop and report 
 
 Keep Matt's part short: one script that he runs on the Mac, with the phone paired and Developer Mode on. It should be safe to run again if the Mac dies halfway.
 
-- The script signs with his Apple Development certificate and a development profile that lists the phone, then installs with `xcrun devicectl`. `nsh package --target ios --sign … --profile …` writes the signed IPA. It needs a Mac with Apple silicon, so ask which he has.
+- The script signs with his Apple Development certificate and a development profile that lists the phone, then installs with `xcrun devicectl`. `nsh package --target ios --sign … --profile …` writes the signed IPA. It needs a Mac with Apple silicon, which his is.
 - If building on the Mac is what brings it down, have it only sign and install the app that CI built.
 - Judge scrolling on a release build. `nsh run --target ios --device …` also installs on a phone, but as a development host that needs the Mac running and on the same network.
 - Use the ID `com.matthewyjiang.rho`, not the one in `nsh/nsh.json`. The Keychain check needs it, and the development profiles made for `docs/testflight.md` should cover it and the extension. The build then replaces the SwiftUI app on Matt's phone, and TestFlight can put that back. Tell him before he installs.
