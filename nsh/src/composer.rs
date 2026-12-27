@@ -9,12 +9,8 @@ use crate::session::Open;
 // NSH's editor uses 300 ms for a double tap. Don't let the second tap cancel the send.
 const DOUBLE_TAP: Duration = Duration::from_millis(300);
 
-pub(crate) fn composer(
-    open: Open,
-    draft: Signal<String>,
-    list: ElementRef,
-    sessions: Owner,
-) -> impl IntoElement {
+pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl IntoElement {
+    let draft = open.draft;
     let editor = element_ref();
     let height = signal(px(24.0));
     let sent = signal(None::<time::Instant>);

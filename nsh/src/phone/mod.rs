@@ -4,7 +4,7 @@ mod apns;
 mod keychain;
 mod model;
 
-use crate::design::{BODY, ink};
+use crate::design::ink;
 use model::SavedMachine;
 use nsh_core::prelude::*;
 use objc2_foundation::NSHomeDirectory;
@@ -113,7 +113,7 @@ fn row(machine: SavedMachine, busy: Signal<bool>) -> impl IntoElement {
 
 pub(crate) const TITLE: &str = "Keychain and notifications";
 
-pub(crate) fn screen(checking: Signal<bool>) -> impl IntoElement {
+pub(crate) fn screen() -> impl IntoElement {
     let mut body = view().p_4().gap_3();
     for (name, shared) in [("Default", false), ("Shared", true)] {
         let result = keychain::round_trip(shared).map_or_else(|error| error, |_| "Passed");
@@ -125,34 +125,5 @@ pub(crate) fn screen(checking: Signal<bool>) -> impl IntoElement {
         Ok(list) if list.is_empty() => body = body.child(text("No machines").text_color(ink)),
         Ok(list) => body = body.children(list.into_iter().map(|machine| row(machine, busy))),
     }
-    view()
-        .flex_1()
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .px_4()
-                .border_b_1()
-                .border_color(move || nsh_base::theme().border)
-                .child(
-                    text(TITLE)
-                        .text_size(BODY)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(ink)
-                        .flex_1(),
-                )
-                .child(
-                    nsh_base::button()
-                        .min_w(px(48.0))
-                        .min_h(px(56.0))
-                        .justify_center()
-                        .on_press(move || checking.set(false))
-                        .child(
-                            text("Done")
-                                .text_size(BODY)
-                                .text_color(move || nsh_base::theme().primary),
-                        ),
-                ),
-        )
-        .child(scroll().flex_1().child(body))
+    scroll().flex_1().child(body)
 }
