@@ -3,6 +3,8 @@
 
 mod composer;
 mod design;
+#[cfg(target_os = "ios")]
+mod phone;
 mod session;
 mod transcript;
 
@@ -14,6 +16,8 @@ use nsh_core::prelude::*;
 /// The app's UI set (`nsh.json` `"rust"`).
 #[native_module("app-nsh/native")]
 fn native(registry: &mut Registry) {
+    #[cfg(target_os = "ios")]
+    phone::observe();
     registry.register::<App>();
     registry.assets(assets!());
 }
@@ -26,8 +30,19 @@ pub fn App() -> impl IntoElement {
     let long = session::open_recording("long-session.jsonl");
     let drafts = [signal(String::new()), signal(String::new())];
     let selected = signal(false);
+    #[cfg(target_os = "ios")]
+    let checking = signal(false);
     app_window().id("main").content(move || {
         dynamic(move || {
+            #[cfg(target_os = "ios")]
+            if checking.get() {
+                return view()
+                    .flex_1()
+                    .bg(move || theme().background)
+                    .pt_safe_area()
+                    .pb(move || safe_area().bottom)
+                    .child(phone::screen(checking));
+            }
             let is_long = selected.get();
             let open = if is_long { long } else { short };
             let list = element_ref();
@@ -36,7 +51,13 @@ pub fn App() -> impl IntoElement {
                 .bg(move || nsh_base::theme().background)
                 .pt_safe_area()
                 .pb_keyboard()
-                .child(header(open, [short, long], selected))
+                .child(header(
+                    open,
+                    [short, long],
+                    selected,
+                    #[cfg(target_os = "ios")]
+                    checking,
+                ))
                 .child(transcript::transcript(open.timeline, list))
                 .child(composer::composer(
                     open,
@@ -52,6 +73,7 @@ fn header(
     open: session::Open,
     recordings: [session::Open; 2],
     selected: Signal<bool>,
+    #[cfg(target_os = "ios")] checking: Signal<bool>,
 ) -> impl IntoElement {
     let showing = signal(false);
     let model = move || {
@@ -67,6 +89,33 @@ fn header(
             .join(" · ")
         })
     };
+    let rows = view().children(recordings.into_iter().map(move |target| {
+        let current = target.recording == open.recording;
+        button()
+            .min_h(px(56.0))
+            .justify_center()
+            .selected(current)
+            .on_press(move || {
+                showing.set(false);
+                selected.set(target.recording == recordings[1].recording);
+            })
+            .child(
+                text(target.title)
+                    .text_size(BODY)
+                    .text_color(move || if current { theme().primary } else { ink() }),
+            )
+    }));
+    #[cfg(target_os = "ios")]
+    let rows = rows.child(
+        button()
+            .min_h(px(56.0))
+            .justify_center()
+            .on_press(move || {
+                showing.set(false);
+                checking.set(true);
+            })
+            .child(text(phone::TITLE).text_size(BODY).text_color(ink)),
+    );
     view()
         .bg(design::chrome)
         .border_b_1()
@@ -106,26 +155,7 @@ fn header(
                 )
                 .child(icon(Icon::Open, 20.0, ink)),
         )
-        .child(panel(
-            showing,
-            "Sessions",
-            view().children(recordings.into_iter().map(move |target| {
-                let current = target.recording == open.recording;
-                button()
-                    .min_h(px(56.0))
-                    .justify_center()
-                    .selected(current)
-                    .on_press(move || {
-                        showing.set(false);
-                        selected.set(target.recording == recordings[1].recording);
-                    })
-                    .child(
-                        text(target.title)
-                            .text_size(BODY)
-                            .text_color(move || if current { theme().primary } else { ink() }),
-                    )
-            })),
-        ))
+        .child(panel(showing, "Sessions", rows))
 }
 
 fn panel(
