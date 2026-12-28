@@ -84,8 +84,12 @@ impl Open {
         self.client.get().answer(&m, &id, input, reply).await
     }
     pub(crate) fn refresh_settings(self) {
-        self.target
-            .with(|(m, id)| self.settings.set(self.client.get().session_settings(m, id)));
+        let next = self
+            .target
+            .with(|(m, id)| self.client.get().session_settings(m, id));
+        if self.settings.with(|shown| *shown != next) {
+            self.settings.set(next);
+        }
     }
     pub(crate) fn choose(
         self,

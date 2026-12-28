@@ -141,13 +141,22 @@ fn application(saved: machines::Listing) -> impl IntoElement {
                     .flex_1()
                     .bg(move || theme().background)
                     .pt_safe_area();
+                let leaving = signal(false);
+                let waiting = move || {
+                    live.open.get().is_some_and(|open| {
+                        open.settings
+                            .with(|s| s.as_ref().is_some_and(|s| s.waiting))
+                    })
+                };
+                let leave = move || if waiting() { leaving.set(true) } else { back() };
                 let body = match page.get_untracked().unwrap() {
                     Page::Session(title, open) => {
                         let list = element_ref();
                         let queued =
                             move || open.timeline.with(|t| t.as_ref()?.composing.queued.clone());
                         body.pb_keyboard()
-                            .child(header(title.get(), back))
+                            .child(header(title.get(), leave))
+                            .child(settings::leave_question(leaving, back))
                             .child(transcript::transcript(open, list))
                             .child(cards::cards(open))
                             .child(when(
@@ -186,6 +195,12 @@ fn application(saved: machines::Listing) -> impl IntoElement {
                 };
                 nav_page()
                     .header_visible(false)
+                    .pop_on_back(move || !waiting())
+                    .on_back_press(move || {
+                        if waiting() {
+                            leaving.set(true);
+                        }
+                    })
                     .on_dismiss(back)
                     .child(body)
             },

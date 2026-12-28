@@ -1945,6 +1945,7 @@ struct LinkState {
     listed: Arc<Listed>,
     /// The connection `listed` was last asked on, once it was.
     listed_on: Option<u64>,
+    models_ready: Option<u64>,
     /// A subscription ended without a recovery action. Its absence is not
     /// permission for a loose write. Only a new replay can lift the block.
     detached: HashSet<String>,
@@ -1973,6 +1974,7 @@ impl LinkState {
             next_follow: 0,
             listed: Arc::default(),
             listed_on: None,
+            models_ready: None,
             detached: HashSet::new(),
             suspending: false,
             suspend_close_sent: false,
@@ -2449,6 +2451,7 @@ impl MachineLink {
         change: impl FnOnce(&mut Open),
     ) {
         let generation = state.generation;
+        let daemon = state.daemon.clone();
         let Some((events, open)) = state.session(session) else {
             return;
         };
@@ -2457,7 +2460,7 @@ impl MachineLink {
             open.resume.is_some() && open.attached_on == Some(generation) && open.caught_up();
         note_changes(events, &self.id, session, open);
         let changed = open.caught_up() && open.live_changed();
-        if let Some(write) = open.release_switch() {
+        if let (Some(daemon), Some(write)) = (daemon, open.release_switch()) {
             self.configure(
                 inner,
                 session,
@@ -2465,8 +2468,10 @@ impl MachineLink {
                     generation,
                     serial: open.serial,
                 },
+                daemon,
                 write,
             );
+            open.notify_settings(events, &self.id, session);
         }
         let handed_off =
             open.transcript.handed_off() || (fresh && open.session.engine().external().is_some());
@@ -3025,13 +3030,16 @@ impl MachineLink {
         };
         let link = Arc::clone(self);
         inner.spawn(async move {
-            let Ok(read) = Listed::read(&daemon).await else {
-                return;
-            };
+            let read = Listed::read(&daemon).await;
             let mut state = link.state();
             if state.generation != generation {
                 return;
             }
+            let Ok(read) = read else {
+                state.listed_on = None;
+                return;
+            };
+            state.models_ready = Some(generation);
             let LinkState {
                 events,
                 sessions,

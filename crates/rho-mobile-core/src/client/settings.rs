@@ -78,15 +78,20 @@ pub enum Setting {
 #[derive(Default)]
 pub(super) struct Settings {
     observed: Option<SessionOptions>,
-    mode: Option<PermissionMode>,
-    reasoning: Option<ReasoningLevel>,
+    next: u64,
+    mode: Option<(u64, PermissionMode)>,
+    reasoning: Option<(u64, ReasoningLevel)>,
     switching: Option<ModelPick>,
     held: Option<(ModelRef, ModelChange)>,
     error: Option<String>,
 }
 
 impl Open {
-    fn settings(&self, mode: Option<&Choices<PermissionMode>>) -> Option<SessionSettings> {
+    fn settings(
+        &self,
+        mode: Option<&Choices<PermissionMode>>,
+        runtimes: &[crate::RuntimeChoice],
+    ) -> Option<SessionSettings> {
         let engine = self.session.engine();
         let options = self.session.options()?;
         let pending = &self.settings;
@@ -96,9 +101,7 @@ impl Open {
         let choices = options.model();
         let models: Vec<_> = match engine.external() {
             None => choices.available().iter().map(pick).collect(),
-            Some(runtime) => self
-                .listed
-                .runtimes
+            Some(runtime) => runtimes
                 .iter()
                 .find(|r| r.runtime == runtime)
                 .map_or_else(Vec::new, |r| r.models.clone()),
@@ -116,7 +119,7 @@ impl Open {
                     .map_or_else(|| current.model().to_owned(), |c| c.label().to_owned()),
             });
         Some(SessionSettings {
-            mode: mode.map(|m| pending.mode.unwrap_or(m.current())),
+            mode: mode.map(|m| pending.mode.map_or(m.current(), |(_, mode)| mode)),
             modes: PermissionMode::ALL
                 .into_iter()
                 .filter(|m| {
@@ -124,7 +127,7 @@ impl Open {
                         && mode.is_some_and(|c| c.available().contains(m))
                 })
                 .collect(),
-            reasoning: reasoning.map(|r| pending.reasoning.unwrap_or(r.current())),
+            reasoning: reasoning.map(|r| pending.reasoning.map_or(r.current(), |(_, level)| level)),
             levels: reasoning.map_or_else(Vec::new, |r| r.available().to_vec()),
             model,
             models: if engine.unavailable(Capability::SwitchModel).is_none() {
@@ -186,7 +189,7 @@ fn unavailable() -> ClientError {
 impl Client {
     /// Read after a replay or a composing change. A session observed, not written, has none.
     pub fn session_settings(&self, machine: &str, session: &str) -> Option<SessionSettings> {
-        self.with_settings(machine, session, |_, _, _, _, settings| Ok(settings))
+        self.with_settings(machine, session, |_, _, _, _, _, settings| Ok(settings))
             .ok()
     }
 
@@ -201,69 +204,70 @@ impl Client {
         session: &str,
         setting: Setting,
     ) -> Result<Option<ModelPick>, ClientError> {
-        self.with_settings(machine, session, |link, events, open, generation, shown| {
-            let pending = &mut open.settings;
-            let write = match setting {
-                Setting::Mode(mode) if shown.modes.contains(&mode) => {
-                    if pending.mode.replace(mode).is_none() {
-                        Some(Write::Mode(mode))
-                    } else {
-                        None
+        self.with_settings(
+            machine,
+            session,
+            |link, events, open, generation, daemon, shown| {
+                let pending = &mut open.settings;
+                pending.next += 1;
+                let request = pending.next;
+                let write = match setting {
+                    Setting::Mode(mode) if shown.modes.contains(&mode) => {
+                        pending.mode = Some((request, mode));
+                        Some(Write::Mode(request, mode))
                     }
-                }
-                Setting::Reasoning(level) if shown.levels.contains(&level) => {
-                    if pending.reasoning.replace(level).is_none() {
-                        Some(Write::Reasoning(level))
-                    } else {
-                        None
+                    Setting::Reasoning(level) if shown.levels.contains(&level) => {
+                        pending.reasoning = Some((request, level));
+                        Some(Write::Reasoning(request, level))
                     }
-                }
-                Setting::Model { to, confirmed_from }
-                    if shown.models.contains(&to)
-                        && shown.switching.is_none()
-                        && shown.model != to =>
-                {
-                    let target = ModelRef::new(&to.provider, &to.model);
-                    let change = match open.session.switch_to(target) {
-                        Switch::Ask(ask) if confirmed_from.as_ref() == Some(&shown.model) => {
-                            ask.confirm()
+                    Setting::Model { to, confirmed_from }
+                        if shown.models.contains(&to)
+                            && shown.switching.is_none()
+                            && shown.model != to =>
+                    {
+                        let target = ModelRef::new(&to.provider, &to.model);
+                        let change = match open.session.switch_to(target) {
+                            Switch::Ask(ask) if confirmed_from.as_ref() == Some(&shown.model) => {
+                                ask.confirm()
+                            }
+                            Switch::Ask(_) => return Ok(Some(shown.model)),
+                            Switch::Go(change) => change,
+                        };
+                        pending.switching = Some(to);
+                        if open.session.state().is_busy() {
+                            pending.held = Some((
+                                ModelRef::new(shown.model.provider, shown.model.model),
+                                change,
+                            ));
+                            None
+                        } else {
+                            Some(Write::Model(change))
                         }
-                        Switch::Ask(_) => return Ok(Some(shown.model)),
-                        Switch::Go(change) => change,
-                    };
-                    pending.switching = Some(to);
-                    if open.session.state().is_busy() {
-                        pending.held = Some((
-                            ModelRef::new(shown.model.provider, shown.model.model),
-                            change,
-                        ));
-                        None
-                    } else {
-                        Some(Write::Model(change))
                     }
+                    Setting::CancelSwitch if shown.waiting => {
+                        pending.held = None;
+                        pending.switching = None;
+                        None
+                    }
+                    _ => return Err(unavailable()),
+                };
+                pending.error = None;
+                open.notify_settings(events, machine, session);
+                if let Some(write) = write {
+                    link.configure(
+                        &self.inner,
+                        session,
+                        Attachment {
+                            generation,
+                            serial: open.serial,
+                        },
+                        daemon,
+                        write,
+                    );
                 }
-                Setting::CancelSwitch if shown.waiting => {
-                    pending.held = None;
-                    pending.switching = None;
-                    None
-                }
-                _ => return Err(unavailable()),
-            };
-            pending.error = None;
-            open.notify_settings(events, machine, session);
-            if let Some(write) = write {
-                link.configure(
-                    &self.inner,
-                    session,
-                    Attachment {
-                        generation,
-                        serial: open.serial,
-                    },
-                    write,
-                );
-            }
-            Ok(None)
-        })
+                Ok(None)
+            },
+        )
     }
 }
 
@@ -277,22 +281,25 @@ impl Client {
             &Events,
             &mut Open,
             u64,
+            rho_ui_core::Daemon,
             SessionSettings,
         ) -> Result<T, ClientError>,
     ) -> Result<T, ClientError> {
         let link = self.inner.machine(machine)?;
         let machines = lock(&self.inner.machines);
-        let channel = machines.bots.seat(machine, session) == Some(false)
-            || machines.sessions.in_channel(machine, session);
+        let may_set_mode = machines.bots.permits_mode(machine, session)
+            && machines
+                .entries
+                .get(machine)
+                .is_some_and(|e| e.list_state == Some(super::ListState::Current))
+            && !machines.sessions.in_channel(machine, session);
         let mut state = link.state();
-        if state.gone
-            || state.daemon.is_none()
-            || state.suspend_close_sent
-            || state.detached.contains(session)
-        {
+        if state.gone || state.suspend_close_sent || state.detached.contains(session) {
             return Err(unavailable());
         }
+        let daemon = state.daemon.clone().ok_or_else(unavailable)?;
         let generation = state.generation;
+        let listed = (state.models_ready == Some(generation)).then(|| Arc::clone(&state.listed));
         let (events, open) = state.followed(session)?;
         if open.writer != Writer::Person
             || open.attached_on != Some(generation)
@@ -305,15 +312,17 @@ impl Client {
             .session
             .options()
             .and_then(SessionOptions::permission_mode)
-            .filter(|_| !channel);
-        let settings = open.settings(mode).ok_or_else(unavailable)?;
-        f(&link, events, open, generation, settings)
+            .filter(|_| may_set_mode);
+        let settings = open
+            .settings(mode, listed.as_ref().map_or(&[], |l| l.runtimes.as_slice()))
+            .ok_or_else(unavailable)?;
+        f(&link, events, open, generation, daemon, settings)
     }
 }
 
 pub(super) enum Write {
-    Mode(PermissionMode),
-    Reasoning(ReasoningLevel),
+    Mode(u64, PermissionMode),
+    Reasoning(u64, ReasoningLevel),
     Model(ModelChange),
 }
 
@@ -325,72 +334,51 @@ impl MachineLink {
         inner: &Inner,
         session: &str,
         attachment: Attachment,
-        mut write: Write,
+        daemon: rho_ui_core::Daemon,
+        write: Write,
     ) {
         let link = Arc::clone(self);
         let session = session.to_owned();
         inner.spawn(async move {
             let id = SessionId::from(session.as_str());
-            loop {
-                let daemon = {
-                    let state = link.state();
-                    if !state.current(&session, attachment) {
-                        return;
-                    }
-                    let Some(daemon) = state.daemon.clone() else {
-                        return;
-                    };
+            let result = match &write {
+                Write::Mode(_, m) => {
                     daemon
-                };
-                let result = match &write {
-                    Write::Mode(m) => {
-                        daemon
-                            .set_option(&id, OptionChange::PermissionMode(*m))
-                            .await
-                    }
-                    Write::Reasoning(r) => {
-                        daemon.set_option(&id, OptionChange::Reasoning(*r)).await
-                    }
-                    Write::Model(m) => daemon.switch_model(&id, m.clone()).await,
-                };
-                let mut state = link.state();
-                if !state.current(&session, attachment) {
-                    return;
+                        .set_option(&id, OptionChange::PermissionMode(*m))
+                        .await
                 }
-                let Some((events, open)) = state.session(&session) else {
-                    return;
-                };
-                let pending = &mut open.settings;
-                // A later tap on the same field supersedes this one. Other fields
-                // travel independently, including during a turn.
-                let why = match write {
-                    Write::Mode(sent) => {
-                        if let Some(m) = pending.mode.filter(|m| *m != sent) {
-                            write = Write::Mode(m);
-                            continue;
-                        }
-                        pending.mode = None;
-                        "Couldn't change mode"
-                    }
-                    Write::Reasoning(sent) => {
-                        if let Some(r) = pending.reasoning.filter(|r| *r != sent) {
-                            write = Write::Reasoning(r);
-                            continue;
-                        }
-                        pending.reasoning = None;
-                        "Couldn't change reasoning"
-                    }
-                    Write::Model(_) => {
-                        pending.switching = None;
-                        "Couldn't switch model"
-                    }
-                };
-                if result.is_err() {
-                    pending.error = Some(why.into());
-                }
-                open.notify_settings(events, &link.id, &session);
+                Write::Reasoning(_, r) => daemon.set_option(&id, OptionChange::Reasoning(*r)).await,
+                Write::Model(m) => daemon.switch_model(&id, m.clone()).await,
+            };
+            let mut state = link.state();
+            if !state.current(&session, attachment) {
                 return;
             }
+            let Some((events, open)) = state.session(&session) else {
+                return;
+            };
+            let pending = &mut open.settings;
+            // In particular, a later permission change must go out before the
+            // turn ends, not wait for the answer to a superseded Bypass.
+            let why = match write {
+                Write::Mode(n, _) if pending.mode.is_some_and(|(id, _)| id == n) => {
+                    pending.mode = None;
+                    "Couldn't change mode"
+                }
+                Write::Reasoning(n, _) if pending.reasoning.is_some_and(|(id, _)| id == n) => {
+                    pending.reasoning = None;
+                    "Couldn't change reasoning"
+                }
+                Write::Model(_) => {
+                    pending.switching = None;
+                    "Couldn't switch model"
+                }
+                _ => return,
+            };
+            if result.is_err() {
+                pending.error = Some(why.into());
+            }
+            open.notify_settings(events, &link.id, &session);
         });
     }
 }

@@ -99,8 +99,11 @@ pub(crate) fn picker(
                     .flex_row()
                     .items_center()
                     .flex_shrink_1();
-                if let Some(s) = choices.get() {
-                    if let Some(mode) = s.mode {
+                if let Some((mode, model, level)) = choices.with(|s| {
+                    s.as_ref()
+                        .map(|s| (s.mode, s.model.label.clone(), s.reasoning))
+                }) {
+                    if let Some(mode) = mode {
                         row = row.child(
                             text(format!("{} · ", mode.label()))
                                 .text_size(SMALL)
@@ -109,13 +112,13 @@ pub(crate) fn picker(
                         );
                     }
                     row = row.child(
-                        text(s.model.label)
+                        text(model)
                             .text_size(SMALL)
                             .text_color(quiet)
                             .flex_shrink_1()
                             .number_of_lines(1),
                     );
-                    if let Some(level) = s.reasoning {
+                    if let Some(level) = level {
                         row = row.child(
                             text(format!(" · {}", level.label()))
                                 .text_size(SMALL)
@@ -150,6 +153,40 @@ pub(crate) fn picker(
                     restore.set(false);
                 })
                 .child(when(showing, move || panel(choices, showing, choose))),
+        )
+}
+
+pub(crate) fn leave_question(
+    showing: Signal<bool>,
+    leave: impl Fn() + Copy + 'static,
+) -> impl IntoElement {
+    sheet()
+        .open(move || Some(showing.get()))
+        .close_on_swipe(true)
+        .accessibility_label("Cancel the waiting model switch?")
+        .backdrop_style(|s| s.bg(theme().foreground.opacity(0.32)))
+        .on_open_change(move |e: &SheetEvent| {
+            if let SheetEvent::OpenChange(next, _) = e {
+                showing.set(*next)
+            }
+        })
+        .child(
+            view()
+                .rounded_t(px(20.))
+                .px_4()
+                .pt(GROUP)
+                .pb_safe_area()
+                .bg(|| theme().background)
+                .child(
+                    text("Cancel the waiting model switch?")
+                        .text_size(BODY)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(ink),
+                )
+                .child(choice("Cancel switch and leave".into(), false, true, leave))
+                .child(choice("Stay".into(), false, true, move || {
+                    showing.set(false)
+                })),
         )
 }
 

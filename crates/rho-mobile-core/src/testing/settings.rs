@@ -25,6 +25,9 @@ async fn open(fake: &FakeMachine, id: &str) -> Client {
         }
     ) {}
     attach(&client, id).await;
+    if id == "old" {
+        until(&client, |s| s.mode.is_some()).await;
+    }
     client
 }
 async fn attach(client: &Client, id: &str) {
@@ -160,21 +163,35 @@ fn channel_sessions_have_model_controls_but_no_permission_control() {
         let fake = FakeMachine::two_bots();
         fake.save_session("garden", "Garden");
         let client = open(&fake, "garden").await;
-        loop {
-            let choices = client.session_settings("desk", "garden").expect("settings");
-            if choices.mode.is_none() {
-                assert!(choices.modes.is_empty(), "no permission modes");
-                assert!(!choices.models.is_empty(), "models offered");
-                assert!(!choices.levels.is_empty(), "reasoning offered");
-                break;
-            }
-            client.next_event().await;
-        }
+        let choices = client.session_settings("desk", "garden").expect("settings");
+        assert_eq!(choices.mode, None);
+        assert!(choices.modes.is_empty(), "no permission modes");
+        assert!(!choices.models.is_empty(), "models offered");
+        assert!(!choices.levels.is_empty(), "reasoning offered");
         assert!(
             client
                 .change_setting("desk", "garden", Setting::Mode(PermissionMode::Plan))
                 .is_err(),
             "the core rejects it too"
         );
+    });
+}
+
+#[test]
+fn a_second_mode_reaches_the_daemon_before_the_first_answer() {
+    run(async {
+        let fake = FakeMachine::start();
+        let client = open(&fake, "old").await;
+        fake.daemon.hold(Answers::Configures);
+        for mode in [PermissionMode::Plan, PermissionMode::Supervised] {
+            client
+                .change_setting("desk", "old", Setting::Mode(mode))
+                .expect("mode offered");
+        }
+        assert_eq!(read(&client).mode, Some(PermissionMode::Supervised));
+        while fake.daemon.waiting(Answers::Configures) < 2 {
+            smol::future::yield_now().await;
+        }
+        fake.daemon.release(Answers::Configures);
     });
 }
