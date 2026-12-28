@@ -873,9 +873,6 @@ impl Client {
             },
         };
         let turn = shown.key.as_ref().map(|key| &key.0);
-        if turn.is_none() && daemon.info().keeps_queue() {
-            return Ok(());
-        }
         daemon.cancel(&SessionId::from(session), turn).await?;
         Ok(())
     }

@@ -150,7 +150,15 @@ fn application(saved: machines::Listing) -> impl IntoElement {
                             .child(cards::cards(open))
                             .child(when(
                                 move || queued().is_some(),
-                                move || text(move || queued().unwrap_or_default()).px_4(),
+                                move || {
+                                    text(move || {
+                                        queued().unwrap_or_default().replace(['\r', '\n'], " ")
+                                    })
+                                    .px_4()
+                                    .text_size(SMALL)
+                                    .text_color(quiet)
+                                    .truncate()
+                                },
                             ))
                             .child(when(
                                 move || !open.error.get().is_empty(),
