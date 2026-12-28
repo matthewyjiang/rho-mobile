@@ -24,16 +24,17 @@ pub(crate) fn load() -> Vec<(SavedMachine, Token)> {
 #[cfg(target_os = "ios")]
 pub(crate) fn load() -> Vec<(SavedMachine, Token)> {
     use crate::phone;
-    phone::machines()
+    use phone::keep::Keychain;
+    phone::keep::read(&phone::machines_path())
         .unwrap_or_default()
         .into_iter()
         .map(|machine| {
-            let token = match phone::keychain::token(&machine) {
-                Ok(value) => {
+            let token = match phone::keychain::Device.token(&machine.token_account()) {
+                Ok(Some(value)) => {
                     let _ = phone::keep::recover(&phone::keychain::Device, &machine);
                     Token::Kept(value)
                 }
-                Err("Token missing") => Token::Refused(BridgeRefusal::NoToken),
+                Ok(None) => Token::Refused(BridgeRefusal::NoToken),
                 Err(_) => Token::Refused(BridgeRefusal::Keychain(
                     rho_mobile_core::KeychainError::Locked,
                 )),
@@ -51,8 +52,13 @@ pub(crate) fn load() -> Vec<(SavedMachine, Token)> {
 }
 
 #[cfg(target_os = "ios")]
-pub(crate) fn check_readable() -> Result<(), crate::phone::keep::KeepError> {
-    crate::phone::keep::check_readable(&crate::phone::machines_path())
+pub(crate) fn prepare(needs_id: bool) -> Result<String, crate::phone::keep::KeepError> {
+    use crate::phone;
+    phone::keep::prepare(
+        &phone::machines_path(),
+        needs_id,
+        phone::exclude_from_backup,
+    )
 }
 
 #[cfg(target_os = "ios")]
@@ -65,5 +71,22 @@ pub(crate) fn keep(
         id: machine.id,
         address: machine.address,
         label: machine.label,
+    })
+}
+
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn prepare(_: bool) -> Result<String, ()> {
+    #[cfg(test)]
+    return Ok("phone".into());
+    #[cfg(not(test))]
+    Err(())
+}
+
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn keep(paired: &rho_mobile_core::PairedMachine) -> Result<SavedMachine, ()> {
+    Ok(SavedMachine {
+        id: paired.address.clone(),
+        address: paired.address.clone(),
+        label: paired.name.clone(),
     })
 }

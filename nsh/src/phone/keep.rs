@@ -2,8 +2,8 @@ use std::{fs, io::ErrorKind, path::Path};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rho_mobile_core::PairedMachine;
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+use serde_json::json;
+use uuid::Uuid;
 
 use super::SavedMachine;
 
@@ -19,46 +19,52 @@ pub(crate) trait Keychain {
     fn replace(&self, id: &str, data: &[u8]) -> Result<()>;
 }
 
-fn read(path: &Path) -> Result<Vec<Value>> {
+pub(crate) fn read(path: &Path) -> Result<Vec<SavedMachine>> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
         Err(_) => return Err(KeepError),
     };
-    // Keep the original objects: Swift can add fields we don't write.
-    let rows: Vec<Value> = serde_json::from_slice(&bytes).map_err(|_| KeepError)?;
-    for row in &rows {
-        let _: SavedMachine = serde_json::from_value(row.clone()).map_err(|_| KeepError)?;
-        if row
-            .get("daemonId")
-            .is_some_and(|v| !v.is_null() && !v.is_string())
-        {
-            return Err(KeepError);
-        }
-        if let Some(record) = row.get("pushRecord").filter(|v| !v.is_null()) {
-            if !matches!(
-                record["receipt"].as_str(),
-                Some("idle" | "attempted" | "registered")
-            ) {
-                return Err(KeepError);
-            }
-            if let Some(data) = record["fingerprint"].as_str() {
-                STANDARD.decode(data).map_err(|_| KeepError)?;
-            }
-        }
+    let rows: Vec<SavedMachine> = serde_json::from_slice(&bytes).map_err(|_| KeepError)?;
+    if !rows.iter().all(SavedMachine::readable) {
+        return Err(KeepError);
     }
     Ok(rows)
 }
 
-pub(crate) fn check_readable(path: &Path) -> Result<()> {
-    read(path).map(drop)
+fn uuid() -> String {
+    Uuid::new_v4().to_string().to_ascii_uppercase()
 }
 
-fn write(path: &Path, rows: &[Value]) -> Result<()> {
+pub(crate) fn prepare(
+    path: &Path,
+    needs_id: bool,
+    exclude: impl FnOnce(&Path) -> Result<()>,
+) -> Result<String> {
+    read(path)?;
+    if !needs_id {
+        return Ok(String::new());
+    }
+    let dir = path.with_file_name("Pairing");
+    fs::create_dir_all(&dir).map_err(|_| KeepError)?;
+    exclude(&dir)?;
+    let file = dir.join("client-id");
+    match fs::read_to_string(&file) {
+        Ok(id) => Ok(id),
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            let id = uuid();
+            write(&file, id.as_bytes())?;
+            Ok(id)
+        }
+        Err(_) => Err(KeepError),
+    }
+}
+
+fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path.parent().ok_or(KeepError)?;
     fs::create_dir_all(dir).map_err(|_| KeepError)?;
     let tmp = path.with_extension("new");
-    fs::write(&tmp, serde_json::to_vec(rows).map_err(|_| KeepError)?).map_err(|_| KeepError)?;
+    fs::write(&tmp, bytes).map_err(|_| KeepError)?;
     fs::rename(tmp, path).map_err(|_| KeepError)
 }
 
@@ -79,44 +85,42 @@ pub(crate) fn keep(
     paired: &PairedMachine,
 ) -> Result<SavedMachine> {
     let mut rows = read(path)?;
-    let index = rows.iter().position(|row| row["address"] == paired.address);
-    let previous: Option<SavedMachine> = index
-        .map(|i| serde_json::from_value(rows[i].clone()))
-        .transpose()
-        .map_err(|_| KeepError)?;
-    let (i, push, same) = if let (Some(i), Some(old)) = (index, &previous) {
-        let push = recover(keys, old)?;
-        let same = keys.token(&old.token_account())?.as_ref() == Some(&paired.token);
-        (i, push, same)
+    let index = rows.iter().position(|row| row.address == paired.address);
+    let i = index.unwrap_or_else(|| {
+        rows.push(SavedMachine {
+            id: uuid(),
+            address: paired.address.clone(),
+            ..Default::default()
+        });
+        rows.len() - 1
+    });
+    let machine = &mut rows[i];
+    let previous = index.map(|_| machine.token_account());
+    let alternate = machine.alternate_token;
+    let push = if previous.is_some() {
+        recover(keys, machine)?
     } else {
-        let mut bytes = [0; 16];
-        getrandom::fill(&mut bytes).map_err(|_| KeepError)?;
-        let id = u128::from_be_bytes(bytes);
-        rows.push(json!({"id":format!("{id:032X}"),"address":paired.address}));
-        (rows.len() - 1, None, false)
+        None
     };
-    let row = &mut rows[i];
-    row["label"] = json!(paired.name);
-    row["pushOn"] = json!(push.is_some() && row["pushOn"] == true);
-    let alternate = row["alternateToken"] == true;
-    row["alternateToken"] = json!(alternate ^ (previous.is_some() && !same));
-    let fingerprint = STANDARD.encode(Sha256::digest(&paired.token));
-    if !same || row["pushRecord"]["fingerprint"] != fingerprint {
-        if row["pushRecord"].is_null() {
-            row["pushRecord"] = json!({});
-        }
-        let record = &mut row["pushRecord"];
-        record["fingerprint"] = json!(fingerprint);
-        record["redeemed"] = json!(paired.redeemed);
-        record["receipt"] = json!("idle");
+    let same = if let Some(account) = &previous {
+        keys.token(account)?.as_ref() == Some(&paired.token)
+    } else {
+        false
+    };
+    machine.label.clone_from(&paired.name);
+    machine.push_on &= push.is_some();
+    if previous.is_some() && !same {
+        machine.alternate_token = !alternate;
     }
-    let machine: SavedMachine = serde_json::from_value(row.clone()).map_err(|_| KeepError)?;
+    machine.record(&paired.token, paired.redeemed, same);
+    let account = machine.token_account();
+    let bytes = serde_json::to_vec(&rows).map_err(|_| KeepError)?;
+    let machine = rows.swap_remove(i);
     if same {
-        write(path, &rows)?;
+        write(path, &bytes)?;
         return Ok(machine);
     }
     // The file selects both the token slot and the half of Swift's Rotation.
-    let account = machine.token_account();
     keys.save(&account, &paired.token)?;
     let commit = || {
         let after = if let Some(before) = push {
@@ -128,7 +132,7 @@ pub(crate) fn keep(
         } else {
             None
         };
-        let result = write(path, &rows);
+        let result = write(path, &bytes);
         if let Some(key) = if result.is_ok() { after } else { push } {
             let _ = keys.replace(&machine.id, &key);
         }
@@ -139,7 +143,7 @@ pub(crate) fn keep(
         return Err(e);
     }
     if let Some(old) = previous {
-        keys.delete(&old.token_account());
+        keys.delete(&old);
     }
     Ok(machine)
 }
@@ -205,7 +209,7 @@ mod tests {
         assert_ne!(key, [1; 32]);
         keep(&path, &keys, &pairing()).unwrap();
         assert_eq!(*keys.push.borrow(), key);
-        let rows = read(&path).unwrap();
+        let rows: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(
             rows[0],
             json!({"id":"A","address":"a","label":"studio","daemonId":"d","pushOn":true,"extra":1,"alternateToken":true,"pushRecord":{"fingerprint":"ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=","receipt":"idle","redeemed":true}})
@@ -214,11 +218,30 @@ mod tests {
     }
 
     #[test]
+    fn new_machine_keeps_the_installation_identity_and_no_token_in_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("machines.json");
+        let client = prepare(&path, true, |_| Ok(())).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("Pairing/client-id")).unwrap(),
+            client
+        );
+        let keys = Keys::default();
+        let machine = keep(&path, &keys, &pairing()).unwrap();
+        assert_eq!(machine.token_account(), machine.id);
+        assert_eq!(keys.token(&machine.id).unwrap().as_deref(), Some("abc"));
+        assert_eq!(prepare(&path, true, |_| Ok(())).unwrap(), client);
+        let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(file[0].get("token").is_none());
+        assert_eq!(file[0]["pushOn"], false);
+    }
+
+    #[test]
     fn unreadable_file_blocks_redemption_and_save() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("machines.json");
         fs::write(&path, "[{}").unwrap();
-        assert!(check_readable(&path).is_err());
+        assert!(prepare(&path, true, |_| Ok(())).is_err());
         let keys = Keys::default();
         assert!(keep(&path, &keys, &pairing()).is_err());
         assert!(keys.tokens.borrow().is_empty());

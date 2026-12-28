@@ -6,6 +6,7 @@ mod design;
 
 mod live;
 mod machines;
+mod pair;
 #[cfg(target_os = "ios")]
 mod phone;
 mod rows;
@@ -21,8 +22,6 @@ use nsh_core::prelude::*;
 /// The app's UI set (`nsh.json` `"rust"`).
 #[native_module("app-nsh/native")]
 fn native(registry: &mut Registry) {
-    #[cfg(target_os = "ios")]
-    phone::observe();
     registry.register::<App>();
     registry.assets(assets!());
 }
@@ -48,6 +47,9 @@ fn application(saved: Vec<(machines::SavedMachine, machines::Token)>) -> impl In
     let owner = Owner::current();
     let sessions = stored(HashMap::new());
     let page = signal(None);
+    let pair = pair::Pair::new();
+    let query = signal(String::new());
+    let filter = signal(None::<search::Filter>);
     let closing = stored(None::<Spawned<()>>);
     let opening = signal(false);
     let open = move |row: rho_mobile_core::ListRow| {
@@ -111,7 +113,7 @@ fn application(saved: Vec<(machines::SavedMachine, machines::Token)>) -> impl In
             .child(
                 nav_page()
                     .header_visible(false)
-                    .child(home(open, settings, later, notice)),
+                    .child(home(open, settings, later, notice, pair, query, filter)),
             )
             .child(when(
                 move || page.get().is_some(),
@@ -140,13 +142,11 @@ fn application(saved: Vec<(machines::SavedMachine, machines::Token)>) -> impl In
                                     move || composer::composer(open, list, owner),
                                 ))
                         }
-                        #[cfg(target_os = "ios")]
                         Page::Settings => body
+                            .bg(design::chrome)
                             .pb(move || safe_area().bottom)
-                            .child(header(phone::TITLE.into(), back, None))
-                            .child(phone::screen()),
-                        #[cfg(not(target_os = "ios"))]
-                        Page::Settings => body.child(header("Settings".into(), back, None)),
+                            .child(header("Settings".into(), back, None))
+                            .child(pair.settings(live)),
                     };
                     nav_page()
                         .header_visible(false)
@@ -154,6 +154,11 @@ fn application(saved: Vec<(machines::SavedMachine, machines::Token)>) -> impl In
                         .child(body)
                 },
             ))
+            .child(pair.page(live, move || {
+                query.set(String::new());
+                filter.set(None);
+                back();
+            }))
     })
 }
 
@@ -162,13 +167,13 @@ fn home(
     settings: impl Fn() + Copy + 'static,
     later: impl Fn() + Copy + 'static,
     notice: Signal<bool>,
+    pair: pair::Pair,
+    query: Signal<String>,
+    filter: Signal<Option<search::Filter>>,
 ) -> impl IntoElement {
-    let query = signal(String::new());
-
     let controls_height = signal(Points::ZERO);
     let scrolled = signal(false);
     let live = use_context::<live::Live>().unwrap();
-    let filter = signal(None::<search::Filter>);
     effect(move || live.client.get().search(&query.get()));
     effect(move || {
         live.client.get().filter(match filter.get() {
@@ -219,15 +224,7 @@ fn home(
         .child(
             when(
                 move || live.machines().with(Vec::is_empty),
-                move || {
-                    view().flex_1().items_center().justify_center().child(
-                        button()
-                            .accessibility_label("Pair a machine")
-                            .min_h(px(48.))
-                            .on_press(settings)
-                            .child(text("Pair a machine").text_color(|| theme().primary)),
-                    )
-                },
+                move || pair.empty(),
             )
             .otherwise(move || {
                 view()
