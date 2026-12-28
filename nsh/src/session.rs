@@ -16,6 +16,8 @@ pub struct Open {
     pub busy: Signal<bool>,
     detached: Signal<bool>,
     pub first: Signal<i64>,
+    pub chat_first: Signal<i64>,
+    pub details: Signal<bool>,
     client: Signal<Arc<Client>>,
     target: Signal<(String, String)>,
     retry: Signal<Option<(String, PromptKey)>>,
@@ -35,6 +37,8 @@ impl Open {
             busy: signal(false),
             detached: signal(false),
             first: signal(0),
+            chat_first: signal(0),
+            details: signal(false),
             retry: signal(None),
         }
     }
@@ -151,6 +155,7 @@ impl Open {
                 self.detached.set(false);
                 self.error.set(String::new());
                 self.first.set(0);
+                self.chat_first.set(0);
                 // The daemon can reuse input IDs after a restart.
                 self.replay.update(|n| *n += 1);
                 self.inputs.set(timeline.inputs.clone());
@@ -190,6 +195,11 @@ impl Open {
                         self.first.update(|first| {
                             *first -= page.rows.len() as i64 - i64::from(page.replaces)
                         });
+                        if let (Some(old), Some(new)) = (&t.bot_chat, &page.bot_chat) {
+                            self.chat_first.update(|first| {
+                                *first -= new.rows.len() as i64 - old.rows.len() as i64
+                            });
+                        }
                         prepend(t, page)
                     }
                     TurnChanged { state, .. } => t.state = state,

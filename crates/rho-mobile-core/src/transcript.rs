@@ -49,9 +49,7 @@ pub(crate) struct Transcript {
     shown: Option<Vec<Entry>>,
     /// What its handoffs' rows name models by.
     names: ModelNames,
-    /// Whether this session is a bot's private chat (`Some(true)`), a
-    /// Discord channel (`Some(false)`), or neither.
-    chat: Option<bool>,
+    chat: Option<bot_chat::Seat>,
     /// Posts still sending, and whether each is typing.
     sending: HashMap<String, bool>,
     /// Posts that finished on a live update, so they may rise in once.
@@ -136,7 +134,7 @@ impl Transcript {
 
     /// Marks the session as a bot chat, or as any other. Says whether that
     /// changed.
-    pub(crate) fn set_chat(&mut self, chat: Option<bool>) -> bool {
+    pub(crate) fn set_chat(&mut self, chat: Option<bot_chat::Seat>) -> bool {
         let changed = self.chat != chat;
         self.chat = chat;
         changed
@@ -163,11 +161,7 @@ impl Transcript {
     }
 
     fn bot_chat(&self, session: &Session) -> Option<BotChat> {
-        let seat = if self.chat? {
-            bot_chat::Seat::Private
-        } else {
-            bot_chat::Seat::Channel
-        };
+        let seat = self.chat.as_ref()?;
         let entries = self.entries(session);
         let writing = if bot_chat::typing(&self.sending, entries) {
             bot_chat::Writing::Yes

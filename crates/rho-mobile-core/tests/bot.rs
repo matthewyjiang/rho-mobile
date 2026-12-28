@@ -691,23 +691,44 @@ fn only_turns_the_owner_took_part_in_show_unsent_text_live_and_on_replay() {
         client.attach("devbox", &chat).await.unwrap();
         replaced(&client, &chat).await;
         let id = SessionId::from(chat.as_str());
-        let news = Delivered::Message(Origin::Session { id: "other".into(), title: None, on: None }, "Updated");
+        let news = Delivered::Message(
+            Origin::Session {
+                id: "other".into(),
+                title: None,
+                on: None,
+            },
+            "Updated",
+        );
         daemon.deliver_messages(&id, &[news.clone(), Delivered::Prompt("Ready?")], "Ready");
         daemon.deliver_messages(&id, &[news], "Note to self");
-        daemon.deliver_messages(&id, &[Delivered::Card(&rho_ui_core::fake_daemon::ANSWERED)], "Blue it is");
+        daemon.deliver_messages(
+            &id,
+            &[Delivered::Card(&rho_ui_core::fake_daemon::ANSWERED)],
+            "Blue it is",
+        );
         let timeline = || client.timeline("devbox", &chat).unwrap();
         let live = within("surface answer", async {
             loop {
                 let t = timeline();
-                if t.bot_chat.as_ref().is_some_and(|chat| chat.rows.iter().any(|row| matches!(row, BotChatRow::Unsent{text,..} if text == "Blue it is"))) {
+                if t.bot_chat.as_ref().is_some_and(|chat| {
+                    chat.rows.iter().any(
+                        |row| matches!(row, BotChatRow::Unsent{text,..} if text == "Blue it is"),
+                    )
+                }) {
                     break t;
                 }
                 let _ = client.next_event().await;
             }
-        }).await;
-        assert!(live.rows.iter().any(|r| matches!(r, rho_mobile_core::TimelineRow::Agent{text,..} if text == "Note to self")));
+        })
+        .await;
+        assert!(live.rows.iter().any(
+            |r| matches!(r, rho_mobile_core::TimelineRow::Agent{text,..} if text == "Note to self")
+        ));
         let rows = live.bot_chat.unwrap().rows;
-        assert!(matches!(&rows[..], [BotChatRow::Person{..}, BotChatRow::Unsent{text,..}, BotChatRow::Unsent{text: answer,..}] if text == "Ready" && answer == "Blue it is"), "{rows:?}");
+        assert!(
+            matches!(&rows[..], [BotChatRow::Person{..}, BotChatRow::Unsent{text,..}, BotChatRow::Unsent{text: answer,..}] if text == "Ready" && answer == "Blue it is"),
+            "{rows:?}"
+        );
         client.detach("devbox", &chat).await.unwrap();
         client.attach("devbox", &chat).await.unwrap();
         replaced(&client, &chat).await;

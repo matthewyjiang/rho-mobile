@@ -324,6 +324,7 @@ fn header(
                 )
                 .children(session.map(model)),
         )
+        .children(session.map(bot_chat::details))
 }
 fn model(open: session::Open) -> impl IntoElement {
     let model = move || {
