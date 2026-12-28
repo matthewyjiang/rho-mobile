@@ -73,7 +73,7 @@ pub(crate) fn transcript(open: crate::session::Open, handle: ElementRef) -> impl
         timeline.with(|t| {
             t.as_ref()
                 .and_then(|t| t.rows.get(i))
-                .map_or(0, |row| u64::from(crate::session::entry(row)) + 1)
+                .map(crate::session::entry)
         })
     })
     .on_load_more_at_start(move || open.earlier())

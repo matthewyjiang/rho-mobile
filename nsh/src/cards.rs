@@ -475,4 +475,19 @@ mod tests {
         assert!(!app.screen().matches("id:request")?);
         Ok(())
     }
+
+    #[test]
+    fn answer_a_live_question() -> Result<(), String> {
+        let desk = rho_mobile_core::FakeMachine::start();
+        desk.save_session("atlas", "Chart routes");
+        let mut app = crate::tests::phone(&desk, None);
+        app.wait_for("label:Chart routes")?;
+        app.press("label:Chart routes")?;
+        app.wait_for("id:composer")?;
+        desk.ask("atlas", "Configure the project");
+        app.wait_for("id:request")?;
+        app.press("label:Rust")?;
+        app.press("id:request >> label:Send")?;
+        app.wait_for_gone("id:request", std::time::Duration::from_secs(5))
+    }
 }

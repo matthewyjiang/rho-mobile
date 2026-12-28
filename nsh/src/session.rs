@@ -65,7 +65,6 @@ impl Open {
             }
         });
     }
-    #[allow(dead_code, reason = "input cards land in the next change")]
     pub(crate) async fn answer(self, input: u64, reply: InputReply) -> Result<(), ClientError> {
         let (m, id) = self.target.get();
         self.client.get().answer(&m, &id, input, reply).await
