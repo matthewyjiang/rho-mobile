@@ -146,5 +146,27 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
                     safe_area().bottom
                 }
         })
+        .child(dynamic(move || {
+            let status = open.settings.with(|s| {
+                let s = s.as_ref()?;
+                s.error.clone().or_else(|| {
+                    s.switching.as_ref().map(|target| {
+                        let when = if s.waiting {
+                            "After this turn"
+                        } else {
+                            "Switching"
+                        };
+                        format!("{when} · {}", target.label)
+                    })
+                })
+            });
+            status.map(|message| {
+                text(message)
+                    .text_size(crate::design::SMALL)
+                    .text_color(quiet)
+                    .number_of_lines(1)
+                    .pb(SIBLING)
+            })
+        }))
         .child(card)
 }

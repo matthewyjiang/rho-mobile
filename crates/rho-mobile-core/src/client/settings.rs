@@ -49,6 +49,8 @@ pub struct SessionSettings {
     pub models: Vec<ModelPick>,
     /// The requested model, until the daemon answers.
     pub switching: Option<ModelPick>,
+    /// A handoff would begin after this turn.
+    pub running: bool,
     /// Whether the switch is still held here, so it can be cancelled.
     pub waiting: bool,
     /// A choice the daemon refused, until the next choice.
@@ -136,6 +138,7 @@ impl Open {
                 Vec::new()
             },
             switching: pending.switching.clone(),
+            running: self.session.state().is_busy(),
             waiting: pending.held.is_some(),
             error: pending.error.clone(),
         })

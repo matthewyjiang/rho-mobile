@@ -192,6 +192,13 @@ fn panel(
     let ask = signal(None::<(ModelPick, ModelPick)>);
     let searching = signal(false);
     let search = element_ref();
+    effect(move || {
+        if !showing.get() {
+            query.set(String::new());
+            ask.set(None);
+            searching.set(false);
+        }
+    });
     let change = move |edit: Setting| {
         if let Some(from) = choose(edit.clone())
             && let Setting::Model { to, .. } = edit
@@ -202,11 +209,7 @@ fn panel(
             ask.set(None);
         }
     };
-    let close = move || {
-        ask.set(None);
-        query.set(String::new());
-        showing.set(false);
-    };
+    let close = move || showing.set(false);
     let search_field = when(
         move || choices.with(|s| s.as_ref().is_some_and(|s| s.models.len() > 4)),
         move || {
@@ -287,7 +290,7 @@ fn panel(
                     .text_size(SMALL),
             );
         }
-        if let Some(next) = s.switching {
+        if let Some(next) = &s.switching {
             let status = if s.waiting {
                 "After this turn"
             } else {
@@ -308,7 +311,7 @@ fn panel(
         for model in s
             .models
             .into_iter()
-            .filter(|m| m.label.to_lowercase().contains(&filter))
+            .filter(|m| filter.is_empty() || m.label.to_lowercase().contains(&filter))
         {
             let current = model == s.model;
             rows = rows.child(choice(
@@ -328,7 +331,7 @@ fn panel(
     let confirm = dynamic(move || {
         let mut body = view();
         if let Some((from, to)) = ask.get() {
-            let when = if choices.with(|s| s.as_ref().is_some_and(|s| s.waiting)) {
+            let when = if choices.with(|s| s.as_ref().is_some_and(|s| s.running)) {
                 "After this turn, "
             } else {
                 ""
@@ -398,4 +401,54 @@ fn panel(
                 ),
             ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::tests::phone;
+    use nsh_core::prelude::*;
+    use rho_mobile_core::FakeMachine;
+    use std::time::Duration;
+
+    #[test]
+    fn focus_expands_the_picker_and_returns_after_a_choice() -> Result<(), String> {
+        let desk = FakeMachine::start();
+        desk.save_session("trails", "Plot a route");
+        let mut app = phone(&desk, None);
+        app.set_viewport(Size {
+            width: px(393.),
+            height: px(852.),
+        })?;
+        app.wait_for("label:Plot a route")?;
+        app.press("label:Plot a route")?;
+        app.wait_for("id:settings-picker")?;
+        assert!(!app.screen().matches("id:settings-label")?);
+        let compact = app.screen().layout("id:composer")?.unwrap().bounds.top();
+        app.press("id:composer")?;
+        app.type_text("id:composer", "Include the ridge")?;
+        app.wait_for("id:settings-label")?;
+        assert!(app.screen().layout("id:composer")?.unwrap().bounds.top() < compact);
+        app.set_environment("keyboard", |e| e.keyboard_height = px(303.))?;
+        app.press("id:settings-picker")?;
+        app.wait_for("text:Mode")?;
+        app.press("label:Plan")?;
+        app.press("id:settings-done")?;
+        app.wait_for_gone("id:settings-done", Duration::from_secs(5))?;
+        app.wait_for("id:settings-label")?;
+        app.press_char("!")?;
+        assert_eq!(
+            app.screen().input_text("id:composer")?,
+            Some("Include the ridge!")
+        );
+        app.press("label:Back")?;
+        app.wait_for("label:Plot a route")?;
+        app.press("label:Plot a route")?;
+        app.wait_for("id:settings-picker")?;
+        assert!(!app.screen().matches("id:settings-label")?);
+        assert_eq!(
+            app.screen().input_text("id:composer")?,
+            Some("Include the ridge!")
+        );
+        Ok(())
+    }
 }

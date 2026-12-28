@@ -171,7 +171,10 @@ impl Open {
     }
     pub(crate) fn apply(self, event: ClientEvent) {
         use ClientEvent::*;
-        if matches!(event, TimelineReplaced { .. } | ComposingChanged { .. }) {
+        if matches!(
+            event,
+            TimelineReplaced { .. } | ComposingChanged { .. } | TurnChanged { .. }
+        ) {
             self.refresh_settings();
         }
         batch(|| match event {
