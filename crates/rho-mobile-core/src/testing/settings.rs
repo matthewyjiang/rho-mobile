@@ -1,0 +1,180 @@
+use super::{Answers, FakeMachine};
+use crate::{
+    Client, ClientEvent, ConnectionState, PermissionMode, PromptKey, ReasoningLevel,
+    SessionSettings, Setting, TurnState,
+};
+use std::{future::Future, time::Duration};
+
+fn run(test: impl Future<Output = ()>) {
+    smol::block_on(smol::future::or(test, async {
+        smol::Timer::after(Duration::from_secs(10)).await;
+        panic!("settings test timed out");
+    }));
+}
+
+async fn open(fake: &FakeMachine, id: &str) -> Client {
+    let client = Client::new();
+    client
+        .connect(&fake.machine("desk".into()))
+        .expect("connect");
+    while !matches!(
+        client.next_event().await,
+        ClientEvent::Connection {
+            state: ConnectionState::Connected,
+            ..
+        }
+    ) {}
+    attach(&client, id).await;
+    client
+}
+async fn attach(client: &Client, id: &str) {
+    client.attach("desk", id).await.expect("attach");
+    while !matches!(client.next_event().await, ClientEvent::TimelineReplaced{session,..} if session==id)
+    {
+    }
+}
+fn read(client: &Client) -> SessionSettings {
+    client
+        .session_settings("desk", "old")
+        .expect("editable session")
+}
+async fn until(client: &Client, done: impl Fn(&SessionSettings) -> bool) {
+    while !done(&read(client)) {
+        client.next_event().await;
+    }
+}
+
+#[test]
+fn a_refusal_restores_the_previous_mode() {
+    run(async {
+        let fake = FakeMachine::start();
+        let client = open(&fake, "old").await;
+        let before = read(&client);
+        let mode = before
+            .modes
+            .into_iter()
+            .find(|m| Some(*m) != before.mode)
+            .expect("another mode");
+        fake.daemon.refuse_mode(mode);
+        client
+            .change_setting("desk", "old", Setting::Mode(mode))
+            .expect("offered");
+        until(&client, |s| s.error.is_some()).await;
+        assert_eq!(read(&client).mode, before.mode);
+    });
+}
+
+#[test]
+fn choices_during_a_turn_can_be_cancelled_or_carried_out() {
+    run(async {
+        let fake = FakeMachine::start();
+        let client = open(&fake, "old").await;
+        client
+            .prompt("desk", "old", "wait", vec![], &PromptKey::new())
+            .await
+            .expect("prompt");
+        while !matches!(
+            client.next_event().await,
+            ClientEvent::TurnChanged {
+                state: TurnState::Running { .. },
+                ..
+            }
+        ) {}
+        let before = read(&client);
+        let mode = if before.mode == Some(PermissionMode::Plan) {
+            PermissionMode::Supervised
+        } else {
+            PermissionMode::Plan
+        };
+        let level = if before.reasoning == Some(ReasoningLevel::Low) {
+            ReasoningLevel::High
+        } else {
+            ReasoningLevel::Low
+        };
+        let to = before
+            .models
+            .into_iter()
+            .find(|m| m != &before.model)
+            .expect("another model");
+        let change = |setting| {
+            client
+                .change_setting("desk", "old", setting)
+                .expect("offered")
+        };
+        fake.daemon.hold(Answers::Configures);
+        change(Setting::Mode(mode));
+        change(Setting::Reasoning(level));
+        let confirmed_from = change(Setting::Model {
+            to: to.clone(),
+            confirmed_from: None,
+        });
+        assert_eq!(confirmed_from.as_ref(), Some(&before.model));
+        let switch = Setting::Model {
+            to: to.clone(),
+            confirmed_from,
+        };
+        change(switch.clone());
+        let shown = read(&client);
+        assert_eq!((shown.mode, shown.reasoning), (Some(mode), Some(level)));
+        assert!(shown.waiting, "the turn holds the switch");
+        change(Setting::CancelSwitch);
+        assert_eq!(read(&client).switching, None);
+        while fake.daemon.waiting(Answers::Configures) < 2 {
+            smol::future::yield_now().await;
+        }
+        fake.daemon.release(Answers::Configures);
+        change(switch);
+        assert_eq!(read(&client).model, before.model);
+        client.stop("desk", "old", None).await.expect("stop");
+        until(&client, |s| s.model == to && s.switching.is_none()).await;
+        client.end_follow("desk", "old").await;
+        attach(&client, "old").await;
+        let after = read(&client);
+        assert_eq!(
+            (after.mode, after.reasoning, after.model),
+            (Some(mode), Some(level), to)
+        );
+    });
+}
+
+#[test]
+fn suspend_does_not_wait_for_a_setting() {
+    run(async {
+        let fake = FakeMachine::start();
+        let client = open(&fake, "old").await;
+        fake.daemon.hold(Answers::Configures);
+        client
+            .change_setting("desk", "old", Setting::Mode(PermissionMode::Plan))
+            .expect("offered");
+        while fake.daemon.waiting(Answers::Configures) == 0 {
+            smol::future::yield_now().await;
+        }
+        client.suspend().await;
+        fake.daemon.release(Answers::Configures);
+    });
+}
+
+#[test]
+fn channel_sessions_have_model_controls_but_no_permission_control() {
+    run(async {
+        let fake = FakeMachine::two_bots();
+        fake.save_session("garden", "Garden");
+        let client = open(&fake, "garden").await;
+        loop {
+            let choices = client.session_settings("desk", "garden").expect("settings");
+            if choices.mode.is_none() {
+                assert!(choices.modes.is_empty(), "no permission modes");
+                assert!(!choices.models.is_empty(), "models offered");
+                assert!(!choices.levels.is_empty(), "reasoning offered");
+                break;
+            }
+            client.next_event().await;
+        }
+        assert!(
+            client
+                .change_setting("desk", "garden", Setting::Mode(PermissionMode::Plan))
+                .is_err(),
+            "the core rejects it too"
+        );
+    });
+}

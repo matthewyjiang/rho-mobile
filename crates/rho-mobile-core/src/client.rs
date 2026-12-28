@@ -6,6 +6,8 @@
 //! no Rust executor: every method is a plain future that any executor can
 //! poll, Swift's included, or a plain function.
 
+pub(crate) mod settings;
+
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt,
@@ -2455,7 +2457,19 @@ impl MachineLink {
             open.resume.is_some() && open.attached_on == Some(generation) && open.caught_up();
         note_changes(events, &self.id, session, open);
         let changed = open.caught_up() && open.live_changed();
-        let handed_off = open.transcript.handed_off();
+        if let Some(write) = open.release_switch() {
+            self.configure(
+                inner,
+                session,
+                Attachment {
+                    generation,
+                    serial: open.serial,
+                },
+                write,
+            );
+        }
+        let handed_off =
+            open.transcript.handed_off() || (fresh && open.session.engine().external().is_some());
         if fresh {
             state.detached.remove(session);
         }
@@ -2701,6 +2715,7 @@ impl MachineLink {
                 events, sessions, ..
             } = &mut *state;
             for (id, open) in sessions.iter_mut() {
+                open.settings = settings::Settings::default();
                 open.cursor = open.session.reattach();
                 open.reported = None;
                 open.attached_on = None;
@@ -3026,6 +3041,9 @@ impl MachineLink {
             *listed = Arc::new(read);
             for (id, open) in sessions.iter_mut() {
                 open.listed = Arc::clone(listed);
+                if open.session.engine().external().is_some() {
+                    open.notify_settings(events, &link.id, id);
+                }
                 note_changes(events, &link.id, id, open);
             }
         });
@@ -3191,6 +3209,7 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
             composing.clone(),
         );
         open.shown_state = Some(state);
+        open.settings_changed();
         open.shown_composing = Some(composing);
         open.shown_inputs = timeline.inputs.iter().map(|input| input.id).collect();
         events.send(ClientEvent::TimelineReplaced {
@@ -3271,11 +3290,12 @@ fn set_writer(events: &Events, machine: &str, session: &str, open: &mut Open, wr
 /// who runs it, or a read of the session list says whether rho continues
 /// it. Under the machine's state lock, which holds `open`.
 fn note_composing(events: &Events, machine: &str, session: &str, open: &mut Open) {
+    let changed = open.settings_changed();
     let Some(shown) = &open.shown_composing else {
         return;
     };
     let composing = open.composing();
-    if *shown == composing {
+    if !changed && *shown == composing {
         return;
     }
     open.shown_composing = Some(composing.clone());
@@ -3337,6 +3357,7 @@ struct Open {
     /// What the app was last told it can send ([`note_composing`]), once
     /// its timeline told it.
     shown_composing: Option<Composing>,
+    settings: settings::Settings,
 }
 
 impl Open {
@@ -3352,6 +3373,7 @@ impl Open {
             join_refused: None,
             continues: false,
             shown_composing: None,
+            settings: settings::Settings::default(),
             session: Session::new(SessionId::from(session)),
             transcript: Transcript::default(),
             surfaces: Surfaces::default(),

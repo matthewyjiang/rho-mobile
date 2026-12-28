@@ -42,6 +42,7 @@ pub use bot::{
     BotFace, BotFolderSummary, BotLevel, BotListing, BotPartKind, BotRemovalSummary, BotSummary,
     BotVisibleChannelSummary, MachineBotEntry,
 };
+pub use client::settings::{SessionSettings, Setting};
 pub use client::{Client, Focus, InputReply, Machine, PromptKey, PushOwnership, WriteLease};
 pub use devices::{PairedDevice, PairedDevices, PairingCode};
 pub use event::{ClientError, ClientEvent, ConnectionState, DetachReason, ListState, Resume};
@@ -60,8 +61,9 @@ pub use rho_ui_core::{
     session_list::{Check, Part, StreamKind},
     surface::{Align, ButtonVariant, ChoiceStyle, ImageFit, ImageSize, Justify, MediaKind},
     Asked, BridgeRefusal, CertificateProblem, Checkout, ChildRole, ConnectionFailure,
-    DiscordMessage, KeychainError, Kind, Lead, NoticeTone, Origin, OutputKind, RestartCost,
-    RetryReason, RhoNotice, Runtime, Summary, ToolFact, ToolKind, Urgency,
+    DiscordMessage, KeychainError, Kind, Lead, NoticeTone, Origin, OutputKind, PermissionMode,
+    ReasoningLevel, RestartCost, RetryReason, RhoNotice, Runtime, Summary, ToolFact, ToolKind,
+    Urgency,
 };
 pub use session_list::{
     AgentItem, AgentLine, AgentPart, AgentsListing, AgentsPart, Heard, InboxActivity, ListBotKind,
