@@ -1,5 +1,6 @@
 //! rho's phone home and live sessions on Native Shell.
 
+mod bot_chat;
 mod cards;
 mod composer;
 mod design;
