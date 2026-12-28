@@ -127,7 +127,7 @@ fn choices_during_a_turn_can_be_cancelled_or_carried_out() {
         assert_eq!(read(&client).model, before.model);
         client.stop("desk", "old", None).await.expect("stop");
         until(&client, |s| s.model == to && s.switching.is_none()).await;
-        client.end_follow("desk", "old").await;
+        client.detach("desk", "old").await.expect("detach");
         attach(&client, "old").await;
         let after = read(&client);
         assert_eq!(

@@ -149,7 +149,7 @@ pub(crate) fn picker(
                     }
                     restore.set(false);
                 })
-                .child(panel(choices, showing, choose)),
+                .child(when(showing, move || panel(choices, showing, choose))),
         )
 }
 
@@ -192,13 +192,6 @@ fn panel(
     let ask = signal(None::<(ModelPick, ModelPick)>);
     let searching = signal(false);
     let search = element_ref();
-    effect(move || {
-        if !showing.get() {
-            query.set(String::new());
-            ask.set(None);
-            searching.set(false);
-        }
-    });
     let change = move |edit: Setting| {
         if let Some(from) = choose(edit.clone())
             && let Setting::Model { to, .. } = edit
@@ -424,7 +417,6 @@ mod tests {
         app.wait_for("id:settings-picker")?;
         assert!(!app.screen().matches("id:settings-label")?);
         let compact = app.screen().layout("id:composer")?.unwrap().bounds.top();
-        app.press("id:composer")?;
         app.type_text("id:composer", "Include the ridge")?;
         app.wait_for("id:settings-label")?;
         assert!(app.screen().layout("id:composer")?.unwrap().bounds.top() < compact);
