@@ -137,11 +137,5 @@ pub(crate) fn icon(
 }
 
 /// One focus change, not a transition on every edit or transcript update.
-pub(crate) const COMPOSER_FOCUS: nsh_core::LayoutAnimation = nsh_core::LayoutAnimation {
-    create: None,
-    update: Some(nsh_core::LayoutTransition::new(
-        nsh_core::LayoutCurve::EaseInEaseOut,
-        160.0,
-    )),
-    delete: None,
-};
+pub(crate) const COMPOSER_FOCUS: nsh_core::LayoutTransition =
+    nsh_core::LayoutTransition::new(nsh_core::LayoutCurve::EaseInEaseOut, SWAP_MS);

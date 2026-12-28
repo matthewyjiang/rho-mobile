@@ -4,8 +4,8 @@
 use nsh_base::{TextViewCodeAction, TextViewPart, TextViewParts, button, text_view, theme};
 use nsh_core::prelude::*;
 use rho_mobile_core::{
-    HandoffStage, ImageRef, Lead, Origin, SessionTimeline, TimelineRow, ToolBody, ToolFact,
-    ToolKind, ToolState, ToolStep, TurnState, WorkRow, WorkStep, took_text,
+    BotChatRow, HandoffStage, ImageRef, Lead, Origin, SessionTimeline, TimelineRow, ToolBody,
+    ToolFact, ToolKind, ToolState, ToolStep, TurnState, WorkRow, WorkStep, took_text,
 };
 
 use crate::design::{
@@ -22,12 +22,34 @@ pub(crate) struct Arrivals {
 }
 
 impl Arrivals {
-    pub fn changed(&mut self, before: usize, change: &rho_mobile_core::TimelineChange) {
+    pub fn changed(&mut self, before: &SessionTimeline, change: &rho_mobile_core::TimelineChange) {
+        if self.away {
+            return;
+        }
         if let Some(from) = change.truncated_entry {
             self.pending.retain(|entry| *entry < from);
+            return;
         }
-        if !self.away && change.truncated_entry.is_none() {
-            let added = before.saturating_sub(change.rows_from as usize);
+        if let Some(chat) = &change.bot_chat {
+            // A post can finish in an existing slot. Only the projection knows
+            // which deliveries are live; raw assistant entries can be private notes.
+            let Some(old) = &before.bot_chat else { return };
+            let last_person = old.rows.iter().rev().find_map(|row| match row {
+                BotChatRow::Person { entry, .. } => Some(*entry),
+                _ => None,
+            });
+            self.pending
+                .extend(chat.rows.iter().filter_map(|row| match row {
+                    BotChatRow::Person { entry, .. } if Some(*entry) > last_person => Some(*entry),
+                    BotChatRow::Post {
+                        entry,
+                        arrived: true,
+                        ..
+                    } => Some(*entry),
+                    _ => None,
+                }));
+        } else {
+            let added = before.rows.len().saturating_sub(change.rows_from as usize);
             self.pending.extend(
                 change
                     .rows
@@ -55,7 +77,7 @@ fn message(row: &TimelineRow) -> Option<(u32, bool)> {
 #[derive(Clone, PartialEq)]
 enum Item {
     Row(TimelineRow, Option<String>),
-    Chat(rho_mobile_core::BotChatRow),
+    Chat(BotChatRow),
     Activity(rho_mobile_core::BotChatActivity),
     Failed(String),
     Stopped,
@@ -133,8 +155,13 @@ fn messages(open: crate::session::Open, handle: ElementRef, details: bool) -> im
         // Keep the entrance mounted while the inner text streams. A recycled
         // cell can claim an event only once, even if it returns to this entry.
         let identity = computed(move || {
+            if details {
+                return None;
+            }
             item.with(|item| match item {
                 Some(Item::Row(row, _)) => message(row),
+                Some(Item::Chat(BotChatRow::Person { entry, .. })) => Some((*entry, true)),
+                Some(Item::Chat(BotChatRow::Post { entry, .. })) => Some((*entry, false)),
                 _ => None,
             })
         });
@@ -204,6 +231,9 @@ fn messages(open: crate::session::Open, handle: ElementRef, details: bool) -> im
     .initial_scroll_at_end()
     .follow_end(FOLLOW)
     .on_scroll(move |e: &ScrollEvent| {
+        if details {
+            return;
+        }
         open.arrivals.update(|a| {
             a.away = e.content_size.height - e.offset.y - e.size.height > FOLLOW;
             if a.away {
@@ -600,7 +630,9 @@ mod tests {
     use nsh_core::{MountItem, animation::AnimationOp};
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
-    use rho_mobile_core::{Client, ClientEvent, Composing, Resume, SessionWriter, TimelineChange};
+    use rho_mobile_core::{
+        BotChat, Client, ClientEvent, Composing, Resume, SessionWriter, TimelineChange,
+    };
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -608,6 +640,15 @@ mod tests {
 
     #[component]
     fn Messages() -> impl IntoElement {
+        message_fixture(false)
+    }
+
+    #[component]
+    fn BotMessages() -> impl IntoElement {
+        message_fixture(true)
+    }
+
+    fn message_fixture(bot: bool) -> impl IntoElement {
         let open = Open::new(
             signal_with(Arc::new(Client::new()), SignalEquals::Never),
             "desk".into(),
@@ -616,6 +657,32 @@ mod tests {
         let reply = |entry, text: &str| TimelineRow::Agent {
             entry,
             text: text.into(),
+        };
+        let post = |entry, text: &str, arrived| BotChatRow::Post {
+            entry,
+            text: text.into(),
+            mentions: String::new(),
+            arrived,
+        };
+        let chat = move |sent, delivered, arrived| {
+            bot.then(|| {
+                let mut rows = vec![post(1, "Earlier post", false)];
+                if sent {
+                    rows.push(BotChatRow::Person {
+                        entry: 80,
+                        text: "Question".into(),
+                        images: vec![],
+                        reaction: None,
+                    });
+                }
+                if delivered {
+                    rows.push(post(82, "Answer", arrived));
+                }
+                BotChat {
+                    rows,
+                    activity: None,
+                }
+            })
         };
         let history = move || {
             open.apply(ClientEvent::TimelineReplaced {
@@ -627,7 +694,7 @@ mod tests {
                     turns: vec![],
                     state: TurnState::Idle,
                     earlier: None,
-                    bot_chat: None,
+                    bot_chat: chat(false, false, false),
                     inputs: vec![],
                     composing: Composing {
                         queued: None,
@@ -641,7 +708,7 @@ mod tests {
             })
         };
         history();
-        let change = move |rows_from, row| {
+        let change = move |rows_from, row, bot_chat| {
             open.apply(ClientEvent::TimelineChanged {
                 machine: "desk".into(),
                 session: "work".into(),
@@ -651,7 +718,7 @@ mod tests {
                     truncated_entry: None,
                     turns_from: 0,
                     turns: vec![],
-                    bot_chat: None,
+                    bot_chat,
                 },
             })
         };
@@ -676,6 +743,7 @@ mod tests {
                                 images: vec![],
                                 origin: None,
                             },
+                            chat(true, false, false),
                         )
                     })
                     .child(text("Send")),
@@ -683,20 +751,24 @@ mod tests {
             .child(
                 button()
                     .test_id("reply")
-                    .on_press(move || change(81, reply(81, "Start")))
+                    .on_press(move || change(81, reply(81, "Start"), chat(true, false, false)))
                     .child(text("Reply")),
             )
             .child(
                 button()
                     .test_id("chunk")
-                    .on_press(move || change(81, reply(81, "Start here")))
+                    .on_press(move || change(81, reply(81, "Start here"), chat(true, true, false)))
                     .child(text("Chunk")),
+            )
+            .child(
+                button()
+                    .test_id("post")
+                    .on_press(move || change(81, reply(81, "Note to self"), chat(true, true, true)))
+                    .child(text("Post")),
             )
     }
 
-    #[test]
-    fn only_live_messages_at_the_end_enter_once() -> Result<(), String> {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<Messages>())).unwrap();
+    fn entrances(app: &mut Headless) -> impl Fn() -> usize + use<> {
         let starts = Arc::new(AtomicUsize::new(0));
         let seen = starts.clone();
         app.observe(move |_, batch| {
@@ -709,7 +781,76 @@ mod tests {
                 }
             }
         });
-        let count = || starts.load(Ordering::Relaxed);
+        move || starts.load(Ordering::Relaxed)
+    }
+
+    #[test]
+    fn only_live_chat_messages_enter_not_notes_or_replay() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<BotMessages>())).unwrap();
+        let count = entrances(&mut app);
+        app.wait_for("text:Earlier post")?;
+        assert_eq!(count(), 0);
+        app.press("id:sent")?;
+        app.wait_for("text:Question")?;
+        assert_eq!(count(), 1);
+        app.press("id:reply")?;
+        assert!(!app.screen().matches("text:Start")?);
+        assert_eq!(count(), 1);
+        app.press("id:post")?;
+        app.wait_for("text:Answer")?;
+        assert_eq!(count(), 2);
+        app.press("id:chunk")?;
+        app.press("id:reset")?;
+        app.wait_for("text:Earlier post")?;
+        assert_eq!(count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn focusing_the_composer_does_not_animate_message_layout() -> Result<(), String> {
+        use nsh_core::{EventKind, EventPayload};
+        let desk = rho_mobile_core::FakeMachine::start();
+        desk.save_session("trails", "Plot a route");
+        let mut app = crate::tests::phone(&desk, None);
+        app.wait_for("label:Plot a route")?;
+        app.press("label:Plot a route")?;
+        app.wait_for("text:Small · Medium")?;
+        let editor = app.screen().id("id:composer")?;
+        let scoped = Arc::new(AtomicUsize::new(0));
+        let observed = scoped.clone();
+        app.observe(move |_, batch| {
+            // NSH closes a scoped run with an empty transition before list
+            // binds. A whole-commit layout animation would also move the rows.
+            let mut animating = false;
+            for item in &batch.items {
+                if let MountItem::LayoutAnimation(layout) = item {
+                    animating = layout.update.is_some();
+                    if animating {
+                        observed.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            }
+            assert!(
+                !animating,
+                "layout animation leaked into the rest of the commit"
+            );
+        });
+        app.type_text("id:composer", "cards")?;
+        app.wait_for("id:settings-label")?;
+        app.press("id:send")?;
+        app.engine()
+            .control()
+            .dispatch_event(editor, EventKind::Blur, EventPayload::None);
+        app.wait_for("text:/One test fails/")?;
+        assert_eq!(desk.prompts("trails"), 1);
+        assert!(scoped.load(Ordering::Relaxed) > 0);
+        Ok(())
+    }
+
+    #[test]
+    fn only_live_messages_at_the_end_enter_once() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<Messages>())).unwrap();
+        let count = entrances(&mut app);
         app.wait_for("id:sent")?;
         assert_eq!(count(), 0);
         app.press("id:sent")?;

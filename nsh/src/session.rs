@@ -231,7 +231,7 @@ impl Open {
                 let Some(t) = t else { return };
                 match event {
                     TimelineChanged { change, .. } => {
-                        self.arrivals.update(|a| a.changed(t.rows.len(), &change));
+                        self.arrivals.update(|a| a.changed(t, &change));
                         t.rows.truncate(change.rows_from as usize);
                         t.rows.extend(change.rows);
                         t.turns.truncate(change.turns_from as usize);

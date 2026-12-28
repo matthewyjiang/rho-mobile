@@ -12,11 +12,12 @@ pub(crate) const DOUBLE_TAP: Duration = Duration::from_millis(300);
 pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl IntoElement {
     let draft = open.draft;
     let editor = element_ref();
+    let composer_card = element_ref();
     let height = signal(px(24.0));
     let focused = signal(false);
     let focus = move |next| {
         if !reduce_motion() && focused.get_untracked() != next {
-            animate_layout(crate::design::COMPOSER_FOCUS);
+            composer_card.animate_layout(crate::design::COMPOSER_FOCUS);
         }
         focused.set(next);
     };
@@ -55,6 +56,7 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
         }
     };
     let card = view()
+        .element_ref(&composer_card)
         .style_when(move || !expanded(), |s| s.flex_row().items_end())
         .p(px(4.0))
         .rounded(px(20.0))
