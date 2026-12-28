@@ -38,7 +38,7 @@ pub(crate) fn activity(activity: BotChatActivity) -> AnyElement {
 }
 
 fn reaction(r: BotReaction) -> impl IntoElement {
-    text(r.shown).accessibility_label(r.label)
+    view().accessibility_label(r.label).child(text(r.shown))
 }
 
 pub(crate) fn draw(
