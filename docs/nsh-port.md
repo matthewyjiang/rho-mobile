@@ -2,7 +2,7 @@
 
 A brief for the lead of the port. The goal is one Rust app for iPhone and Android on [Native Shell](https://nsh.dev) (NSH), designed for the hand in Rho’s style, in place of the SwiftUI app and the Android app that has no screens yet.
 
-**Milestone 1 is a gate.** Do only that milestone, then stop until Matt has used the build on his iPhone and said to go on.
+**Milestone 1 passed.** Matt used build 283.1 on iPhone and gave the go-ahead on 2026-12-27. Live sessions come first.
 
 ## Why
 
@@ -23,19 +23,11 @@ The spike is in `nsh/`: the transcript screen in Rust, with rho-ui's colors. It 
 
 A Rust edit restarts the app and loses its state. TSX screens would reload in place, but would need a bridge to the core. The spike's edit loop is fast enough to stay in Rust.
 
-## Trying the recorded sessions
+## Trying live sessions
 
-Tap the title to switch between the short recording and 120 synthetic turns. The build host replays both through the core. The phone displays the saved rows, not a live daemon. Tap a work summary to inspect the steps. Only user messages, work and replies are drawn.
+On iPhone, open the app with machines already paired in SwiftUI. Tap a session. The arrow sends, or steers a running turn. Clear the draft to show Stop. Reopen the app after backgrounding to reconnect. Input cards and pairing are separate changes.
 
-Return adds a line. The arrow sends, or steers while the local stand-in is running. Clear the draft to show Stop during a turn. The Android emulator exercises scrolling, the keyboard and sending. Matt still needs to judge scrolling, the keyboard, text selection, VoiceOver and larger text on iPhone.
-
-To take the pictures again:
-
-```bash
-cd nsh && mise exec -- nsh test --target linux --headless   # writes nsh/shots
-```
-
-This needs `libgtk-4-dev`.
+Elsewhere the app starts unpaired. From `nsh/`, `cargo test --locked` exercises the Rust UI against test machines. `nsh test --target linux --headless` captures the empty phone screens.
 
 ## Milestone 1: the transcript on Matt's iPhone
 
@@ -93,7 +85,7 @@ Rho UI's desktop app stays on GPUI.
 - `nsh/` is its own Cargo workspace. Its `Cargo.lock` must lock rho-ui's crates where the root one does. It drifted once in the spike, and copying the root lock over it fixed that.
 - `nsh/theme.json` is generated from rho-ui's theme by `nsh/theme.py`. Don't edit it by hand.
 - The notification extension stays in Swift. Extensions have a memory limit of about 24 MB, too little for the Rust core.
-- Only the build host needs `test-support` for replay, not the phone.
+- Only tests may enable `test-support`.
 - `mise.toml` installs NSH's Linux release only.
 
 ## Risks

@@ -7,6 +7,10 @@ pub(crate) struct SavedMachine {
     pub label: String,
 }
 
+#[cfg_attr(
+    not(target_os = "ios"),
+    allow(dead_code, reason = "only iPhone reads saved credentials")
+)]
 pub(crate) enum Token {
     Kept(String),
     Refused(BridgeRefusal),

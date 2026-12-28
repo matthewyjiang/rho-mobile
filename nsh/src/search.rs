@@ -4,13 +4,25 @@ use nsh_base::{button, input, theme};
 use nsh_core::prelude::*;
 
 use crate::design::{BODY, GROUP, Icon, SIBLING, SMALL, chrome, icon, ink, quiet};
-use crate::fixtures::{MACHINES, PROJECTS};
+use crate::live::Live;
+#[derive(Clone, PartialEq)]
+pub enum Filter {
+    Machine { id: String, label: String },
+    Project(String),
+}
+impl Filter {
+    fn label(self) -> String {
+        match self {
+            Self::Machine { label, .. } | Self::Project(label) => label,
+        }
+    }
+}
 
 const HEIGHT: Points = px(54.0);
 
 pub fn controls(
     query: Signal<String>,
-    filter: Signal<Option<&'static str>>,
+    filter: Signal<Option<Filter>>,
     later: impl Fn() + Copy + 'static,
     height: Signal<Points>,
 ) -> impl IntoElement {
@@ -63,7 +75,12 @@ pub fn controls(
                                     .child(icon(Icon::Search, 20.0, quiet))
                                     .child(
                                         text(move || {
-                                            SharedString::from(filter.get().unwrap_or("Search"))
+                                            SharedString::from(
+                                                filter
+                                                    .get()
+                                                    .map(Filter::label)
+                                                    .unwrap_or_else(|| "Search".into()),
+                                            )
                                         })
                                         .flex_1()
                                         .text_size(BODY)
@@ -134,7 +151,7 @@ fn clear(label: &'static str, action: impl Fn() + 'static) -> impl IntoElement {
 
 fn editor(
     query: Signal<String>,
-    filter: Signal<Option<&'static str>>,
+    filter: Signal<Option<Filter>>,
     searching: Signal<bool>,
     showing: Signal<bool>,
 ) -> impl IntoElement {
@@ -156,10 +173,14 @@ fn editor(
                             .items_center()
                             .pl_4()
                             .child(
-                                text(move || SharedString::from(filter.get().unwrap_or_default()))
-                                    .flex_1()
-                                    .text_size(SMALL)
-                                    .text_color(ink),
+                                text(move || {
+                                    SharedString::from(
+                                        filter.get().map(Filter::label).unwrap_or_default(),
+                                    )
+                                })
+                                .flex_1()
+                                .text_size(SMALL)
+                                .text_color(ink),
                             )
                             .child(clear("Clear filter", move || filter.set(None)))
                     },
@@ -243,36 +264,58 @@ fn editor(
         )
 }
 
-fn choices(filter: Signal<Option<&'static str>>, showing: Signal<bool>) -> impl IntoElement {
-    let mut rows = view();
-    for (title, names) in [("Machines", MACHINES), ("Projects", PROJECTS)] {
-        rows = rows.child(
-            text(title)
-                .pt(GROUP)
-                .text_size(SMALL)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(quiet),
-        );
-        for &name in names {
-            let selected = move || filter.get() == Some(name);
+fn choices(filter: Signal<Option<Filter>>, showing: Signal<bool>) -> impl IntoElement {
+    let live = use_context::<Live>().unwrap();
+    dynamic(move || {
+        let machines = live.machines().with(|rows| {
+            rows.iter()
+                .map(|r| Filter::Machine {
+                    id: r.saved.id.clone(),
+                    label: r.saved.label.clone(),
+                })
+                .collect::<Vec<_>>()
+        });
+        let projects = live.sessions.with(|s| {
+            s.rows
+                .iter()
+                .flat_map(|row| row.projects.iter().cloned())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .map(Filter::Project)
+                .collect()
+        });
+        let mut rows = view();
+        for (title, names) in [("Machines", machines), ("Projects", projects)] {
             rows = rows.child(
-                button()
-                    .accessibility_label(name)
-                    .selected(selected)
-                    .min_h(px(48.0))
-                    .flex_row()
-                    .items_center()
-                    .active(|s| s.opacity(0.7))
-                    .on_press(move || {
-                        filter.set(Some(name));
-                        showing.set(false);
-                    })
-                    .child(text(name).flex_1().text_size(BODY).text_color(ink))
-                    .child(when(selected, || {
-                        text("✓").text_size(BODY).text_color(|| theme().primary)
-                    })),
+                text(title)
+                    .pt(GROUP)
+                    .text_size(SMALL)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(quiet),
             );
+            for choice in names {
+                let name = choice.clone().label();
+                let value = choice.clone();
+                let selected = move || filter.with(|f| f.as_ref() == Some(&value));
+                rows = rows.child(
+                    button()
+                        .accessibility_label(name.clone())
+                        .selected(selected.clone())
+                        .min_h(px(48.0))
+                        .flex_row()
+                        .items_center()
+                        .active(|s| s.opacity(0.7))
+                        .on_press(move || {
+                            filter.set(Some(choice.clone()));
+                            showing.set(false);
+                        })
+                        .child(text(name).flex_1().text_size(BODY).text_color(ink))
+                        .child(when(selected, || {
+                            text("✓").text_size(BODY).text_color(|| theme().primary)
+                        })),
+                );
+            }
         }
-    }
-    scroll().max_h(|| window().height * 0.6).child(rows)
+        scroll().max_h(|| window().height * 0.6).child(rows)
+    })
 }
