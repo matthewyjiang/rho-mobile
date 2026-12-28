@@ -1,7 +1,9 @@
 //! Per-follow settings. Session events own the committed values. Only the
-//! choices still waiting for the daemon live here; none cross a reconnect.
+//! choices not yet sent survive a reconnect of the same follow.
 
 use std::sync::Arc;
+
+use futures::FutureExt as _;
 
 use rho_ui_core::{
     Capability, Choices, ModelChange, ModelRef, OptionChange, PermissionMode, ReasoningLevel,
@@ -86,6 +88,18 @@ pub(super) struct Settings {
     error: Option<String>,
 }
 
+impl Settings {
+    pub(super) fn disconnected(&mut self) {
+        let held = self.held.take();
+        let switching = held.as_ref().and(self.switching.take());
+        *self = Self {
+            held,
+            switching,
+            ..Self::default()
+        };
+    }
+}
+
 impl Open {
     fn settings(
         &self,
@@ -163,6 +177,23 @@ impl Open {
         if self.session.state().is_busy() || !self.caught_up() {
             return None;
         }
+        self.take_switch().map(Write::Model)
+    }
+
+    pub(super) fn leave(&mut self, daemon: &rho_ui_core::Daemon) {
+        if !self.caught_up() {
+            return;
+        }
+        if let Some(change) = self.take_switch() {
+            // The protocol queues a complete request on first poll. Put it
+            // before detach without waiting for this turn or the handoff.
+            let _ = daemon
+                .switch_model(self.session.id(), change)
+                .now_or_never();
+        }
+    }
+
+    fn take_switch(&mut self) -> Option<ModelChange> {
         let (from, change) = self.settings.held.take()?;
         if self
             .session
@@ -170,7 +201,7 @@ impl Open {
             .is_some_and(|o| o.model().current() == &from)
             && self.writer == Writer::Person
         {
-            Some(Write::Model(change))
+            Some(change)
         } else {
             self.settings.switching = None;
             self.settings.error = Some("Model changed".into());

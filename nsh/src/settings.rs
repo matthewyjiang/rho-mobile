@@ -3,34 +3,9 @@
 use crate::design::{BODY, GROUP, Icon, PART, SIBLING, SMALL, icon, ink, quiet};
 use nsh_base::{SheetEvent, button, input, sheet, theme};
 use nsh_core::prelude::*;
-use rho_mobile_core::{
-    ModelPick, PermissionMode, SessionSettings, SessionTimeline, SessionWriter, Setting,
-};
+use rho_mobile_core::{ModelPick, PermissionMode, SessionSettings, Setting};
 
 type Choices = Signal<Option<SessionSettings>>;
-
-pub(crate) fn inactive(timeline: Signal<Option<SessionTimeline>>) -> impl IntoElement {
-    when(
-        move || {
-            timeline.with(|t| {
-                t.as_ref()
-                    .is_none_or(|t| t.composing.writer == SessionWriter::Person)
-            })
-        },
-        || {
-            view().items_end().px_4().pb_safe_area().child(
-                button()
-                    .disabled(true)
-                    .accessibility_label("Session settings")
-                    .size(px(48.))
-                    .flex_row()
-                    .items_center()
-                    .child(icon(Icon::Shield, 18., quiet))
-                    .child(icon(Icon::Open, 14., quiet)),
-            )
-        },
-    )
-}
 
 fn label(s: &SessionSettings) -> String {
     [
@@ -153,40 +128,6 @@ pub(crate) fn picker(
                     restore.set(false);
                 })
                 .child(when(showing, move || panel(choices, showing, choose))),
-        )
-}
-
-pub(crate) fn leave_question(
-    showing: Signal<bool>,
-    leave: impl Fn() + Copy + 'static,
-) -> impl IntoElement {
-    sheet()
-        .open(move || Some(showing.get()))
-        .close_on_swipe(true)
-        .accessibility_label("Cancel the waiting model switch?")
-        .backdrop_style(|s| s.bg(theme().foreground.opacity(0.32)))
-        .on_open_change(move |e: &SheetEvent| {
-            if let SheetEvent::OpenChange(next, _) = e {
-                showing.set(*next)
-            }
-        })
-        .child(
-            view()
-                .rounded_t(px(20.))
-                .px_4()
-                .pt(GROUP)
-                .pb_safe_area()
-                .bg(|| theme().background)
-                .child(
-                    text("Cancel the waiting model switch?")
-                        .text_size(BODY)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(ink),
-                )
-                .child(choice("Cancel switch and leave".into(), false, true, leave))
-                .child(choice("Stay".into(), false, true, move || {
-                    showing.set(false)
-                })),
         )
 }
 

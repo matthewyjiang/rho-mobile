@@ -2500,8 +2500,13 @@ impl MachineLink {
         if expected.is_some_and(|a| !state.current(session, a)) {
             return false;
         }
-        if state.sessions.remove(session).is_none() {
+        let Some(mut open) = state.sessions.remove(session) else {
             return false;
+        };
+        if reason.is_none() && expected.is_none() && open.attached_on == Some(state.generation) {
+            if let Some(daemon) = &state.daemon {
+                open.leave(daemon);
+            }
         }
         if let Some(reason) = reason {
             if matches!(reason, DetachReason::Failed { .. }) {
@@ -2720,7 +2725,7 @@ impl MachineLink {
                 events, sessions, ..
             } = &mut *state;
             for (id, open) in sessions.iter_mut() {
-                open.settings = settings::Settings::default();
+                open.settings.disconnected();
                 open.cursor = open.session.reattach();
                 open.reported = None;
                 open.attached_on = None;

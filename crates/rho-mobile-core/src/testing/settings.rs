@@ -152,6 +152,7 @@ fn suspend_does_not_wait_for_a_setting() {
         while fake.daemon.waiting(Answers::Configures) == 0 {
             smol::future::yield_now().await;
         }
+        client.begin_suspend();
         client.suspend().await;
         fake.daemon.release(Answers::Configures);
     });
@@ -193,5 +194,74 @@ fn a_second_mode_reaches_the_daemon_before_the_first_answer() {
             smol::future::yield_now().await;
         }
         fake.daemon.release(Answers::Configures);
+    });
+}
+
+async fn held_switch(fake: &FakeMachine) -> (Client, crate::ModelPick) {
+    let client = open(fake, "old").await;
+    fake.daemon
+        .hand_off_model_changes(&rho_ui_core::SessionId::from("old"));
+    client
+        .prompt("desk", "old", "flaky", vec![], &PromptKey::new())
+        .await
+        .expect("start turn");
+    until(&client, |s| s.running).await;
+    let before = read(&client);
+    let to = before
+        .models
+        .into_iter()
+        .find(|m| *m != before.model)
+        .expect("second model");
+    client
+        .change_setting(
+            "desk",
+            "old",
+            Setting::Model {
+                to: to.clone(),
+                confirmed_from: Some(before.model),
+            },
+        )
+        .expect("switch");
+    assert!(read(&client).waiting, "the switch is still local");
+    (client, to)
+}
+
+#[test]
+fn a_switch_held_across_suspend_runs_after_replay() {
+    run(async {
+        let fake = FakeMachine::start();
+        let (client, to) = held_switch(&fake).await;
+        client.begin_suspend();
+        client.suspend().await;
+        fake.daemon
+            .finish_retry(&rho_ui_core::SessionId::from("old"));
+        client.resume_now();
+        while !matches!(
+            client.next_event().await,
+            ClientEvent::TimelineReplaced { .. }
+        ) {}
+        until(&client, |s| s.switching.is_none()).await;
+        assert_eq!(read(&client).model, to);
+    });
+}
+
+#[test]
+fn leaving_hands_the_waiting_switch_to_the_daemon() {
+    run(async {
+        let fake = FakeMachine::start();
+        let (client, to) = held_switch(&fake).await;
+        fake.daemon.hold(Answers::Configures);
+        client
+            .detach("desk", "old")
+            .await
+            .expect("leave before the turn ends");
+        while fake.daemon.waiting(Answers::Configures) == 0 {
+            smol::future::yield_now().await;
+        }
+        fake.daemon.release(Answers::Configures);
+        fake.daemon
+            .finish_retry(&rho_ui_core::SessionId::from("old"));
+        attach(&client, "old").await;
+        until(&client, |s| s.model == to).await;
     });
 }
