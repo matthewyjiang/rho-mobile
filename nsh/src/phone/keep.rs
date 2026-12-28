@@ -241,6 +241,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("machines.json");
         fs::write(&path, "[{}").unwrap();
+        assert!(read(&path).is_err());
         assert!(prepare(&path, true, |_| Ok(())).is_err());
         let keys = Keys::default();
         assert!(keep(&path, &keys, &pairing()).is_err());

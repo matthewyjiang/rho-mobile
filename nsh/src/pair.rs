@@ -7,6 +7,32 @@ use nsh_base::{button, nav_page, theme};
 use nsh_core::prelude::*;
 use rho_mobile_core::{BridgeRefusal, ConnectionFailure, ConnectionState, PairFailure};
 
+pub(crate) fn unreadable(retry: impl Fn() + 'static) -> impl IntoElement {
+    view()
+        .flex_1()
+        .bg(design::chrome)
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .child(
+            text("Can't read saved machines.")
+                .text_color(ink)
+                .text_size(BODY),
+        )
+        .child(
+            button()
+                .accessibility_label("Try again")
+                .min_h(px(48.))
+                .justify_center()
+                .on_press(retry)
+                .child(
+                    text("Try again")
+                        .text_size(BODY)
+                        .text_color(|| theme().primary),
+                ),
+        )
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Step {
     Ready,
@@ -304,6 +330,28 @@ mod tests {
     use rho_mobile_core::FakeMachine;
 
     use nsh_core::prelude::*;
+
+    #[component]
+    fn Locked() -> impl IntoElement {
+        let locked = stored(true);
+        crate::startup(move || {
+            if locked.with(std::mem::take) {
+                Err(())
+            } else {
+                Ok(Vec::new())
+            }
+        })
+    }
+
+    #[test]
+    fn no_pairing_until_a_retry_can_read_the_book() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<Locked>())).unwrap();
+        app.wait_for("text:Can't read saved machines.")?;
+        assert!(!app.screen().matches("label:Pair a machine")?);
+        assert!(!app.screen().matches("label:Settings")?);
+        app.press("label:Try again")?;
+        app.wait_for("label:Pair a machine")
+    }
 
     #[component]
     fn Retry() -> impl IntoElement {

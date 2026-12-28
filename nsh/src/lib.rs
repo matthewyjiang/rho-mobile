@@ -38,10 +38,25 @@ enum Page {
 /// The phone home and its open session.
 #[component]
 pub fn App() -> impl IntoElement {
-    application(machines::load())
+    startup(machines::load)
 }
 
-fn application(saved: Vec<(machines::SavedMachine, machines::Token)>) -> impl IntoElement {
+fn startup(load: impl Fn() -> Result<machines::Listing, ()> + Copy + 'static) -> impl IntoElement {
+    app_window().id("main").content(move || {
+        let retry = signal(false);
+        dynamic(move || {
+            retry.get();
+            untracked(|| match load() {
+                Ok(saved) => application(saved).into_element(),
+                Err(()) => {
+                    pair::unreadable(move || retry.update(|value| *value = !*value)).into_element()
+                }
+            })
+        })
+    })
+}
+
+fn application(saved: machines::Listing) -> impl IntoElement {
     let live = live::Live::start(saved);
     provide_context(live);
     let owner = Owner::current();
@@ -93,73 +108,71 @@ fn application(saved: Vec<(machines::SavedMachine, machines::Token)>) -> impl In
             });
         });
     };
-    app_window().id("main").content(move || {
-        let notice = signal(false);
-        let later = move || notice.set(true);
-        let settings = move || {
-            dismiss_keyboard();
-            page.set(Some(Page::Settings));
-        };
-        let back = move || {
-            if let Some(open) = live.open.get() {
-                live.client.get().off_screen();
-                live.open.set(None);
-                closing.with(|task| *task = Some(owner.run(|| spawn(open.close()))));
-            }
-            page.set(None);
-        };
-        nav_stack()
-            .flex_1()
-            .child(
+    let notice = signal(false);
+    let later = move || notice.set(true);
+    let settings = move || {
+        dismiss_keyboard();
+        page.set(Some(Page::Settings));
+    };
+    let back = move || {
+        if let Some(open) = live.open.get() {
+            live.client.get().off_screen();
+            live.open.set(None);
+            closing.with(|task| *task = Some(owner.run(|| spawn(open.close()))));
+        }
+        page.set(None);
+    };
+    nav_stack()
+        .flex_1()
+        .child(
+            nav_page()
+                .header_visible(false)
+                .child(home(open, settings, later, notice, pair, query, filter)),
+        )
+        .child(when(
+            move || page.get().is_some(),
+            move || {
+                let body = view()
+                    .flex_1()
+                    .bg(move || theme().background)
+                    .pt_safe_area();
+                let body = match page.get_untracked().unwrap() {
+                    Page::Session(title, open) => {
+                        let list = element_ref();
+                        body.pb_keyboard()
+                            .child(header(title.get(), back, Some(open)))
+                            .child(transcript::transcript(open, list))
+                            .child(cards::cards(open))
+                            .child(when(
+                                move || !open.error.get().is_empty(),
+                                move || {
+                                    text(move || open.error.get())
+                                        .text_color(|| theme().destructive)
+                                        .px_4()
+                                },
+                            ))
+                            .child(when(
+                                move || open.writable(),
+                                move || composer::composer(open, list, owner),
+                            ))
+                    }
+                    Page::Settings => body
+                        .bg(design::chrome)
+                        .pb(move || safe_area().bottom)
+                        .child(header("Settings".into(), back, None))
+                        .child(pair.settings(live)),
+                };
                 nav_page()
                     .header_visible(false)
-                    .child(home(open, settings, later, notice, pair, query, filter)),
-            )
-            .child(when(
-                move || page.get().is_some(),
-                move || {
-                    let body = view()
-                        .flex_1()
-                        .bg(move || theme().background)
-                        .pt_safe_area();
-                    let body = match page.get_untracked().unwrap() {
-                        Page::Session(title, open) => {
-                            let list = element_ref();
-                            body.pb_keyboard()
-                                .child(header(title.get(), back, Some(open)))
-                                .child(transcript::transcript(open, list))
-                                .child(cards::cards(open))
-                                .child(when(
-                                    move || !open.error.get().is_empty(),
-                                    move || {
-                                        text(move || open.error.get())
-                                            .text_color(|| theme().destructive)
-                                            .px_4()
-                                    },
-                                ))
-                                .child(when(
-                                    move || open.writable(),
-                                    move || composer::composer(open, list, owner),
-                                ))
-                        }
-                        Page::Settings => body
-                            .bg(design::chrome)
-                            .pb(move || safe_area().bottom)
-                            .child(header("Settings".into(), back, None))
-                            .child(pair.settings(live)),
-                    };
-                    nav_page()
-                        .header_visible(false)
-                        .on_dismiss(back)
-                        .child(body)
-                },
-            ))
-            .child(pair.page(live, move || {
-                query.set(String::new());
-                filter.set(None);
-                back();
-            }))
-    })
+                    .on_dismiss(back)
+                    .child(body)
+            },
+        ))
+        .child(pair.page(live, move || {
+            query.set(String::new());
+            filter.set(None);
+            back();
+        }))
 }
 
 fn home(
@@ -392,20 +405,24 @@ mod tests {
 
     #[component]
     fn TestApp(props: TestProps) -> impl IntoElement {
-        let saved = [("Desk", Some(props.address)), ("Laptop", props.other)]
-            .into_iter()
-            .filter_map(|(name, addr)| {
-                Some((
-                    machines::SavedMachine {
-                        id: name.into(),
-                        address: addr?,
-                        label: name.into(),
-                    },
-                    machines::Token::Kept(props.token.clone()),
-                ))
-            })
-            .collect();
-        application(saved)
+        let props = stored(props);
+        startup(move || {
+            let props = props.with(|props| props.clone());
+            let saved = [("Desk", Some(props.address)), ("Laptop", props.other)]
+                .into_iter()
+                .filter_map(|(name, addr)| {
+                    Some((
+                        machines::SavedMachine {
+                            id: name.into(),
+                            address: addr?,
+                            label: name.into(),
+                        },
+                        machines::Token::Kept(props.token.clone()),
+                    ))
+                })
+                .collect();
+            Ok(saved)
+        })
     }
     pub(super) fn phone(machine: &FakeMachine, second: Option<&FakeMachine>) -> Headless {
         let first = machine.machine("Desk".into());

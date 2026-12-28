@@ -16,17 +16,19 @@ pub(crate) enum Token {
     Refused(BridgeRefusal),
 }
 
+pub(crate) type Listing = Vec<(SavedMachine, Token)>;
+
 #[cfg(not(target_os = "ios"))]
-pub(crate) fn load() -> Vec<(SavedMachine, Token)> {
-    Vec::new()
+pub(crate) fn load() -> Result<Listing, ()> {
+    Ok(Vec::new())
 }
 
 #[cfg(target_os = "ios")]
-pub(crate) fn load() -> Vec<(SavedMachine, Token)> {
+pub(crate) fn load() -> Result<Listing, ()> {
     use crate::phone;
     use phone::keep::Keychain;
-    phone::keep::read(&phone::machines_path())
-        .unwrap_or_default()
+    Ok(phone::keep::read(&phone::machines_path())
+        .map_err(|_| ())?
         .into_iter()
         .map(|machine| {
             let token = match phone::keychain::Device.token(&machine.token_account()) {
@@ -48,7 +50,7 @@ pub(crate) fn load() -> Vec<(SavedMachine, Token)> {
                 token,
             )
         })
-        .collect()
+        .collect())
 }
 
 #[cfg(target_os = "ios")]
