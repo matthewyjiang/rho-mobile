@@ -341,23 +341,21 @@ fn header(
                         .font_weight(FontWeight::SEMIBOLD)
                         .number_of_lines(1),
                 )
-                .children(session.map(|open| {
-                    when(
-                        move || {
-                            open.timeline.with(|t| {
-                                t.as_ref().is_some_and(|t| {
-                                    t.composing.writer != rho_mobile_core::SessionWriter::Person
-                                })
-                            })
-                        },
-                        move || model(open),
-                    )
-                })),
+                .children(session.map(model)),
         )
         .children(session.map(bot_chat::details))
 }
 fn model(open: session::Open) -> impl IntoElement {
     let model = move || {
+        if let Some(name) = open.settings.with(|settings| {
+            let s = settings.as_ref()?;
+            Some(match s.reasoning {
+                Some(level) => format!("{} · {}", s.model.label, level.label()),
+                None => s.model.label.clone(),
+            })
+        }) {
+            return name;
+        }
         open.timeline.with(|t| {
             let Some(t) = t else { return String::new() };
             [

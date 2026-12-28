@@ -453,6 +453,7 @@ mod tests {
         app.press("label:Plot a route")?;
         app.wait_for("id:settings-picker")?;
         assert!(!app.screen().matches("id:settings-label")?);
+        app.wait_for("text:Small · Medium")?;
         let compact = app.screen().layout("id:composer")?.unwrap().bounds.top();
         app.type_text("id:composer", "Include the ridge")?;
         app.wait_for("id:settings-label")?;
@@ -461,9 +462,11 @@ mod tests {
         app.press("id:settings-picker")?;
         app.wait_for("text:Mode")?;
         app.press("label:Plan")?;
+        app.press("label:High")?;
         app.press("id:settings-done")?;
         app.wait_for_gone("id:settings-done", Duration::from_secs(5))?;
         app.wait_for("id:settings-label")?;
+        app.wait_for("text:Small · High")?;
         app.press_char("!")?;
         assert_eq!(
             app.screen().input_text("id:composer")?,
