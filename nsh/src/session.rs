@@ -142,7 +142,7 @@ impl Open {
     }
     pub(crate) fn apply(self, event: ClientEvent) {
         use ClientEvent::*;
-        match event {
+        batch(|| match event {
             TimelineReplaced { timeline, .. } => {
                 self.detached.set(false);
                 self.error.set(String::new());
@@ -193,7 +193,7 @@ impl Open {
                     _ => (),
                 }
             }),
-        }
+        });
     }
 }
 
@@ -221,6 +221,75 @@ mod tests {
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
     use rho_mobile_core::FakeMachine;
+
+    #[component]
+    fn ReusedRequest() -> impl IntoElement {
+        let open = Open::new(
+            signal_with(Arc::new(Client::new()), SignalEquals::Never),
+            "desk".into(),
+            "work".into(),
+        );
+        let replace = move |title: &'static str| {
+            open.apply(ClientEvent::TimelineReplaced {
+                machine: "desk".into(),
+                session: "work".into(),
+                resume: rho_mobile_core::Resume::Reset,
+                timeline: SessionTimeline {
+                    rows: vec![],
+                    turns: vec![],
+                    state: TurnState::Idle,
+                    earlier: None,
+                    bot_chat: None,
+                    composing: rho_mobile_core::Composing {
+                        writer: SessionWriter::Person,
+                        agent: None,
+                        model: None,
+                        reasoning: None,
+                        context: None,
+                    },
+                    inputs: vec![InputPrompt {
+                        id: 1,
+                        title: title.into(),
+                        description: None,
+                        for_person: true,
+                        form: rho_mobile_core::InputForm::Choices {
+                            choices: vec![rho_mobile_core::InputOption {
+                                id: "once".into(),
+                                label: "Allow once".into(),
+                                kind: rho_mobile_core::OptionKind::Accept,
+                            }],
+                            text: None,
+                            plan: false,
+                        },
+                    }],
+                },
+            })
+        };
+        spawn(async move { replace("First command") });
+        view()
+            .flex_1()
+            .child(crate::cards::cards(open))
+            .child(
+                nsh_base::button()
+                    .test_id("replay")
+                    .on_press(move || {
+                        spawn(async move { replace("Second command") });
+                    })
+                    .child(text("Replay")),
+            )
+            .child(text(move || format!("Replay {}", open.replay.get())))
+    }
+
+    #[test]
+    fn replay_with_reused_input_id_shows_the_new_command() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<ReusedRequest>())).unwrap();
+        app.wait_for("text:First command")?;
+        app.press("id:replay")?;
+        app.wait_for("text:Replay 2")?;
+        app.wait_for("text:Second command")?;
+        assert!(!app.screen().matches("text:First command")?);
+        Ok(())
+    }
 
     #[component]
     fn Recovery() -> impl IntoElement {
