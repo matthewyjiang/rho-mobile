@@ -578,6 +578,7 @@ fn bot_too_old_and_removal_waits() {
 fn each_bot_opens_its_own_chat_and_only_its_channels_fold_under_it() {
     block_on(async {
         let machine = rho_mobile_core::FakeMachine::two_bots();
+        machine.save_session("garden", "Garden");
         machine.start_session("garden", "task", "Water the garden", "worker");
         let client = Client::new();
         client
@@ -609,7 +610,7 @@ fn each_bot_opens_its_own_chat_and_only_its_channels_fold_under_it() {
             match row.title.as_str() {
                 "Willow" => {
                     assert_eq!(*face, BotFace::Cat);
-                    assert!(channels.is_empty());
+                    assert_eq!(channels, &Vec::<u32>::new());
                 }
                 "Pine" => {
                     assert_eq!(*face, BotFace::Sprout);
@@ -622,7 +623,12 @@ fn each_bot_opens_its_own_chat_and_only_its_channels_fold_under_it() {
                 _ => panic!("unexpected bot"),
             }
             let chat = client.open_bot("desk", id.clone()).await.expect("open");
-            wait_for_bots(&client,|bots| bots.iter().any(|entry|entry.id==*id && matches!(&entry.listing,BotListing::Present{bot} if bot.chat_session.as_ref()==Some(&chat) && bot.name==row.title))).await;
+            wait_for_bots(&client, |bots| {
+                bots.iter().any(|entry| {
+                    entry.id == *id && matches!(&entry.listing, BotListing::Present { bot }
+                        if bot.chat_session.as_ref() == Some(&chat) && bot.name == row.title)
+                })
+            }).await;
             chats.push(chat);
         }
         assert_eq!(chats.len(), 2);

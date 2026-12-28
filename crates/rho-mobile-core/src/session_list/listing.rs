@@ -496,7 +496,11 @@ fn sections(
         let Some(line) = line(list, item, index, pull_requests) else {
             continue;
         };
+        let bot = matches!(item, Item::Session(ix) if list.row_at(ix).bot.is_some());
         if sections.is_empty() {
+            let id = if bot { "bots" } else { "sessions" };
+            start(&mut sections, id.to_owned(), None);
+        } else if !bot && sections.last().is_some_and(|section| section.id == "bots") {
             start(&mut sections, "sessions".to_owned(), None);
         }
         if let Some(last) = sections.last_mut() {

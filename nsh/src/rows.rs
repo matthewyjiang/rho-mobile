@@ -57,7 +57,7 @@ pub fn rows(
             }
             for section in &listing.sections {
                 let mut compact = false;
-                if !searching {
+                if !searching && section.id != "bots" {
                     let header = section.header.as_ref().unwrap_or(&SectionHeader::Sessions);
                     let (name, count, closed, toggle) = match header {
                         SectionHeader::Sessions => {

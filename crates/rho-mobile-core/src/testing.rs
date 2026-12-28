@@ -430,7 +430,7 @@ impl FakeMachine {
             BotServer::new("server", "Garden"),
             machine.root.clone(),
         );
-        channel.session = Some("garden".into());
+        channel.session = Some(rho_ui_core::SessionId::from("garden").into());
         discord.channels.push(channel);
         machine
             .daemon

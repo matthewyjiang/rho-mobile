@@ -392,7 +392,7 @@ checksum = "dc0b364ead1874514c8c2855ab558056ebfeb775653e7ae45ff72f28f8f3166c"
 [[package]]
 name = "bot-mascot-core"
 version = "0.1.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#9f899b25c2cae7e9692e7e8aa389084d6bb4ec8c"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#1a68658a0890d11638d59f92b3c18af94b78d20a"
 dependencies = [
  "serde",
  "serde_json",
@@ -401,7 +401,7 @@ dependencies = [
 [[package]]
 name = "bot-mascot-render"
 version = "0.1.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#9f899b25c2cae7e9692e7e8aa389084d6bb4ec8c"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#1a68658a0890d11638d59f92b3c18af94b78d20a"
 dependencies = [
  "bot-mascot-core",
  "tiny-skia",
@@ -2048,7 +2048,7 @@ dependencies = [
 [[package]]
 name = "rho-ui-core"
 version = "0.23.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#9f899b25c2cae7e9692e7e8aa389084d6bb4ec8c"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#1a68658a0890d11638d59f92b3c18af94b78d20a"
 dependencies = [
  "base64 0.22.1",
  "blocking",
