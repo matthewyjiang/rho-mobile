@@ -1,9 +1,10 @@
 use crate::{
+    composer::DOUBLE_TAP,
     design::{BODY, GROUP, PART, SIBLING, SMALL, ink, quiet},
     session::Open,
 };
 use nsh_base::{button, input, theme};
-use nsh_core::prelude::*;
+use nsh_core::{prelude::*, time};
 use rho_mobile_core::{
     ClientError, InputForm, InputPrompt, InputReply, OptionKind, QuestionPrompt,
 };
@@ -20,21 +21,25 @@ fn requests<F: Future<Output = Result<(), ClientError>> + 'static>(
     answer: impl Fn(u64, InputReply) -> F + Copy + 'static,
 ) -> impl IntoElement {
     // A queue update must not remount the editor of an unchanged request.
-    let oldest = computed(move || inputs.with(|queue| queue.first().cloned()));
+    let oldest = computed(move || inputs.with(|queue| queue.first().map(|prompt| prompt.id)));
     dynamic(move || {
         let generation = replay.get();
-        oldest.get().map(|prompt| {
+        let id = oldest.get()?;
+        let current = inputs.with_untracked(|queue| queue.first().cloned());
+        current.map(|prompt| {
+            let appeared = time::now();
+            let too_soon = move || time::now().duration_since(appeared) < DOUBLE_TAP;
             let sending = signal(false);
             let problem = signal(None);
             let send = move |reply| {
-                if sending.get() || replay.get() != generation {
+                if too_soon() || sending.get() || replay.get() != generation {
                     return;
                 }
                 sending.set(true);
                 problem.set(None);
                 dismiss_keyboard();
                 spawn(async move {
-                    if let Err(error) = answer(prompt.id, reply).await {
+                    if let Err(error) = answer(id, reply).await {
                         problem.set(Some(match error {
                             ClientError::UnknownInput { .. } => "Request closed",
                             ClientError::NotConnected { .. } | ClientError::NotAttached { .. } => {
@@ -129,7 +134,8 @@ fn requests<F: Future<Output = Result<(), ClientError>> + 'static>(
                         for question in questions {
                             let picks = signal(question.suggested.clone());
                             let own = signal(String::new());
-                            body = body.child(question_view(question.clone(), picks, own));
+                            body =
+                                body.child(question_view(question.clone(), picks, own, too_soon));
                             fields.push((question, picks, own));
                         }
                         let fields = std::rc::Rc::new(fields);
@@ -159,7 +165,9 @@ fn requests<F: Future<Output = Result<(), ClientError>> + 'static>(
                     }
                 }
             }
+            // Don't reuse a button that may still have a finger on it.
             view()
+                .key(format!("{generation}:{id}"))
                 .test_id("request")
                 .mx(GROUP)
                 .p(GROUP)
@@ -268,6 +276,7 @@ fn question_view(
     q: QuestionPrompt,
     picks: Signal<Vec<String>>,
     own: Signal<String>,
+    too_soon: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     let mut body = view().gap(PART);
     if let Some(header) = q.header {
@@ -317,6 +326,9 @@ fn question_view(
                 )
                 .child(row)
                 .on_press(move || {
+                    if too_soon() {
+                        return;
+                    }
                     if !q.multiple {
                         own.set(String::new());
                     }
@@ -462,11 +474,19 @@ mod tests {
     fn retry_without_losing_edits_and_advance_only_when_resolved() -> Result<(), String> {
         let mut app = Headless::start(EngineConfig::new(Root::of::<Forms>())).unwrap();
         app.wait_for("id:answer-field")?;
+        let original = app.screen().id("label:Deny")?;
         app.type_text("id:answer-field", "Old draft")?;
+        app.wait(DOUBLE_TAP)?;
         app.press("id:reload")?;
         assert_eq!(app.screen().input_text("id:answer-field")?, Some(""));
+        let replayed = app.screen().id("label:Deny")?;
+        assert_ne!(original, replayed);
         app.type_text("id:answer-field", "Later")?;
+        app.press("label:Deny")?;
+        app.wait(DOUBLE_TAP)?;
+        assert!(app.screen().matches("text:Sent 0")?);
         app.press("id:update")?;
+        assert_eq!(replayed, app.screen().id("label:Deny")?);
         app.wait_for("text:/1 of 3/")?;
         assert_eq!(app.screen().input_text("id:answer-field")?, Some("Later"));
         app.press("label:Deny")?;
@@ -475,6 +495,7 @@ mod tests {
         app.wait_for("text:/Sent 2/")?;
         assert!(app.press("label:Deny").is_err());
         app.press("id:resolve")?;
+        app.wait(DOUBLE_TAP)?;
         app.press("label:Here")?;
         assert!(app.press("label:Send").is_err());
         app.press("label:Here")?;
@@ -483,11 +504,84 @@ mod tests {
         app.wait_for("text:/Sent 3/")?;
         app.press("id:resolve")?;
         app.type_text("id:answer-field", "sample")?;
+        app.wait(DOUBLE_TAP)?;
         app.press("label:Send")?;
         app.wait_for("text:/Sent 4/")?;
         app.press("id:resolve")?;
         assert!(!app.screen().matches("id:request")?);
         Ok(())
+    }
+
+    #[component]
+    fn Approvals() -> impl IntoElement {
+        let command = |id| InputPrompt {
+            id,
+            title: format!("Command {id}"),
+            description: None,
+            for_person: true,
+            form: InputForm::Choices {
+                choices: vec![InputOption {
+                    id: "once".into(),
+                    label: "Allow once".into(),
+                    kind: OptionKind::Accept,
+                }],
+                text: None,
+                plan: false,
+            },
+        };
+        let queue = signal(vec![command(1), command(2)]);
+        let allowed = signal(0);
+        view()
+            .flex_1()
+            .child(requests(queue, signal(0), move |id, _| async move {
+                allowed.set(id);
+                Ok(())
+            }))
+            .child(
+                button()
+                    .test_id("resolve")
+                    .on_press(move || {
+                        queue.update(|q| {
+                            q.remove(0);
+                        })
+                    })
+                    .child(text("Resolve")),
+            )
+            .child(
+                button()
+                    .test_id("ask")
+                    .on_press(move || queue.set(vec![command(3)]))
+                    .child(text("Ask")),
+            )
+            .child(text(move || format!("Allowed {}", allowed.get())))
+    }
+
+    #[test]
+    fn double_tap_cannot_approve_the_next_command() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<Approvals>())).unwrap();
+        app.wait_for("text:Command 1")?;
+        let first = app.screen().id("label:Allow once")?;
+        app.wait(DOUBLE_TAP)?;
+        app.press("label:Allow once")?;
+        app.wait_for("text:Allowed 1")?;
+        app.wait(DOUBLE_TAP)?;
+        app.press("id:resolve")?;
+        app.wait_for("text:Command 2")?;
+        assert_ne!(first, app.screen().id("label:Allow once")?);
+        app.press("label:Allow once")?;
+        app.wait(DOUBLE_TAP)?;
+        assert!(app.screen().matches("text:Allowed 1")?);
+        app.press("label:Allow once")?;
+        app.wait_for("text:Allowed 2")?;
+        app.press("id:resolve")?;
+        assert!(!app.screen().matches("id:request")?);
+        app.press("id:ask")?;
+        app.wait_for("text:Command 3")?;
+        app.press("label:Allow once")?;
+        app.wait(DOUBLE_TAP)?;
+        assert!(app.screen().matches("text:Allowed 2")?);
+        app.press("label:Allow once")?;
+        app.wait_for("text:Allowed 3")
     }
 
     #[test]
@@ -500,6 +594,7 @@ mod tests {
         app.wait_for("id:composer")?;
         desk.ask("atlas", "Configure the project");
         app.wait_for("id:request")?;
+        app.wait(DOUBLE_TAP)?;
         app.press("label:Rust")?;
         app.press("id:request >> label:Send")?;
         app.wait_for_gone("id:request", std::time::Duration::from_secs(5))

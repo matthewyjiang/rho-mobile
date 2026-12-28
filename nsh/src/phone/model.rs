@@ -1,48 +1,73 @@
-use base64::{
-    Engine,
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
-};
-use serde::Deserialize;
-use x25519_dalek::{X25519_BASEPOINT_BYTES, x25519};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 
-#[derive(Clone, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedMachine {
     pub id: String,
     pub address: String,
     pub label: String,
     #[serde(default)]
-    alternate_token: bool,
+    pub alternate_token: bool,
     #[serde(default)]
     pub push_on: bool,
-    push_record: Option<PushRecord>,
+    pub daemon_id: Option<String>,
+    pub push_record: Option<PushRecord>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
-#[derive(Clone, Deserialize)]
-struct PushRecord {
+#[derive(Serialize, Deserialize)]
+pub struct PushRecord {
     fingerprint: Option<String>,
     redeemed: bool,
-    receipt: String,
+    receipt: Receipt,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Receipt {
+    Idle,
+    Attempted,
+    Registered,
 }
 
 impl SavedMachine {
-    // Swift restores cleanup ownership only for this credential's receipt.
-    pub fn can_register(&self, token: &str) -> bool {
-        use sha2::{Digest, Sha256};
-        self.push_on
-            && self.push_record.as_ref().is_some_and(|record| {
-                (record.receipt == "registered"
-                    || (record.redeemed && record.receipt == "attempted"))
-                    && record.fingerprint.as_ref() == Some(&STANDARD.encode(Sha256::digest(token)))
-            })
-    }
-
     pub fn token_account(&self) -> String {
         if self.alternate_token {
             format!("{}.alternate", self.id)
         } else {
             self.id.clone()
         }
+    }
+
+    pub fn readable(&self) -> bool {
+        self.push_record
+            .as_ref()
+            .and_then(|record| record.fingerprint.as_ref())
+            .is_none_or(|data| STANDARD.decode(data).is_ok())
+    }
+
+    pub fn record(&mut self, token: &str, redeemed: bool, same: bool) {
+        let fingerprint = Some(STANDARD.encode(Sha256::digest(token)));
+        if same
+            && self
+                .push_record
+                .as_ref()
+                .is_some_and(|r| r.fingerprint == fingerprint)
+        {
+            return;
+        }
+        self.push_record = Some(PushRecord {
+            fingerprint,
+            redeemed,
+            receipt: Receipt::Idle,
+            extra: self.push_record.take().map(|r| r.extra).unwrap_or_default(),
+        });
     }
 
     pub fn committed_key(&self, data: &[u8]) -> Option<[u8; 32]> {
@@ -64,11 +89,6 @@ impl SavedMachine {
         STANDARD.decode(encoded).ok()?.try_into().ok()
     }
 }
-
-pub fn public_key(key: [u8; 32]) -> String {
-    URL_SAFE_NO_PAD.encode(x25519(key, X25519_BASEPOINT_BYTES))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,38 +116,8 @@ mod tests {
             None
         );
     }
-
-    #[test]
-    fn only_refresh_registrations_swift_can_remove() {
-        let mut machine: SavedMachine = serde_json::from_str(
-            r#"{
-            "id":"A","address":"a","label":"A","pushOn":true,
-            "pushRecord":{"fingerprint":"ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=",
-                          "redeemed":false,"receipt":"registered"}
-        }"#,
-        )
-        .unwrap();
-        assert!(machine.can_register("abc"));
-        assert!(!machine.can_register("replacement"));
-        machine.push_on = false;
-        assert!(!machine.can_register("abc"));
-        machine.push_on = true;
-        machine.push_record.as_mut().unwrap().receipt = "attempted".into();
-        assert!(!machine.can_register("abc"));
-        machine.push_record.as_mut().unwrap().redeemed = true;
-        assert!(machine.can_register("abc"));
-        machine.push_record.as_mut().unwrap().receipt = "idle".into();
-        assert!(!machine.can_register("abc"));
-    }
-
-    #[test]
-    fn rfc7748_alice_as_unpadded_base64url() {
-        let key = STANDARD
-            .decode("dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=")
-            .unwrap();
-        assert_eq!(
-            public_key(key.try_into().unwrap()),
-            "hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo"
-        );
-    }
 }
+
+#[cfg(test)]
+#[path = "keep.rs"]
+mod keep;

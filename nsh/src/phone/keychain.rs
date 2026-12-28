@@ -1,9 +1,6 @@
 use std::ptr;
 
-use super::{
-    Check,
-    model::{SavedMachine, public_key},
-};
+use super::keep::{KeepError, Keychain};
 use core_foundation::{
     base::{CFType, TCFType},
     boolean::CFBoolean,
@@ -25,7 +22,7 @@ unsafe extern "C" {
 
 type Attributes = Vec<(CFString, CFType)>;
 
-fn group() -> Check<String> {
+fn group() -> Result<String, KeepError> {
     CFBundle::main_bundle()
         .info_dictionary()
         .find(CFString::new("RhoKeychainAccessGroup"))
@@ -36,7 +33,7 @@ fn group() -> Check<String> {
                 && !value.starts_with('.')
                 && !value.contains("$(")
         })
-        .ok_or("Shared group missing")
+        .ok_or(KeepError)
 }
 
 // SAFETY: all arguments here are immortal CFString constants from SecItem.h.
@@ -70,7 +67,7 @@ fn query(service: &str, account: &str, group: Option<&str>) -> Attributes {
     }
 }
 
-fn read(mut attrs: Attributes) -> Check<Option<Vec<u8>>> {
+fn read(mut attrs: Attributes) -> Result<Option<Vec<u8>>, KeepError> {
     unsafe {
         attrs.push((
             string(kSecReturnData),
@@ -87,8 +84,8 @@ fn read(mut attrs: Attributes) -> Check<Option<Vec<u8>>> {
             base::errSecSuccess if !result.is_null() => CFType::wrap_under_create_rule(result)
                 .downcast_into::<CFData>()
                 .map(|data| Some(data.bytes().to_vec()))
-                .ok_or("Invalid Keychain data"),
-            _ => Err("Keychain read failed"),
+                .ok_or(KeepError),
+            _ => Err(KeepError),
         }
     }
 }
@@ -114,72 +111,67 @@ fn add(mut attrs: Attributes, data: &[u8]) -> i32 {
     }
 }
 
-pub(crate) fn token(machine: &SavedMachine) -> Check<String> {
-    let data = read(query(
-        "com.matthewyjiang.rho.bridge",
-        &machine.token_account(),
-        None,
-    ))?
-    .ok_or("Token missing")?;
-    String::from_utf8(data).map_err(|_| "Invalid token")
+pub(crate) struct Device;
+
+fn bridge(account: &str) -> Attributes {
+    query("com.matthewyjiang.rho.bridge", account, None)
 }
 
-pub(super) fn push_key(machine: &SavedMachine) -> Check<String> {
-    let group = group()?;
-    let item = || query("com.matthewyjiang.rho.push", &machine.id, Some(&group));
-    let data = match read(item())? {
-        Some(data) => data,
-        None => {
-            let mut key = [0; 32];
-            getrandom::fill(&mut key).map_err(|_| "Key generation failed")?;
-            match add(item(), &key) {
-                base::errSecSuccess | base::errSecDuplicateItem => {
-                    read(item())?.ok_or("Push key missing")?
-                }
-                _ => return Err("Push key save failed"),
+fn push_item(id: &str) -> Result<Attributes, KeepError> {
+    Ok(query("com.matthewyjiang.rho.push", id, Some(&group()?)))
+}
+
+fn update(attrs: Attributes, data: &[u8], token: bool) -> i32 {
+    let query = CFDictionary::from_CFType_pairs(&attrs);
+    unsafe {
+        let mut changes = vec![(
+            string(kSecValueData),
+            CFData::from_buffer(data).into_CFType(),
+        )];
+        if token {
+            changes.push((
+                string(kSecAttrAccessible),
+                string(kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly).into_CFType(),
+            ));
+        }
+        let values = CFDictionary::from_CFType_pairs(&changes);
+        SecItemUpdate(query.as_concrete_TypeRef(), values.as_concrete_TypeRef())
+    }
+}
+
+impl Keychain for Device {
+    fn token(&self, account: &str) -> Result<Option<String>, KeepError> {
+        read(bridge(account))?
+            .map(String::from_utf8)
+            .transpose()
+            .map_err(|_| KeepError)
+    }
+
+    fn save(&self, account: &str, token: &str) -> Result<(), KeepError> {
+        let bytes = token.as_bytes();
+        match update(bridge(account), bytes, true) {
+            base::errSecSuccess => Ok(()),
+            base::errSecItemNotFound if add(bridge(account), bytes) == base::errSecSuccess => {
+                Ok(())
             }
-        }
-    };
-    let key = machine.committed_key(&data).ok_or("Invalid push key")?;
-    if data.len() != key.len() {
-        // Like PushKeychain.recover: the extension only reads raw keys.
-        let query = CFDictionary::from_CFType_pairs(&item());
-        let update = CFDictionary::from_CFType_pairs(&[(
-            unsafe { string(kSecValueData) },
-            CFData::from_buffer(&key),
-        )]);
-        if unsafe { SecItemUpdate(query.as_concrete_TypeRef(), update.as_concrete_TypeRef()) }
-            != base::errSecSuccess
-        {
-            return Err("Key recovery failed");
+            _ => Err(KeepError),
         }
     }
-    Ok(public_key(key))
-}
 
-pub(super) fn round_trip(shared: bool) -> Check<()> {
-    let group = shared.then(group).transpose()?;
-    let item = || {
-        query(
-            "com.matthewyjiang.rho.nsh-check",
-            if shared { "shared" } else { "default" },
-            group.as_deref(),
-        )
-    };
-    let delete =
-        || unsafe { SecItemDelete(CFDictionary::from_CFType_pairs(&item()).as_concrete_TypeRef()) };
-    if !matches!(delete(), base::errSecSuccess | base::errSecItemNotFound) {
-        return Err("Reset failed");
+    fn delete(&self, account: &str) {
+        let query = CFDictionary::from_CFType_pairs(&bridge(account));
+        unsafe {
+            SecItemDelete(query.as_concrete_TypeRef());
+        }
     }
-    if add(item(), b"check") != base::errSecSuccess {
-        return Err("Add failed");
+
+    fn push(&self, id: &str) -> Result<Option<Vec<u8>>, KeepError> {
+        read(push_item(id)?)
     }
-    let result = read(item());
-    if delete() != base::errSecSuccess || read(item())?.is_some() {
-        return Err("Delete failed");
+
+    fn replace(&self, id: &str, data: &[u8]) -> Result<(), KeepError> {
+        (update(push_item(id)?, data, false) == base::errSecSuccess)
+            .then_some(())
+            .ok_or(KeepError)
     }
-    if result?.as_deref() != Some(b"check") {
-        return Err("Read failed");
-    }
-    Ok(())
 }

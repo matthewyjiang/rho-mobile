@@ -121,7 +121,10 @@ impl Live {
     pub fn retry(self) {
         let client = self.client.get();
         client.resume_now();
-        for (saved, token) in crate::machines::load() {
+        let Ok(machines) = crate::machines::load() else {
+            return;
+        };
+        for (saved, token) in machines {
             if client.machine_pairing(&saved.id).is_none()
                 && let Token::Kept(value) = token
             {
