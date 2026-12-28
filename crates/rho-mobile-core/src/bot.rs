@@ -552,16 +552,22 @@ impl Bots {
         self.machines.remove(machine).is_some()
     }
 
-    /// Whether `session` of `machine` is the bot's private chat (`Some(true)`),
-    /// a Discord channel it answers in (`Some(false)`), or neither.
-    pub(crate) fn seat(&self, machine: &str, session: &str) -> Option<bool> {
+    /// Where the bot speaks, and the channels it can post to.
+    pub(crate) fn seat(&self, machine: &str, session: &str) -> Option<crate::bot_chat::Seat> {
+        use crate::bot_chat::Seat;
         let Roster::Known(roster) = &self.machines.get(machine)?.roster else {
             return None;
         };
         roster.values().find_map(|(bot, _)| {
             let bot = bot.as_ref()?;
             if bot.chat.as_ref().is_some_and(|id| id.as_str() == session) {
-                return Some(true);
+                return Some(Seat::Private(
+                    bot.discord
+                        .iter()
+                        .flat_map(|discord| &discord.channels)
+                        .map(|channel| (channel.id.clone(), channel.name.clone()))
+                        .collect(),
+                ));
             }
             bot.discord
                 .as_ref()?
@@ -573,7 +579,7 @@ impl Bots {
                         .as_ref()
                         .is_some_and(|id| id.as_str() == session)
                 })
-                .then_some(false)
+                .then_some(Seat::Channel)
         })
     }
 

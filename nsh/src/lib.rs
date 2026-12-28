@@ -1,5 +1,6 @@
 //! rho's phone home and live sessions on Native Shell.
 
+mod bot_chat;
 mod cards;
 mod composer;
 mod design;
@@ -323,6 +324,7 @@ fn header(
                 )
                 .children(session.map(model)),
         )
+        .children(session.map(bot_chat::details))
 }
 fn model(open: session::Open) -> impl IntoElement {
     let model = move || {

@@ -1503,7 +1503,7 @@ impl Machines {
     /// A followed session becomes a bot chat, or stops being one, when the
     /// bot listing says so. The timeline already shown is sent again.
     fn refresh_bot_chats(&mut self) {
-        let seats: Vec<(String, String, Option<bool>)> = self
+        let seats: Vec<_> = self
             .entries
             .iter()
             .flat_map(|(machine, entry)| {

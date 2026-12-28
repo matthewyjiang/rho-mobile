@@ -16,18 +16,50 @@ use crate::design::{
 #[derive(Clone, PartialEq)]
 enum Item {
     Row(TimelineRow, Option<String>),
+    Chat(rho_mobile_core::BotChatRow),
+    Activity(rho_mobile_core::BotChatActivity),
     Failed(String),
     Stopped,
 }
 
+// A failure before the turn starts has no row in the projection.
+fn chat_footer(t: &SessionTimeline, chat: &rho_mobile_core::BotChat) -> Option<Item> {
+    if chat.shows_cut(&t.state) {
+        return None;
+    }
+    match &t.state {
+        TurnState::Failed { message } => Some(Item::Failed(message.clone())),
+        TurnState::Cancelled => Some(Item::Stopped),
+        _ => chat.activity.map(Item::Activity),
+    }
+}
+
 pub(crate) fn transcript(open: crate::session::Open, handle: ElementRef) -> impl IntoElement {
     provide_context(markdown_parts());
+    view()
+        .flex_1()
+        .child(messages(open, handle, false))
+        .child(crate::panel(
+            open.details,
+            "Details",
+            when(open.details, move || {
+                view()
+                    .h(move || window().height * 0.55)
+                    .child(messages(open, element_ref(), true))
+            }),
+        ))
+}
+
+fn messages(open: crate::session::Open, handle: ElementRef, details: bool) -> impl IntoElement {
     let timeline = open.timeline;
     let showing = signal(false);
     let steps = signal(Vec::new());
     let count = move || {
         timeline.with(|t| {
             t.as_ref().map_or(0, |t| {
+                if !details && let Some(chat) = &t.bot_chat {
+                    return chat.rows.len() + usize::from(chat_footer(t, chat).is_some());
+                }
                 t.rows.len()
                     + usize::from(matches!(
                         t.state,
@@ -41,6 +73,14 @@ pub(crate) fn transcript(open: crate::session::Open, handle: ElementRef) -> impl
             timeline.with(|t| {
                 let t = t.as_ref()?;
                 let index = at.index();
+                if !details && let Some(chat) = &t.bot_chat {
+                    return chat
+                        .rows
+                        .get(index)
+                        .cloned()
+                        .map(Item::Chat)
+                        .or_else(|| chat_footer(t, chat));
+                }
                 if let Some(row) = t.rows.get(index) {
                     return Some(Item::Row(row.clone(), took(t, index)));
                 }
@@ -66,6 +106,8 @@ pub(crate) fn transcript(open: crate::session::Open, handle: ElementRef) -> impl
                 {
                     return None;
                 }
+                Item::Chat(row) => crate::bot_chat::draw(row, open, showing, steps)?,
+                Item::Activity(activity) => crate::bot_chat::activity(activity),
                 Item::Row(row, took) => draw(row, took, showing, steps),
                 Item::Failed(message) => {
                     line(Icon::Failed, format!("Failed · {message}")).into_element()
@@ -77,7 +119,12 @@ pub(crate) fn transcript(open: crate::session::Open, handle: ElementRef) -> impl
     })
     .element_ref(&handle)
     .keys(move || {
-        let start = open.first.get();
+        let start =
+            if !details && timeline.with(|t| t.as_ref().is_some_and(|t| t.bot_chat.is_some())) {
+                open.chat_first.get()
+            } else {
+                open.first.get()
+            };
         start..start + count() as i64
     })
     .on_load_more_at_start(move || open.earlier())
@@ -86,7 +133,11 @@ pub(crate) fn transcript(open: crate::session::Open, handle: ElementRef) -> impl
     .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)
     .estimated_item_size(px(120.0))
     .content_padding_top(px(16.0))
-    .test_id("transcript")
+    .test_id(if details {
+        "chat-transcript"
+    } else {
+        "transcript"
+    })
     .flex_1();
     let details = scroll()
         .h(move || window().height * 0.55)
@@ -109,7 +160,7 @@ fn took(timeline: &SessionTimeline, row: usize) -> Option<String> {
     turn.took.map(took_text)
 }
 
-fn draw(
+pub(crate) fn draw(
     row: TimelineRow,
     took: Option<String>,
     showing: Signal<bool>,
@@ -216,7 +267,7 @@ fn draw(
     }
 }
 
-fn line(glyph: Icon, label: String) -> impl IntoElement {
+pub(crate) fn line(glyph: Icon, label: String) -> impl IntoElement {
     view()
         .flex_row()
         .items_center()

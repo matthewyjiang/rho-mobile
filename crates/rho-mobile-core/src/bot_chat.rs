@@ -1,7 +1,7 @@
 //! A bot's session as a chat: what the person and people on Discord wrote,
 //! and a box for each message the bot sent. What it did for that stays out
-//! while details are hidden, as rho-ui's default bot chat hides them. How a
-//! turn ended that sent nothing always shows.
+//! while details are hidden, as rho-ui's default bot chat hides them. Only a turn its person
+//! took part in can show text the bot never sent.
 
 use std::collections::HashSet;
 
@@ -12,6 +12,7 @@ use crate::{
     image,
     timeline::{
         index, BotChat, BotChatActivity, BotChatRow, BotReaction, DiscordChatLine, TimelineRow,
+        TurnState,
     },
 };
 
@@ -22,10 +23,10 @@ const SHOWN: usize = 4;
 const REACTION: usize = 12;
 
 /// Where the bot speaks.
-#[derive(Clone, Copy)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Seat {
     /// To its person alone.
-    Private,
+    Private(std::collections::HashMap<String, String>),
     /// In a Discord channel.
     Channel,
 }
@@ -59,7 +60,7 @@ pub(crate) struct View<'a> {
     pub entries: &'a [Entry],
     pub base: usize,
     pub names: &'a ModelNames,
-    pub seat: Seat,
+    pub seat: &'a Seat,
     pub history: History,
     pub arrived: &'a HashSet<String>,
 }
@@ -151,7 +152,7 @@ fn message(ix: usize, at: usize, source: &[Row], view: &View<'_>) -> Option<BotC
             entry: id,
             text: message.text().to_owned(),
         }),
-        Entry::Surface(_) => Some(BotChatRow::Detail {
+        Entry::Surface(_) | Entry::Handoff(_) => Some(BotChatRow::Detail {
             row: TimelineRow::of(&source[at], &source[..at], entries, view.base, view.names),
         }),
         Entry::Notice(notice) if notice.ends_bot_approval() => Some(BotChatRow::Detail {
@@ -163,7 +164,6 @@ fn message(ix: usize, at: usize, source: &[Row], view: &View<'_>) -> Option<BotC
         | Entry::Agent(_)
         | Entry::Notice(_)
         | Entry::Compaction(_)
-        | Entry::Handoff(_)
         | Entry::Child(_)
         | Entry::Wake(_)
         | Entry::Thought(_) => None,
@@ -175,16 +175,27 @@ fn sent_post(ix: usize, view: &View<'_>) -> Option<BotChatRow> {
         return None;
     };
     let post = tool.post()?;
+    let mut labels = Vec::new();
+    if let (Seat::Private(channels), Some(id)) = (view.seat, &post.destination) {
+        let channel = channels.get(id).unwrap_or(id);
+        if tool.status() == ToolStatus::Failed {
+            return Some(BotChatRow::Ending {
+                entry: index(view.base + ix),
+                text: format!("Couldn't post to #{channel}"),
+                failed: true,
+            });
+        }
+        labels.push(format!("To #{channel}"));
+    }
     if tool.status() != ToolStatus::Done {
         return None;
     }
     Some(BotChatRow::Post {
         entry: index(view.base + ix),
         text: post.text.clone(),
-        mentions: post
-            .mentions
-            .iter()
-            .map(|name| format!("@{name}"))
+        mentions: labels
+            .into_iter()
+            .chain(post.mentions.iter().map(|name| format!("@{name}")))
             .collect::<Vec<_>>()
             .join(" "),
         arrived: view.arrived.contains(tool.id()),
@@ -213,17 +224,7 @@ fn ending_after(at: usize, view: &View<'_>) -> Option<BotChatRow> {
             return None;
         }
         Ending::Silent(_) => ("Ended without an answer.".to_owned(), false),
-        Ending::Cut(CutShort::Failed { reason }) => {
-            let text = reason
-                .as_deref()
-                .map(str::trim)
-                .filter(|why| !why.is_empty())
-                .map_or_else(
-                    || "Couldn't answer.".to_owned(),
-                    |why| format!("Couldn't answer. {}", in_short(why)),
-                );
-            (text, true)
-        }
+        Ending::Cut(CutShort::Failed { reason }) => (failure(reason.as_deref()), true),
         Ending::Cut(cut) => (cut_words(cut), false),
     };
     let entry = timeline
@@ -237,6 +238,31 @@ fn ending_after(at: usize, view: &View<'_>) -> Option<BotChatRow> {
     })
 }
 
+fn failure(reason: Option<&str>) -> String {
+    reason
+        .map(str::trim)
+        .filter(|why| !why.is_empty())
+        .map_or_else(
+            || "Couldn't answer.".to_owned(),
+            |why| format!("Couldn't answer. {}", in_short(why)),
+        )
+}
+
+impl BotChat {
+    /// A new turn can fail before it adds any rows of its own.
+    #[must_use]
+    pub fn shows_cut(&self, state: &TurnState) -> bool {
+        let Some(BotChatRow::Ending { text, .. }) = self.rows.last() else {
+            return false;
+        };
+        match state {
+            TurnState::Cancelled => *text == cut_words(&CutShort::Stopped),
+            TurnState::Failed { message } => *text == failure(Some(message)),
+            _ => false,
+        }
+    }
+}
+
 enum Ending<'a> {
     Cut(&'a CutShort),
     Silent(Option<usize>),
@@ -245,27 +271,57 @@ enum Ending<'a> {
 fn ending<'a>(turn: usize, view: &View<'a>) -> Option<Ending<'a>> {
     let timeline = view.timeline;
     let entries = view.entries;
-    let private = matches!(view.seat, Seat::Private);
+    let private = matches!(view.seat, Seat::Private(_));
     let joined = timeline.joined(turn, entries);
     let last = joined.end.checked_sub(1)?;
     if let Some(cut) = timeline.cut_short(last, entries) {
         return Some(Ending::Cut(cut));
     }
     let whole = joined.start > 0 || matches!(view.history, History::Complete);
-    if !whole || !timeline.is_answered(last, entries) {
+    if !whole || !timeline.is_answered(last, entries) || !asked_here(view, &joined) {
         return None;
     }
     let mut ran = timeline.entries_of(joined);
     let said = entries.get(ran.clone())?;
     let shown = |entry: &Entry| private && matches!(entry, Entry::Surface(_));
-    if said
-        .iter()
-        .any(|entry| sent(entry) || reaction(entry).is_some() || shown(entry))
-    {
+    if said.iter().any(|entry| {
+        sent(entry).is_some_and(|post| post.destination.is_none())
+            || reaction(entry).is_some()
+            || shown(entry)
+    }) {
         return None;
     }
     let wrote = |ix: &usize| matches!(entries.get(*ix), Some(Entry::Agent(message)) if !message.text().trim().is_empty());
-    Some(Ending::Silent(ran.rfind(wrote).filter(|_| private)))
+    let written = ran.rfind(wrote).filter(|_| private);
+    if written.is_none() && said.iter().any(|entry| sent(entry).is_some()) {
+        return None;
+    }
+    Some(Ending::Silent(written))
+}
+
+// As in rho-ui's daemon_turn, adjacent cards belong to the turn they open,
+// not to the preceding turn whose last row they can share on replay.
+fn asked_here(view: &View<'_>, joined: &std::ops::Range<usize>) -> bool {
+    let rows = view.timeline.rows();
+    let start = |turn| {
+        let Some(&opener) = view.timeline.turns().get(turn) else {
+            return rows.len();
+        };
+        let news = (0..opener).rev().take_while(|&row| {
+            matches!(rows[row], Row::Message(ix) if matches!(&view.entries[ix], Entry::Notice(n) if n.is_card() && !n.ends_bot_approval()))
+        }).count();
+        opener - news
+    };
+    rows[start(joined.start)..start(joined.end)]
+        .iter()
+        .any(|row| {
+            let Row::Message(ix) = row else { return false };
+            match &view.entries[*ix] {
+                Entry::User(m) => m.origin().is_none() || m.asked().is_some(),
+                Entry::Notice(n) => n.is_answer(),
+                _ => false,
+            }
+        })
 }
 
 fn reaction_to(ix: usize, timeline: &Timeline, entries: &[Entry]) -> Option<BotReaction> {
@@ -287,8 +343,11 @@ fn reaction_to(ix: usize, timeline: &Timeline, entries: &[Entry]) -> Option<BotR
     })
 }
 
-fn sent(entry: &Entry) -> bool {
-    matches!(entry, Entry::Tool(tool) if tool.status() == ToolStatus::Done && tool.post().is_some())
+fn sent(entry: &Entry) -> Option<&rho_ui_core::Post> {
+    match entry {
+        Entry::Tool(tool) if tool.status() == ToolStatus::Done => tool.post(),
+        _ => None,
+    }
 }
 
 fn reaction(entry: &Entry) -> Option<&str> {
