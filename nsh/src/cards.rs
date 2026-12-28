@@ -34,18 +34,22 @@ fn requests<F: Future<Output = Result<(), ClientError>> + 'static>(
         let current = inputs.with_untracked(|queue| queue.first().cloned());
         current.map(|prompt| {
             let leaving = computed(move || oldest.get() != Some(id) || replay.get() != generation);
-            let slide = motion().entering(
-                MotionSpec::new(KeyframeTiming::new(SWAP_MS))
-                    .values(MotionChannel::TranslateY, [REPLY_RISE, 0.0])
-                    .values(MotionChannel::Opacity, [0.0, 1.0]),
-            );
+            let slide = untracked(|| {
+                motion().entering(
+                    MotionSpec::new(KeyframeTiming::new(SWAP_MS))
+                        .values(MotionChannel::TranslateY, [REPLY_RISE, 0.0])
+                        .values(MotionChannel::Opacity, [0.0, 1.0]),
+                )
+            });
             effect(move || {
                 if leaving.get() {
-                    let exit = slide.play(
-                        MotionSpec::new(KeyframeTiming::new(SWAP_MS))
-                            .values(MotionChannel::TranslateY, [0.0, REPLY_RISE])
-                            .values(MotionChannel::Opacity, [1.0, 0.0]),
-                    );
+                    let exit = untracked(|| {
+                        slide.play(
+                            MotionSpec::new(KeyframeTiming::new(SWAP_MS))
+                                .values(MotionChannel::TranslateY, [0.0, REPLY_RISE])
+                                .values(MotionChannel::Opacity, [1.0, 0.0]),
+                        )
+                    });
                     spawn(async move {
                         exit.await;
                         shown.set(oldest.get().map(|id| (generation, id)));
@@ -542,6 +546,8 @@ mod tests {
         let replayed = app.screen().id("label:Deny")?;
         assert_ne!(original, replayed);
         app.type_text("id:answer-field", "Later")?;
+        app.set_environment("reduce motion", |env| env.reduce_motion = true)?;
+        assert_eq!(app.screen().input_text("id:answer-field")?, Some("Later"));
         app.press("label:Deny")?;
         app.wait(DOUBLE_TAP)?;
         assert!(app.screen().matches("text:Sent 0")?);
