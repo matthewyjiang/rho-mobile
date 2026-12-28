@@ -86,11 +86,10 @@ pub(super) struct Settings {
 }
 
 impl Open {
-    fn settings(&self, channel: bool) -> Option<SessionSettings> {
+    fn settings(&self, mode: Option<&Choices<PermissionMode>>) -> Option<SessionSettings> {
         let engine = self.session.engine();
         let options = self.session.options()?;
         let pending = &self.settings;
-        let mode = options.permission_mode().filter(|_| !channel);
         let reasoning = options
             .reasoning()
             .filter(|_| engine.unavailable(Capability::ModelSettings).is_none());
@@ -102,8 +101,7 @@ impl Open {
                 .runtimes
                 .iter()
                 .find(|r| r.runtime == runtime)
-                .map(|r| r.models.clone())
-                .unwrap_or_default(),
+                .map_or_else(Vec::new, |r| r.models.clone()),
         };
         let current = choices.current();
         let model = models
@@ -127,10 +125,7 @@ impl Open {
                 })
                 .collect(),
             reasoning: reasoning.map(|r| pending.reasoning.unwrap_or(r.current())),
-            levels: reasoning
-                .map(Choices::available)
-                .unwrap_or_default()
-                .to_vec(),
+            levels: reasoning.map_or_else(Vec::new, |r| r.available().to_vec()),
             model,
             models: if engine.unavailable(Capability::SwitchModel).is_none() {
                 models
@@ -306,7 +301,12 @@ impl Client {
         {
             return Err(unavailable());
         }
-        let settings = open.settings(channel).ok_or_else(unavailable)?;
+        let mode = open
+            .session
+            .options()
+            .and_then(SessionOptions::permission_mode)
+            .filter(|_| !channel);
+        let settings = open.settings(mode).ok_or_else(unavailable)?;
         f(&link, events, open, generation, settings)
     }
 }

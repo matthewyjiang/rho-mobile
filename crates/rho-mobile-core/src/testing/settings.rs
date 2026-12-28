@@ -70,7 +70,7 @@ fn choices_during_a_turn_can_be_cancelled_or_carried_out() {
         let fake = FakeMachine::start();
         let client = open(&fake, "old").await;
         client
-            .prompt("desk", "old", "wait", vec![], &PromptKey::new())
+            .prompt("desk", "old", "flaky", vec![], &PromptKey::new())
             .await
             .expect("prompt");
         while !matches!(
