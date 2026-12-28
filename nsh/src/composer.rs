@@ -115,22 +115,33 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
                                         theme().primary
                                     }
                                 })
+                                .when(!reduce_motion(), |v| {
+                                    v.transition_colors().duration(crate::design::SWAP_MS)
+                                })
                                 .child(
-                                    when(stop, || {
-                                        view()
-                                            .size(px(14.0))
-                                            .rounded(px(3.0))
-                                            .bg(move || theme().background)
-                                    })
-                                    .otherwise(move || {
-                                        icon(Icon::Send, 22.0, move || {
-                                            if empty() {
+                                    view()
+                                        .absolute()
+                                        .size(px(14.0))
+                                        .rounded(px(3.0))
+                                        .bg(move || theme().background)
+                                        .opacity(move || if stop() { 1.0 } else { 0.0_f32 })
+                                        .when(!reduce_motion(), |v| {
+                                            v.transition_opacity().duration(crate::design::SWAP_MS)
+                                        }),
+                                )
+                                .child(
+                                    view()
+                                        .opacity(move || if stop() { 0.0_f32 } else { 1.0 })
+                                        .when(!reduce_motion(), |v| {
+                                            v.transition_opacity().duration(crate::design::SWAP_MS)
+                                        })
+                                        .child(icon(Icon::Send, 22.0, move || {
+                                            if empty() && !stop() {
                                                 quiet()
                                             } else {
                                                 theme().primary_foreground
                                             }
-                                        })
-                                    }),
+                                        })),
                                 ),
                         ),
                 ),

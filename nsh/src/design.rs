@@ -2,6 +2,17 @@
 
 use nsh_core::prelude::*;
 
+pub(crate) const SWAP_MS: f32 = 160.0;
+pub(crate) const SEND_RISE: f32 = 36.0;
+pub(crate) const REPLY_RISE: f32 = 8.0;
+pub(crate) const SETTLE: Spring = Spring {
+    stiffness: 560.0,
+    damping: 34.0,
+    mass: 1.0,
+    velocity: None,
+    frame_rate: None,
+};
+
 /// Between the parts of one thing, rho-ui's `space::PART`.
 pub(crate) const PART: Points = px(4.0);
 /// Between separate controls side by side, rho-ui's `space::SIBLING`.

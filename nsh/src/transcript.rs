@@ -13,6 +13,45 @@ use crate::design::{
     SMALL_LINE, XSMALL, icon, ink, link, quiet, thought,
 };
 
+const FOLLOW: Points = px(40.0);
+
+#[derive(Clone, Default)]
+pub(crate) struct Arrivals {
+    away: bool,
+    pub pending: Vec<u32>,
+}
+
+impl Arrivals {
+    pub fn changed(&mut self, before: usize, change: &rho_mobile_core::TimelineChange) {
+        if let Some(from) = change.truncated_entry {
+            self.pending.retain(|entry| *entry < from);
+        }
+        if !self.away && change.truncated_entry.is_none() {
+            let added = before.saturating_sub(change.rows_from as usize);
+            self.pending.extend(
+                change
+                    .rows
+                    .iter()
+                    .skip(added)
+                    .filter_map(message)
+                    .map(|(entry, _)| entry),
+            );
+        }
+    }
+}
+
+fn message(row: &TimelineRow) -> Option<(u32, bool)> {
+    match row {
+        TimelineRow::User {
+            entry,
+            origin: None,
+            ..
+        } => Some((*entry, true)),
+        TimelineRow::Agent { entry, .. } => Some((*entry, false)),
+        _ => None,
+    }
+}
+
 #[derive(Clone, PartialEq)]
 enum Item {
     Row(TimelineRow, Option<String>),
@@ -91,31 +130,65 @@ fn messages(open: crate::session::Open, handle: ElementRef, details: bool) -> im
                 }
             })
         });
-        view().px_4().items_center().child(dynamic(move || {
-            let body = match item.get()? {
-                Item::Row(
-                    TimelineRow::Wake {
-                        explained: true, ..
-                    },
-                    _,
-                ) => return None,
-                Item::Row(TimelineRow::Surface { surface, call, .. }, _)
-                    if !open
-                        .surfaces
-                        .with(|calls| calls.get(&surface) == Some(&call)) =>
-                {
-                    return None;
-                }
-                Item::Chat(row) => crate::bot_chat::draw(row, open, showing, steps)?,
-                Item::Activity(activity) => crate::bot_chat::activity(activity),
-                Item::Row(row, took) => draw(row, took, showing, steps),
-                Item::Failed(message) => {
-                    line(Icon::Failed, format!("Failed · {message}")).into_element()
-                }
-                Item::Stopped => line(Icon::Stopped, "Stopped".into()).into_element(),
-            };
-            Some(view().w_full().max_w(CONTENT_WIDTH).pb(GROUP).child(body))
-        }))
+        // Keep the entrance mounted while the inner text streams. A recycled
+        // cell can claim an event only once, even if it returns to this entry.
+        let identity = computed(move || {
+            item.with(|item| match item {
+                Some(Item::Row(row, _)) => message(row),
+                _ => None,
+            })
+        });
+        dynamic(move || {
+            open.replay.get();
+            let mut entrance = None;
+            if let Some((entry, sent)) = identity.get() {
+                open.arrivals.update(|a| {
+                    if let Some(index) = a.pending.iter().position(|id| *id == entry) {
+                        a.pending.swap_remove(index);
+                        entrance = Some(sent);
+                    }
+                });
+            }
+            let mut cell = view().px_4().items_center();
+            if let Some(sent) = entrance
+                && !reduce_motion()
+            {
+                let spec = MotionSpec::new(KeyframeTiming::new(design::SWAP_MS));
+                let spec = if sent {
+                    spec.values(MotionChannel::TranslateY, [design::SEND_RISE, 0.0])
+                        .spring(design::SETTLE)
+                } else {
+                    spec.values(MotionChannel::TranslateY, [design::REPLY_RISE, 0.0])
+                        .values(MotionChannel::Opacity, [0.0, 1.0])
+                };
+                cell = cell.bind_motion(&motion().entering(spec));
+            }
+            cell.child(dynamic(move || {
+                let body = match item.get()? {
+                    Item::Row(
+                        TimelineRow::Wake {
+                            explained: true, ..
+                        },
+                        _,
+                    ) => return None,
+                    Item::Row(TimelineRow::Surface { surface, call, .. }, _)
+                        if !open
+                            .surfaces
+                            .with(|calls| calls.get(&surface) == Some(&call)) =>
+                    {
+                        return None;
+                    }
+                    Item::Chat(row) => crate::bot_chat::draw(row, open, showing, steps)?,
+                    Item::Activity(activity) => crate::bot_chat::activity(activity),
+                    Item::Row(row, took) => draw(row, took, showing, steps),
+                    Item::Failed(message) => {
+                        line(Icon::Failed, format!("Failed · {message}")).into_element()
+                    }
+                    Item::Stopped => line(Icon::Stopped, "Stopped".into()).into_element(),
+                };
+                Some(view().w_full().max_w(CONTENT_WIDTH).pb(GROUP).child(body))
+            }))
+        })
     })
     .element_ref(&handle)
     .keys(move || {
@@ -129,7 +202,15 @@ fn messages(open: crate::session::Open, handle: ElementRef, details: bool) -> im
     })
     .on_load_more_at_start(move || open.earlier())
     .initial_scroll_at_end()
-    .follow_end(px(40.0))
+    .follow_end(FOLLOW)
+    .on_scroll(move |e: &ScrollEvent| {
+        open.arrivals.update(|a| {
+            a.away = e.content_size.height - e.offset.y - e.size.height > FOLLOW;
+            if a.away {
+                a.pending.clear();
+            }
+        })
+    })
     .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)
     .estimated_item_size(px(120.0))
     .content_padding_top(px(16.0))
