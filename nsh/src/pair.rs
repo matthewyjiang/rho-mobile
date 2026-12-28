@@ -193,7 +193,7 @@ impl Pair {
                         .bg(design::chrome)
                         .pt_safe_area()
                         .pb(move || safe_area().bottom)
-                        .child(crate::header("Pair a machine".into(), back))
+                        .child(crate::header("Pair a machine".into(), back, None))
                         .child(dynamic(move || {
                             panel(self.step.get(), false, move || self.paste(live, done))
                         })),
