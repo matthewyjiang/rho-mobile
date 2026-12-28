@@ -772,9 +772,11 @@ impl Client {
             SendOutcome::Sent(turn) => turn,
             SendOutcome::Refused(error) => return Err(error),
         };
-        link.change_open(&self.inner, session, |open| {
-            open.session.turn_began(&turn, sent_after.as_ref());
-        });
+        if let rho_ui_core::Prompted::Began(turn) = turn {
+            link.change_open(&self.inner, session, |open| {
+                open.session.turn_began(&turn, sent_after.as_ref());
+            });
+        }
         // A session's first prompt saves it, and a turn that starts and
         // ends between two job reads changes no work under way: listed
         // again, as rho-ui's desktop lists once a prompt was taken.
@@ -853,11 +855,25 @@ impl Client {
     /// # Errors
     ///
     /// As the daemon refuses.
-    pub async fn stop(&self, machine: &str, session: &str) -> Result<(), ClientError> {
+    #[uniffi::method(default(shown = None))]
+    pub async fn stop(
+        &self,
+        machine: &str,
+        session: &str,
+        shown: Option<crate::RunningTurn>,
+    ) -> Result<(), ClientError> {
         let link = self.inner.machine(machine)?;
         let (daemon, _write) = link.daemon_for_write(machine)?;
         link.state().writable(session)?;
-        daemon.cancel(&SessionId::from(session)).await?;
+        let shown = match shown {
+            Some(turn) => turn,
+            None => match self.timeline(machine, session)?.state {
+                crate::TurnState::Running { turn } | crate::TurnState::NeedsYou { turn } => turn,
+                _ => return Ok(()),
+            },
+        };
+        let turn = shown.key.as_ref().map(|key| &key.0);
+        daemon.cancel(&SessionId::from(session), turn).await?;
         Ok(())
     }
 
@@ -3406,7 +3422,16 @@ impl Open {
                 .is_none()
         });
         let continuable = self.continues;
+        let queue = session.queue();
         Composing {
+            queued: queue.messages.first().map(|next| {
+                let status =
+                    queue
+                        .problem
+                        .as_deref()
+                        .unwrap_or(if queue.held { "Held" } else { "Queued" });
+                format!("{status} ({}): {}", queue.messages.len(), next.text)
+            }),
             writer: match self.writer {
                 Writer::Person | Writer::Joining { .. } => SessionWriter::Person,
                 Writer::Run => SessionWriter::Run {
@@ -3477,7 +3502,7 @@ mod tests {
             Err(ClientError::NotAttached { .. })
         ));
         assert!(matches!(
-            client.stop("devbox", "work").await,
+            client.stop("devbox", "work", None).await,
             Err(ClientError::NotAttached { .. })
         ));
         assert!(matches!(
@@ -3597,7 +3622,7 @@ mod tests {
                 // The synthetic detach only reached the client, not the fake daemon.
                 client.detach("devbox", "work").await.expect("leave work");
                 assert!(matches!(
-                    client.stop("devbox", "work").await,
+                    client.stop("devbox", "work", None).await,
                     Err(ClientError::NotAttached { .. })
                 ));
                 client

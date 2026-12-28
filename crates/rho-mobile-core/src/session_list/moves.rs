@@ -57,7 +57,7 @@ impl Snooze {
 /// leaving the fold for its settled line, and Restore brings it back.
 pub(super) fn moves(row: &Row) -> Vec<SessionMove> {
     use SessionMove::{Pin, Restore, Settle, Unpin};
-    let pin = match (row.family, row.pinned) {
+    let pin = match (row.family, &row.pinned) {
         (Family::Top(_), Some(_)) => Some(Unpin),
         (Family::Top(_), None) => row.saved.then_some(Pin),
         (Family::Started { .. } | Family::Hidden, _) => None,

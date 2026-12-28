@@ -111,6 +111,7 @@ impl Sessions {
             .active
             .iter()
             .map(|job| JobSession {
+                kind: job.kind(),
                 workspace: self.workspaces.index(&machine, job.cwd()),
                 id: key(job.session()),
                 cwd: job.cwd().to_path_buf(),
@@ -142,16 +143,10 @@ impl Sessions {
         let rho_ui_core::SessionListing {
             sessions,
             remote,
-            // The sessions `machine`'s outside agents started elsewhere stay
-            // out: the phone has no line for the holder they fold under,
-            // rho-ui's row of the agent's MCP server token. Each lists on its
-            // own where the phone reaches its machine, whose daemon names
-            // `machine` as what started it (`started_by`), as its row's
-            // origin says (`ListRow::origin`).
-            by_holder: _,
+            by_holder,
         } = listing;
         let key = |id: &SessionId| SessionKey::new(machine.clone(), id.clone());
-        let remote = remote
+        let mut remote: Vec<_> = remote
             .into_iter()
             .map(|session| {
                 let there = self.list.machine_of(&session.address.machine);
@@ -169,10 +164,26 @@ impl Sessions {
                 }
             })
             .collect();
+        remote.extend(by_holder.into_iter().map(|session| {
+            let there = self.list.machine_of(&session.address.machine);
+            RemoteSession {
+                workspace: self.workspaces.index(&there, &session.cwd),
+                by: StartedBy::Holder(session.holder.into()),
+                machine: session.machine.into(),
+                title: session.title.map(Into::into),
+                updated: i64::try_from(session.updated_at).unwrap_or(i64::MAX),
+                detached_since: session
+                    .detached_since
+                    .map(|x| i64::try_from(x).unwrap_or(i64::MAX)),
+                address: session.address,
+                cwd: session.cwd,
+            }
+        }));
         self.list.set_remote(machine, remote);
         let saved = sessions
             .into_iter()
             .map(|session| SavedSession {
+                place: session.place().cloned(),
                 id: key(session.id()),
                 workspace: self.workspaces.index(machine, session.cwd()),
                 added: (session.added_dirs().iter())
@@ -241,7 +252,7 @@ impl Sessions {
     pub(crate) fn sync_bots(&mut self, bots: &Bots) -> bool {
         let mut changed = self.list.await_bots(bots.asked());
         for (machine, bot) in bots.known() {
-            changed |= self.list.set_bot(&machine, bot);
+            changed |= self.list.set_bots(&machine, bot);
         }
         changed
     }
@@ -395,6 +406,7 @@ impl Sessions {
                 .collect()
         });
         let live = LiveSession {
+            typing: false,
             id: key,
             cwd,
             title: live.title,

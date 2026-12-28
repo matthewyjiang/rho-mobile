@@ -181,7 +181,12 @@ fn sent_post(ix: usize, view: &View<'_>) -> Option<BotChatRow> {
     Some(BotChatRow::Post {
         entry: index(view.base + ix),
         text: post.text.clone(),
-        mentions: post.mentions.clone(),
+        mentions: post
+            .mentions
+            .iter()
+            .map(|name| format!("@{name}"))
+            .collect::<Vec<_>>()
+            .join(" "),
         arrived: view.arrived.contains(tool.id()),
     })
 }

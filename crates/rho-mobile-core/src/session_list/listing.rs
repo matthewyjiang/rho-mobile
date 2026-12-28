@@ -152,6 +152,10 @@ pub enum ListBotKind {
     Chat {
         /// The bot's selected face.
         face: BotFace,
+        /// The selected bot on a machine that supports several.
+        id: Option<String>,
+        /// The bot needs attention or left an unread message.
+        unread: bool,
         /// True when the chat has never been opened (`id == "bot:"`) and
         /// opens through `Client::open_bot`.
         stand_in: bool,
@@ -161,6 +165,8 @@ pub enum ListBotKind {
         /// Channel id when the row stands in and opens through
         /// `Client::open_bot_channel`; `None` when the session opens directly.
         open_channel_id: Option<String>,
+        /// Bot to open the channel through on a multi-bot daemon.
+        owner: Option<String>,
     },
 }
 
@@ -492,7 +498,11 @@ fn sections(
         let Some(line) = line(list, item, index, pull_requests) else {
             continue;
         };
+        let bot = matches!(item, Item::Session(ix) if list.row_at(ix).bot.is_some());
         if sections.is_empty() {
+            let id = if bot { "bots" } else { "sessions" };
+            start(&mut sections, id.to_owned(), None);
+        } else if !bot && sections.last().is_some_and(|section| section.id == "bots") {
             start(&mut sections, "sessions".to_owned(), None);
         }
         if let Some(last) = sections.last_mut() {
@@ -552,23 +562,27 @@ pub(super) fn list_row<'a>(
             detached_since: heard.detached_since,
         }),
         origin: list.origin(row).map(SessionOrigin::of),
-        bot: bot_kind(row),
+        bot: bot_kind(list, row),
     }
 }
 
-fn bot_kind(row: &Row) -> Option<ListBotKind> {
+fn bot_kind(list: &SessionList, row: &Row) -> Option<ListBotKind> {
     if let Some(face) = row.bot {
         return Some(ListBotKind::Chat {
             face: face.into(),
-            stand_in: matches!(row.opens_through_bot(), Some(BotSeat::Chat)),
+            id: row.bot_id.as_ref().map(|id| id.as_str().to_owned()),
+            unread: list.bot_calls(row).is_some(),
+            stand_in: matches!(row.opens_through_bot(), Some(BotSeat { channel: None, .. })),
         });
     }
     if row.is_channels() {
-        let open_channel_id = match row.opens_through_bot() {
-            Some(BotSeat::Channel(id)) => Some(id.clone()),
-            _ => None,
-        };
-        return Some(ListBotKind::Channel { open_channel_id });
+        let seat = row.opens_through_bot();
+        return Some(ListBotKind::Channel {
+            open_channel_id: seat.and_then(|seat| seat.channel.clone()),
+            owner: seat
+                .and_then(|seat| seat.owner.as_ref())
+                .map(|id| id.as_str().to_owned()),
+        });
     }
     None
 }
@@ -619,7 +633,6 @@ fn line(
                     .as_ref()
                     .and_then(|id| index.get(id).copied()),
                 working: count(counts.working),
-                done: count(counts.done),
                 ..InboxActivity::default()
             });
             let channels = if row.bot.is_some() {
@@ -730,7 +743,7 @@ pub(super) fn rollup_mark(rollup: Rollup) -> Mark {
         Some(Says::Status(status)) => status_mark(status),
         Some(Says::Note(note)) => note_mark(note),
         Some(Says::State(state)) => state_mark(state),
-        None => Mark {
+        None | Some(Says::Idle) => Mark {
             kind: MarkKind::Idle,
             progress: None,
             state: None,
@@ -760,7 +773,6 @@ fn under_mark(counts: Counts) -> Option<UnderMark> {
     let (count, kind, one, many) = [
         (counts.waiting, MarkKind::NeedsYou, "needs you", "need you"),
         (counts.failed, MarkKind::Failed, "failed", "failed"),
-        (counts.done, MarkKind::Done, "done", "done"),
         (counts.working, MarkKind::Working, "working", "working"),
     ]
     .into_iter()
@@ -928,7 +940,7 @@ mod tests {
                 agents: 3,
                 waiting: 2,
                 failed: 1,
-                done: 1,
+                in_progress: 1,
                 working: 1,
             }),
         });

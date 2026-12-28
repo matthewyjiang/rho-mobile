@@ -20,6 +20,7 @@ pub(crate) struct Live {
     pub client: Signal<Arc<Client>>,
     machines: Signal<Vec<LiveMachine>>,
     pub sessions: Signal<SessionListing>,
+    pub unreadable_bots: Signal<Vec<String>>,
     retiring: Stored<HashMap<String, usize>>,
     pub open: Signal<Option<Open>>,
 }
@@ -31,6 +32,7 @@ impl Live {
             client: signal_with(client.clone(), SignalEquals::Never),
             machines: signal(Vec::new()),
             sessions: signal(SessionListing::default()),
+            unreadable_bots: signal(Vec::new()),
             retiring: stored(HashMap::new()),
             open: signal(None),
         };
@@ -166,6 +168,14 @@ impl Live {
                         .update(|rows| rows.retain(|row| row.saved.id != machine));
                 }
             }
+            BotsChanged { bots } => self.unreadable_bots.set(
+                bots.into_iter()
+                    .filter(|entry| {
+                        matches!(entry.listing, rho_mobile_core::BotListing::Failed { .. })
+                    })
+                    .map(|entry| entry.machine)
+                    .collect(),
+            ),
             SessionsChanged { list } => {
                 self.sessions
                     .set(if self.retiring.with(|counts| counts.is_empty()) {

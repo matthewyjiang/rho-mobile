@@ -405,6 +405,39 @@ fn short_temp_dir() {
 }
 
 impl FakeMachine {
+    /// A machine whose roster cannot be read.
+    pub fn unreadable_bots() -> Self {
+        Self::with(Script {
+            bot: BotMethods::Refused,
+            ..Script::default()
+        })
+    }
+
+    /// Two unopened private chats and a channel of the second bot.
+    pub fn two_bots() -> Self {
+        use rho_ui_core::{Bot, BotChannel, BotDiscord, BotFace, BotServer};
+        let machine = Self::with(Script {
+            bot: BotMethods::Multiple,
+            ..Script::default()
+        });
+        machine
+            .daemon
+            .add_bot(Bot::new("Willow", BotFace::Cat, None, None));
+        let mut discord = BotDiscord::new("app", "owner", "invite");
+        let mut channel = BotChannel::new(
+            "room",
+            "garden",
+            BotServer::new("server", "Garden"),
+            machine.root.clone(),
+        );
+        channel.session = Some(rho_ui_core::SessionId::from("garden").into());
+        discord.channels.push(channel);
+        machine
+            .daemon
+            .add_bot(Bot::new("Pine", BotFace::Sprout, None, Some(discord)));
+        machine
+    }
+
     /// Holds prompts so a test can cut the connection before the reply.
     pub fn hold_prompts(&self) {
         self.daemon.hold(Answers::Prompts);

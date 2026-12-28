@@ -1214,6 +1214,38 @@ fn a_turn_under_way_at_the_attach_runs_from_its_start() {
     });
 }
 
+#[test]
+fn stop_cancels_a_running_turn_even_before_its_key_arrives() {
+    let machine = Machine1::start(Script {
+        tui_job: TuiJob::Running,
+        ..Script::default()
+    });
+    let client = Client::new();
+    client.connect(&machine.machine(TOKEN)).expect("connect");
+    block_on(async {
+        connected(&client).await;
+        client.attach("devbox", TUI_SESSION).await.expect("attach");
+        let (_, timeline) = replaced(&client, TUI_SESSION).await;
+        let TurnState::Running { mut turn } = timeline.state else {
+            panic!("expected a running turn");
+        };
+        turn.key = None;
+        client
+            .stop("devbox", TUI_SESSION, Some(turn))
+            .await
+            .expect("stop");
+        until(&client, "cancelled", |event| match event {
+            ClientEvent::TurnChanged {
+                state: TurnState::Cancelled,
+                session,
+                ..
+            } if session == TUI_SESSION => Some(()),
+            _ => None,
+        })
+        .await;
+    });
+}
+
 /// A daemon that restarted replays the session after its last saved
 /// entry (`Reset`): the rows are rebuilt from what it sent again, as they
 /// were.

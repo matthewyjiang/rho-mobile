@@ -148,6 +148,8 @@ pub struct BotReaction {
 /// can continue it; after, the composer again, if it can.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Composing {
+    /// The next message waiting on the daemon, if any.
+    pub queued: Option<String>,
     /// Who writes it, and so what the person can send it.
     pub writer: SessionWriter,
     /// The agent it runs as, as the session says it, `default` included:
@@ -329,9 +331,15 @@ pub struct Turn {
     pub took: Option<Duration>,
 }
 
+/// Identifies the turn on screen even if the next one starts before Stop arrives.
+#[derive(Debug, PartialEq, Eq, uniffi::Object)]
+pub struct TurnKey(pub(crate) rho_ui_core::TurnId);
+
 /// The turn that runs.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct RunningTurn {
+    /// Absent when the daemon hasn't identified the turn.
+    pub key: Option<std::sync::Arc<TurnKey>>,
     /// Its index in [`SessionTimeline::turns`]; None while it has no row
     /// yet, as before the daemon echoes its prompt, or when its prompt is
     /// older than the rows the daemon replayed.
@@ -922,7 +930,7 @@ impl TimelineRow {
             },
             Some(Entry::Wake(wake)) => Self::Wake {
                 entry: at,
-                returned: index(wake.returned()),
+                returned: index(wake.children(entries).count()),
                 explained: explained(above, entries),
             },
             Some(Entry::Surface(shown)) => Self::Surface {
@@ -953,7 +961,7 @@ fn lines(notice: &Notice) -> Vec<NoticeLine> {
         NoticeLine::new(
             &item.text,
             notice.item_urgency(item),
-            notice.item_tone(item),
+            notice.tone(),
             Some(&item.subject),
         )
     });
