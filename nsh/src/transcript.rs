@@ -34,6 +34,16 @@ impl Arrivals {
             // A post can finish in an existing slot. Only the projection knows
             // which deliveries are live; raw assistant entries can be private notes.
             let Some(old) = &before.bot_chat else { return };
+            let arrived = |row: &BotChatRow| match row {
+                BotChatRow::Post {
+                    entry,
+                    arrived: true,
+                    ..
+                } => Some(*entry),
+                _ => None,
+            };
+            let previous: std::collections::HashSet<_> =
+                old.rows.iter().filter_map(arrived).collect();
             let last_person = old.rows.iter().rev().find_map(|row| match row {
                 BotChatRow::Person { entry, .. } => Some(*entry),
                 _ => None,
@@ -41,12 +51,7 @@ impl Arrivals {
             self.pending
                 .extend(chat.rows.iter().filter_map(|row| match row {
                     BotChatRow::Person { entry, .. } if Some(*entry) > last_person => Some(*entry),
-                    BotChatRow::Post {
-                        entry,
-                        arrived: true,
-                        ..
-                    } => Some(*entry),
-                    _ => None,
+                    _ => arrived(row).filter(|entry| !previous.contains(entry)),
                 }));
         } else {
             let added = before.rows.len().saturating_sub(change.rows_from as usize);
@@ -664,7 +669,7 @@ mod tests {
             mentions: String::new(),
             arrived,
         };
-        let chat = move |sent, delivered, arrived| {
+        let chat = move |sent, delivered| {
             bot.then(|| {
                 let mut rows = vec![post(1, "Earlier post", false)];
                 if sent {
@@ -676,7 +681,7 @@ mod tests {
                     });
                 }
                 if delivered {
-                    rows.push(post(82, "Answer", arrived));
+                    rows.push(post(82, "Answer", true));
                 }
                 BotChat {
                     rows,
@@ -694,7 +699,7 @@ mod tests {
                     turns: vec![],
                     state: TurnState::Idle,
                     earlier: None,
-                    bot_chat: chat(false, false, false),
+                    bot_chat: chat(false, false),
                     inputs: vec![],
                     composing: Composing {
                         queued: None,
@@ -722,9 +727,16 @@ mod tests {
                 },
             })
         };
+        let mounted = signal(true);
         view()
             .flex_1()
-            .child(transcript(open, element_ref()))
+            .child(when(mounted, move || transcript(open, element_ref())))
+            .child(
+                button()
+                    .test_id("toggle")
+                    .on_press(move || mounted.update(|m| *m = !*m))
+                    .child(text("Toggle")),
+            )
             .child(
                 button()
                     .test_id("reset")
@@ -743,7 +755,7 @@ mod tests {
                                 images: vec![],
                                 origin: None,
                             },
-                            chat(true, false, false),
+                            chat(true, false),
                         )
                     })
                     .child(text("Send")),
@@ -751,19 +763,19 @@ mod tests {
             .child(
                 button()
                     .test_id("reply")
-                    .on_press(move || change(81, reply(81, "Start"), chat(true, false, false)))
+                    .on_press(move || change(81, reply(81, "Start"), chat(true, false)))
                     .child(text("Reply")),
             )
             .child(
                 button()
                     .test_id("chunk")
-                    .on_press(move || change(81, reply(81, "Start here"), chat(true, true, false)))
+                    .on_press(move || change(81, reply(81, "Start here"), chat(true, true)))
                     .child(text("Chunk")),
             )
             .child(
                 button()
                     .test_id("post")
-                    .on_press(move || change(81, reply(81, "Note to self"), chat(true, true, true)))
+                    .on_press(move || change(81, reply(81, "Note to self"), chat(true, true)))
                     .child(text("Post")),
             )
     }
@@ -799,7 +811,12 @@ mod tests {
         app.press("id:post")?;
         app.wait_for("text:Answer")?;
         assert_eq!(count(), 2);
+        app.press("id:toggle")?;
+        assert!(!app.screen().matches("text:Answer")?);
         app.press("id:chunk")?;
+        app.press("id:toggle")?;
+        app.wait_for("text:Answer")?;
+        assert_eq!(count(), 2);
         app.press("id:reset")?;
         app.wait_for("text:Earlier post")?;
         assert_eq!(count(), 2);
