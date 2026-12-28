@@ -142,6 +142,13 @@ impl Live {
     }
     fn event(self, event: ClientEvent) {
         use ClientEvent::*;
+        if matches!(
+            event,
+            Connection { .. } | BotsChanged { .. } | SessionsChanged { .. }
+        ) && let Some(open) = self.open.get()
+        {
+            open.refresh_settings();
+        }
         match event {
             Connection {
                 machine,

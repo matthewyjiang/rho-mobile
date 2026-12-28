@@ -1,0 +1,401 @@
+//! A single control, compact until the editor has focus. The same choices
+//! drive the label, the checks and the handoff question.
+use crate::design::{BODY, GROUP, Icon, PART, SIBLING, SMALL, icon, ink, quiet};
+use nsh_base::{SheetEvent, button, input, sheet, theme};
+use nsh_core::prelude::*;
+use rho_mobile_core::{
+    ModelPick, PermissionMode, SessionSettings, SessionTimeline, SessionWriter, Setting,
+};
+
+type Choices = Signal<Option<SessionSettings>>;
+
+pub(crate) fn inactive(timeline: Signal<Option<SessionTimeline>>) -> impl IntoElement {
+    when(
+        move || {
+            timeline.with(|t| {
+                t.as_ref()
+                    .is_none_or(|t| t.composing.writer == SessionWriter::Person)
+            })
+        },
+        || {
+            view().items_end().px_4().pb_safe_area().child(
+                button()
+                    .disabled(true)
+                    .accessibility_label("Session settings")
+                    .size(px(48.))
+                    .flex_row()
+                    .items_center()
+                    .child(icon(Icon::Shield, 18., quiet))
+                    .child(icon(Icon::Open, 14., quiet)),
+            )
+        },
+    )
+}
+
+fn label(s: &SessionSettings) -> String {
+    [
+        s.mode.map(|m| m.label()),
+        Some(s.model.label.as_str()),
+        s.reasoning.map(|r| r.label()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
+pub(crate) fn picker(
+    choices: Choices,
+    focused: Signal<bool>,
+    editor: ElementRef,
+    choose: impl Fn(Setting) -> Option<ModelPick> + Copy + 'static,
+) -> impl IntoElement {
+    let showing = signal(false);
+    let restore = signal(false);
+    let active = move || choices.with(|s| s.is_some());
+    let trigger = button()
+        .test_id("settings-picker")
+        .min_h(px(48.))
+        .min_w(px(48.))
+        .flex_row()
+        .items_center()
+        .gap(PART)
+        .style_when(focused, |s| s.flex_1().pl(GROUP))
+        .disabled(move || !active())
+        .expanded(move || Some(showing.get()))
+        .has_popup(true)
+        .active(|s| s.opacity(0.65))
+        .accessibility_label(move || {
+            Some(SharedString::from(choices.with(|s| {
+                s.as_ref()
+                    .map_or_else(|| "Session settings".to_owned(), label)
+            })))
+        })
+        .on_press_down(move || restore.set(focused.get_untracked()))
+        .on_press(move || {
+            if focused.get_untracked() {
+                restore.set(true);
+            }
+            editor.blur();
+            showing.set(true);
+        })
+        .child(dynamic(move || {
+            let bypass =
+                choices.with(|s| s.as_ref().and_then(|s| s.mode) == Some(PermissionMode::Bypass));
+            icon(
+                if bypass {
+                    Icon::ShieldOff
+                } else {
+                    Icon::Shield
+                },
+                18.,
+                quiet,
+            )
+        }))
+        .child(when(focused, move || {
+            dynamic(move || {
+                let mut row = view()
+                    .test_id("settings-label")
+                    .flex_row()
+                    .items_center()
+                    .flex_shrink_1();
+                if let Some(s) = choices.get() {
+                    if let Some(mode) = s.mode {
+                        row = row.child(
+                            text(format!("{} · ", mode.label()))
+                                .text_size(SMALL)
+                                .text_color(ink)
+                                .flex_shrink_0(),
+                        );
+                    }
+                    row = row.child(
+                        text(s.model.label)
+                            .text_size(SMALL)
+                            .text_color(quiet)
+                            .flex_shrink_1()
+                            .number_of_lines(1),
+                    );
+                    if let Some(level) = s.reasoning {
+                        row = row.child(
+                            text(format!(" · {}", level.label()))
+                                .text_size(SMALL)
+                                .text_color(quiet)
+                                .flex_shrink_0(),
+                        );
+                    }
+                }
+                row
+            })
+        }))
+        .child(icon(Icon::Open, 14., quiet));
+    view()
+        .style_when(focused, |s| s.flex_1())
+        .child(trigger)
+        .child(
+            sheet()
+                .open(move || Some(showing.get() && active()))
+                .close_on_swipe(true)
+                .accessibility_label("Session settings")
+                .backdrop_style(|s| s.bg(theme().foreground.opacity(0.32)))
+                .on_open_change(move |e: &SheetEvent| {
+                    if let SheetEvent::OpenChange(next, _) = e {
+                        showing.set(*next)
+                    }
+                })
+                .on_close(move || {
+                    showing.set(false);
+                    if restore.get_untracked() {
+                        editor.focus();
+                    }
+                    restore.set(false);
+                })
+                .child(panel(choices, showing, choose)),
+        )
+}
+
+fn heading(title: &'static str) -> impl IntoElement {
+    text(title)
+        .text_color(quiet)
+        .text_size(SMALL)
+        .font_weight(FontWeight::SEMIBOLD)
+        .py(SIBLING)
+}
+
+fn choice(
+    name: String,
+    checked: bool,
+    enabled: bool,
+    action: impl Fn() + 'static,
+) -> impl IntoElement {
+    let bypass = name == "Bypass";
+    button()
+        .min_h(px(48.))
+        .flex_row()
+        .items_center()
+        .gap(SIBLING)
+        .active(|s| s.opacity(0.65))
+        .disabled(!enabled)
+        .selected(checked)
+        .accessibility_label(name.clone())
+        .on_press(action)
+        .children(bypass.then(|| icon(Icon::ShieldOff, 18., ink)))
+        .child(text(name).text_size(BODY).text_color(ink).flex_1())
+        .children(checked.then(|| icon(Icon::Check, 20., || theme().primary)))
+}
+
+fn panel(
+    choices: Choices,
+    showing: Signal<bool>,
+    choose: impl Fn(Setting) -> Option<ModelPick> + Copy + 'static,
+) -> impl IntoElement {
+    let query = signal(String::new());
+    let ask = signal(None::<(ModelPick, ModelPick)>);
+    let searching = signal(false);
+    let search = element_ref();
+    let change = move |edit: Setting| {
+        if let Some(from) = choose(edit.clone())
+            && let Setting::Model { to, .. } = edit
+        {
+            search.blur();
+            ask.set(Some((from, to)));
+        } else {
+            ask.set(None);
+        }
+    };
+    let close = move || {
+        ask.set(None);
+        query.set(String::new());
+        showing.set(false);
+    };
+    let search_field = when(
+        move || choices.with(|s| s.as_ref().is_some_and(|s| s.models.len() > 4)),
+        move || {
+            view()
+                .flex_row()
+                .items_center()
+                .gap(SIBLING)
+                .bg(|| theme().secondary)
+                .rounded(GROUP)
+                .px(GROUP)
+                .child(icon(Icon::Search, 18., quiet))
+                .child(
+                    input()
+                        .element_ref(&search)
+                        .test_id("model-query")
+                        .label("Search models")
+                        .placeholder("Search models")
+                        .placeholder_color(|| color(quiet()))
+                        .caret_color(|| color(ink()))
+                        .text_size(BODY)
+                        .text_color(ink)
+                        .flex_1()
+                        .h(|| px(48.).max(BODY * font_scale() + GROUP))
+                        .auto_capitalize(AutoCapitalize::None)
+                        .return_key_type(ReturnKeyType::Search)
+                        .value(query)
+                        .on_change(move |s: &str| query.set(s.into()))
+                        .on_focus(move || searching.set(true))
+                        .on_blur(move || searching.set(false)),
+                )
+        },
+    );
+    let upper = dynamic(move || {
+        let mut rows = view();
+        let Some(s) = choices.get() else {
+            return rows;
+        };
+        if searching.get() || ask.get().is_some() {
+            return rows;
+        }
+        if !s.modes.is_empty() {
+            rows = rows.child(heading("Mode"));
+            for mode in s.modes {
+                rows = rows.child(choice(
+                    mode.label().into(),
+                    Some(mode) == s.mode,
+                    true,
+                    move || change(Setting::Mode(mode)),
+                ));
+            }
+        }
+        if !s.levels.is_empty() {
+            rows = rows.child(heading("Reasoning"));
+            for levels in s.levels.chunks(2) {
+                let mut pair = view().flex_row().gap(GROUP);
+                for &level in levels {
+                    pair = pair.child(view().flex_1().child(choice(
+                        level.label().into(),
+                        Some(level) == s.reasoning,
+                        true,
+                        move || change(Setting::Reasoning(level)),
+                    )));
+                }
+                rows = rows.child(pair);
+            }
+        }
+        rows
+    });
+    let models = dynamic(move || {
+        let mut rows = view();
+        let Some(s) = choices.get() else {
+            return rows;
+        };
+        if let Some(error) = s.error {
+            rows = rows.child(
+                text(error)
+                    .text_color(|| theme().destructive)
+                    .text_size(SMALL),
+            );
+        }
+        if let Some(next) = s.switching {
+            let status = if s.waiting {
+                "After this turn"
+            } else {
+                "Switching"
+            };
+            rows = rows.child(
+                text(format!("{status} · {}", next.label))
+                    .text_size(SMALL)
+                    .text_color(quiet),
+            );
+            if s.waiting {
+                rows = rows.child(choice("Cancel switch".into(), false, true, move || {
+                    change(Setting::CancelSwitch)
+                }));
+            }
+        }
+        let filter = query.get().trim().to_lowercase();
+        for model in s
+            .models
+            .into_iter()
+            .filter(|m| m.label.to_lowercase().contains(&filter))
+        {
+            let current = model == s.model;
+            rows = rows.child(choice(
+                model.label.clone(),
+                current,
+                !current && s.switching.is_none(),
+                move || {
+                    change(Setting::Model {
+                        to: model.clone(),
+                        confirmed_from: None,
+                    })
+                },
+            ));
+        }
+        rows
+    });
+    let confirm = dynamic(move || {
+        let mut body = view();
+        if let Some((from, to)) = ask.get() {
+            let when = if choices.with(|s| s.as_ref().is_some_and(|s| s.waiting)) {
+                "After this turn, "
+            } else {
+                ""
+            };
+            body = body
+                .child(
+                    text(format!("Switch to {}?", to.label))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(BODY)
+                        .text_color(ink),
+                )
+                .child(
+                    text(format!(
+                        "{when}{} summarizes the conversation so far, and {} picks up from there.",
+                        from.label, to.label
+                    ))
+                    .text_color(quiet)
+                    .text_size(BODY)
+                    .py(GROUP),
+                )
+                .child(choice("Switch".into(), false, true, move || {
+                    change(Setting::Model {
+                        to: to.clone(),
+                        confirmed_from: Some(from.clone()),
+                    })
+                }))
+                .child(choice("Cancel".into(), false, true, move || ask.set(None)));
+        }
+        body
+    });
+    view()
+        .rounded_t(px(20.))
+        .bg(|| theme().background)
+        .px_4()
+        .pt(SIBLING)
+        .pb(|| safe_area().bottom + SIBLING)
+        .max_h(|| window().height - safe_area().top - keyboard_height() - SIBLING)
+        .child(
+            view().items_center().child(
+                view()
+                    .w(px(40.))
+                    .h(PART)
+                    .rounded(px(2.))
+                    .bg(|| theme().input),
+            ),
+        )
+        .child(
+            view().flex_row().justify_end().child(
+                button()
+                    .min_h(px(44.))
+                    .min_w(px(48.))
+                    .justify_center()
+                    .accessibility_label("Done")
+                    .test_id("settings-done")
+                    .on_press(close)
+                    .child(text("Done").text_size(BODY).text_color(|| theme().primary)),
+            ),
+        )
+        .child(
+            scroll().min_h(px(0.)).flex_shrink_1().child(
+                view().child(confirm).child(upper).child(
+                    view()
+                        .style_when(move || ask.get().is_some(), |s| s.hidden())
+                        .child(heading("Model"))
+                        .child(search_field)
+                        .child(models),
+                ),
+            ),
+        )
+}

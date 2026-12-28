@@ -13,9 +13,10 @@ mod phone;
 mod rows;
 mod search;
 mod session;
+mod settings;
 mod transcript;
 
-use design::{BODY, Icon, SIBLING, SMALL, icon, ink, quiet};
+use design::{BODY, Icon, SIBLING, icon, ink};
 use nsh_base::{SheetEvent, button, sheet, theme};
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
@@ -146,7 +147,7 @@ fn application(saved: machines::Listing) -> impl IntoElement {
                         let queued =
                             move || open.timeline.with(|t| t.as_ref()?.composing.queued.clone());
                         body.pb_keyboard()
-                            .child(header(title.get(), back, Some(open)))
+                            .child(header(title.get(), back))
                             .child(transcript::transcript(open, list))
                             .child(cards::cards(open))
                             .child(when(
@@ -169,15 +170,18 @@ fn application(saved: machines::Listing) -> impl IntoElement {
                                         .px_4()
                                 },
                             ))
-                            .child(when(
-                                move || open.writable(),
-                                move || composer::composer(open, list, owner),
-                            ))
+                            .child(
+                                when(
+                                    move || open.writable(),
+                                    move || composer::composer(open, list, owner),
+                                )
+                                .otherwise(move || settings::inactive(open.timeline)),
+                            )
                     }
                     Page::Settings => body
                         .bg(design::chrome)
                         .pb(move || safe_area().bottom)
-                        .child(header("Settings".into(), back, None))
+                        .child(header("Settings".into(), back))
                         .child(pair.settings(live)),
                 };
                 nav_page()
@@ -289,11 +293,7 @@ fn home(
         ))
 }
 
-fn header(
-    title: String,
-    back: impl Fn() + 'static,
-    session: Option<session::Open>,
-) -> impl IntoElement {
+fn header(title: String, back: impl Fn() + 'static) -> impl IntoElement {
     view()
         .bg(design::chrome)
         .border_b_1()
@@ -313,39 +313,16 @@ fn header(
                 .child(icon(Icon::Back, 23., ink)),
         )
         .child(
-            view()
-                .flex_1()
-                .child(
-                    text(title)
-                        .text_size(BODY)
-                        .text_color(ink)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .number_of_lines(1),
-                )
-                .children(session.map(model)),
+            view().flex_1().child(
+                text(title)
+                    .text_size(BODY)
+                    .text_color(ink)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .number_of_lines(1),
+            ),
         )
         .children(session.map(bot_chat::details))
 }
-fn model(open: session::Open) -> impl IntoElement {
-    let model = move || {
-        open.timeline.with(|t| {
-            let Some(t) = t else { return String::new() };
-            [
-                t.composing.model.as_deref(),
-                t.composing.reasoning.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ")
-        })
-    };
-    text(model)
-        .text_size(SMALL)
-        .text_color(quiet)
-        .number_of_lines(1)
-}
-
 fn panel(
     showing: Signal<bool>,
     title: &'static str,

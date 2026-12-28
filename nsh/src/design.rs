@@ -66,6 +66,9 @@ pub(crate) fn removed() -> AdaptiveColor {
 /// The icons rho-ui draws, Lucide's, from the same files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Icon {
+    Shield,
+    ShieldOff,
+    Check,
     Send,
     Open,
     Folded,
@@ -87,6 +90,9 @@ pub(crate) enum Icon {
 impl Icon {
     fn asset(self) -> ImageAsset {
         match self {
+            Self::Shield => asset!("icons/shield.svg"),
+            Self::ShieldOff => asset!("icons/shield-off.svg"),
+            Self::Check => asset!("icons/check.svg"),
             Self::Send => asset!("icons/arrow-up.svg"),
             Self::Open => asset!("icons/chevron-down.svg"),
             Self::Folded => asset!("icons/chevron-right.svg"),
@@ -118,3 +124,13 @@ pub(crate) fn icon(
         .flex_shrink_0()
         .tint_color(color)
 }
+
+/// One focus change, not a transition on every edit or transcript update.
+pub(crate) const COMPOSER_FOCUS: nsh_core::LayoutAnimation = nsh_core::LayoutAnimation {
+    create: None,
+    update: Some(nsh_core::LayoutTransition::new(
+        nsh_core::LayoutCurve::EaseInEaseOut,
+        160.0,
+    )),
+    delete: None,
+};
