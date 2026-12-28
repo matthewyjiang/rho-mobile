@@ -93,8 +93,8 @@ impl Settings {
         let held = self.held.take();
         let switching = held.as_ref().and(self.switching.take());
         *self = Self {
-            held,
             switching,
+            held,
             ..Self::default()
         };
     }
