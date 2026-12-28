@@ -1,6 +1,6 @@
 use crate::{
     composer::DOUBLE_TAP,
-    design::{BODY, GROUP, PART, SIBLING, SMALL, ink, quiet},
+    design::{BODY, GROUP, PART, REPLY_RISE, SIBLING, SMALL, SWAP_MS, ink, quiet},
     session::Open,
 };
 use nsh_base::{button, input, theme};
@@ -22,17 +22,43 @@ fn requests<F: Future<Output = Result<(), ClientError>> + 'static>(
 ) -> impl IntoElement {
     // A queue update must not remount the editor of an unchanged request.
     let oldest = computed(move || inputs.with(|queue| queue.first().map(|prompt| prompt.id)));
-    dynamic(move || {
+    let shown = signal(None);
+    effect(move || {
         let generation = replay.get();
-        let id = oldest.get()?;
+        if shown.get().is_none_or(|(epoch, _)| epoch != generation) {
+            shown.set(oldest.get().map(|id| (generation, id)));
+        }
+    });
+    dynamic(move || {
+        let (generation, id) = shown.get()?;
         let current = inputs.with_untracked(|queue| queue.first().cloned());
         current.map(|prompt| {
+            let leaving = computed(move || oldest.get() != Some(id) || replay.get() != generation);
+            let slide = motion().entering(
+                MotionSpec::new(KeyframeTiming::new(SWAP_MS))
+                    .values(MotionChannel::TranslateY, [REPLY_RISE, 0.0])
+                    .values(MotionChannel::Opacity, [0.0, 1.0]),
+            );
+            effect(move || {
+                if leaving.get() {
+                    let exit = slide.play(
+                        MotionSpec::new(KeyframeTiming::new(SWAP_MS))
+                            .values(MotionChannel::TranslateY, [0.0, REPLY_RISE])
+                            .values(MotionChannel::Opacity, [1.0, 0.0]),
+                    );
+                    spawn(async move {
+                        exit.await;
+                        shown.set(oldest.get().map(|id| (generation, id)));
+                    });
+                }
+            });
             let appeared = time::now();
-            let too_soon = move || time::now().duration_since(appeared) < DOUBLE_TAP;
+            let too_soon =
+                move || leaving.get() || time::now().duration_since(appeared) < DOUBLE_TAP;
             let sending = signal(false);
             let problem = signal(None);
             let send = move |reply| {
-                if too_soon() || sending.get() || replay.get() != generation {
+                if too_soon() || sending.get() {
                     return;
                 }
                 sending.set(true);
@@ -88,8 +114,13 @@ fn requests<F: Future<Output = Result<(), ClientError>> + 'static>(
                     InputForm::Choices { choices, text, .. } => {
                         let value = signal(String::new());
                         if let Some(field) = &text {
-                            actions =
-                                actions.child(editor(field.hint.clone(), value, false, || {}));
+                            actions = actions.child(editor(
+                                field.hint.clone(),
+                                value,
+                                false,
+                                leaving,
+                                || {},
+                            ));
                         }
                         let primary = choices
                             .iter()
@@ -118,7 +149,7 @@ fn requests<F: Future<Output = Result<(), ClientError>> + 'static>(
                         }
                         let value = signal(String::new());
                         actions = actions
-                            .child(editor(name, value, true, || {}))
+                            .child(editor(name, value, true, leaving, || {}))
                             .child(submit(
                                 sending,
                                 send,
@@ -134,8 +165,13 @@ fn requests<F: Future<Output = Result<(), ClientError>> + 'static>(
                         for question in questions {
                             let picks = signal(question.suggested.clone());
                             let own = signal(String::new());
-                            body =
-                                body.child(question_view(question.clone(), picks, own, too_soon));
+                            body = body.child(question_view(
+                                question.clone(),
+                                picks,
+                                own,
+                                leaving,
+                                too_soon,
+                            ));
                             fields.push((question, picks, own));
                         }
                         let fields = std::rc::Rc::new(fields);
@@ -169,6 +205,14 @@ fn requests<F: Future<Output = Result<(), ClientError>> + 'static>(
             view()
                 .key(format!("{generation}:{id}"))
                 .test_id("request")
+                .bind_motion(&slide)
+                .pointer_events(move || {
+                    if leaving.get() {
+                        PointerEvents::None
+                    } else {
+                        PointerEvents::Auto
+                    }
+                })
                 .mx(GROUP)
                 .p(GROUP)
                 .rounded(px(20.0))
@@ -197,9 +241,18 @@ fn editor(
     hint: String,
     value: Signal<String>,
     secret: bool,
+    leaving: Memo<bool>,
     typed: impl Fn() + 'static,
 ) -> impl IntoElement {
+    let field = element_ref();
+    effect(move || {
+        if leaving.get() {
+            field.blur();
+        }
+    });
     input()
+        .element_ref(&field)
+        .disabled(move || leaving.get())
         .masked(secret)
         .value(value)
         .on_change(move |s: &str| {
@@ -276,6 +329,7 @@ fn question_view(
     q: QuestionPrompt,
     picks: Signal<Vec<String>>,
     own: Signal<String>,
+    leaving: Memo<bool>,
     too_soon: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     let mut body = view().gap(PART);
@@ -346,11 +400,17 @@ fn question_view(
         );
     }
     if q.takes_text {
-        body = body.child(editor("Your answer".into(), own, false, move || {
-            if !q.multiple {
-                picks.set(Vec::new())
-            }
-        }));
+        body = body.child(editor(
+            "Your answer".into(),
+            own,
+            false,
+            leaving,
+            move || {
+                if !q.multiple {
+                    picks.set(Vec::new())
+                }
+            },
+        ));
     }
     body
 }
@@ -554,6 +614,25 @@ mod tests {
                     .child(text("Ask")),
             )
             .child(text(move || format!("Allowed {}", allowed.get())))
+    }
+
+    #[test]
+    fn a_press_in_flight_cannot_answer_a_leaving_request() -> Result<(), String> {
+        use nsh_core::{EventKind, EventPayload};
+        let mut app = Headless::start(EngineConfig::new(Root::of::<Approvals>())).unwrap();
+        app.wait_for("text:Command 1")?;
+        app.wait(DOUBLE_TAP)?;
+        let resolve = app.screen().id("id:resolve")?;
+        let allow = app.screen().id("label:Allow once")?;
+        // Deliver both without waiting for the exit to finish between presses.
+        for target in [resolve, allow] {
+            app.engine()
+                .control()
+                .dispatch_event(target, EventKind::Press, EventPayload::None);
+        }
+        app.wait_for("text:Command 2")?;
+        assert!(app.screen().matches("text:Allowed 0")?);
+        Ok(())
     }
 
     #[test]

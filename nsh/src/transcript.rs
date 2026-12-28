@@ -592,3 +592,146 @@ fn markdown_parts() -> TextViewParts {
                 .line_height(px(22.0))
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::Open;
+    use nsh_core::{MountItem, animation::AnimationOp};
+    use nsh_engine::{EngineConfig, Root};
+    use nsh_testing::Headless;
+    use rho_mobile_core::{Client, ClientEvent, Composing, Resume, SessionWriter, TimelineChange};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[component]
+    fn Messages() -> impl IntoElement {
+        let open = Open::new(
+            signal_with(Arc::new(Client::new()), SignalEquals::Never),
+            "desk".into(),
+            "work".into(),
+        );
+        let reply = |entry, text: &str| TimelineRow::Agent {
+            entry,
+            text: text.into(),
+        };
+        let history = move || {
+            open.apply(ClientEvent::TimelineReplaced {
+                machine: "desk".into(),
+                session: "work".into(),
+                resume: Resume::Reset,
+                timeline: SessionTimeline {
+                    rows: (0..80).map(|i| reply(i, "Earlier")).collect(),
+                    turns: vec![],
+                    state: TurnState::Idle,
+                    earlier: None,
+                    bot_chat: None,
+                    inputs: vec![],
+                    composing: Composing {
+                        queued: None,
+                        writer: SessionWriter::Person,
+                        agent: None,
+                        model: None,
+                        reasoning: None,
+                        context: None,
+                    },
+                },
+            })
+        };
+        history();
+        let change = move |rows_from, row| {
+            open.apply(ClientEvent::TimelineChanged {
+                machine: "desk".into(),
+                session: "work".into(),
+                change: TimelineChange {
+                    rows_from,
+                    rows: vec![row],
+                    truncated_entry: None,
+                    turns_from: 0,
+                    turns: vec![],
+                    bot_chat: None,
+                },
+            })
+        };
+        view()
+            .flex_1()
+            .child(transcript(open, element_ref()))
+            .child(
+                button()
+                    .test_id("reset")
+                    .on_press(history)
+                    .child(text("Reset")),
+            )
+            .child(
+                button()
+                    .test_id("sent")
+                    .on_press(move || {
+                        change(
+                            80,
+                            TimelineRow::User {
+                                entry: 80,
+                                text: "Question".into(),
+                                images: vec![],
+                                origin: None,
+                            },
+                        )
+                    })
+                    .child(text("Send")),
+            )
+            .child(
+                button()
+                    .test_id("reply")
+                    .on_press(move || change(81, reply(81, "Start")))
+                    .child(text("Reply")),
+            )
+            .child(
+                button()
+                    .test_id("chunk")
+                    .on_press(move || change(81, reply(81, "Start here")))
+                    .child(text("Chunk")),
+            )
+    }
+
+    #[test]
+    fn only_live_messages_at_the_end_enter_once() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<Messages>())).unwrap();
+        let starts = Arc::new(AtomicUsize::new(0));
+        let seen = starts.clone();
+        app.observe(move |_, batch| {
+            for item in &batch.items {
+                if matches!(
+                    item,
+                    MountItem::Animation(AnimationOp::StartComposite { .. })
+                ) {
+                    seen.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        });
+        let count = || starts.load(Ordering::Relaxed);
+        app.wait_for("id:sent")?;
+        assert_eq!(count(), 0);
+        app.press("id:sent")?;
+        app.wait_for("text:Question")?;
+        assert_eq!(count(), 1);
+        app.press("id:reply")?;
+        app.wait_for("text:Start")?;
+        assert_eq!(count(), 2);
+        app.press("id:chunk")?;
+        app.wait_for("text:Start here")?;
+        app.scroll("id:transcript", px(-10000.))?;
+        app.scroll("id:transcript", px(10000.))?;
+        app.press("id:reset")?;
+        app.scroll("id:transcript", px(-10000.))?;
+        app.press("id:sent")?;
+        app.scroll("id:transcript", px(10000.))?;
+        app.wait_for("text:Question")?;
+        assert_eq!(count(), 2);
+        app.set_environment("reduce motion", |env| env.reduce_motion = true)?;
+        app.press("id:reply")?;
+        app.wait_for("text:Start")?;
+        assert_eq!(count(), 2);
+        Ok(())
+    }
+}
