@@ -816,24 +816,20 @@ mod tests {
         app.press("label:Plot a route")?;
         app.wait_for("text:Small · Medium")?;
         let editor = app.screen().id("id:composer")?;
-        let scoped = Arc::new(AtomicUsize::new(0));
-        let observed = scoped.clone();
+        let list = app.screen().id("id:transcript")?;
+        let animated = Arc::new(std::sync::Mutex::new(std::collections::HashSet::new()));
+        let frames = animated.clone();
         app.observe(move |_, batch| {
-            // NSH closes a scoped run with an empty transition before list
-            // binds. A whole-commit layout animation would also move the rows.
             let mut animating = false;
             for item in &batch.items {
-                if let MountItem::LayoutAnimation(layout) = item {
-                    animating = layout.update.is_some();
-                    if animating {
-                        observed.fetch_add(1, Ordering::Relaxed);
+                match item {
+                    MountItem::LayoutAnimation(layout) => animating = layout.update.is_some(),
+                    MountItem::Frame { id, .. } if animating => {
+                        frames.lock().unwrap().insert(*id);
                     }
+                    _ => (),
                 }
             }
-            assert!(
-                !animating,
-                "layout animation leaked into the rest of the commit"
-            );
         });
         app.type_text("id:composer", "cards")?;
         app.wait_for("id:settings-label")?;
@@ -843,7 +839,19 @@ mod tests {
             .dispatch_event(editor, EventKind::Blur, EventPayload::None);
         app.wait_for("text:/One test fails/")?;
         assert_eq!(desk.prompts("trails"), 1);
-        assert!(scoped.load(Ordering::Relaxed) > 0);
+        let animated = animated.lock().unwrap();
+        assert!(animated.contains(&editor));
+        let mut transcript = std::collections::HashSet::from([list]);
+        for node in app.screen().layout_nodes() {
+            if transcript.contains(&node.parent) {
+                assert!(
+                    !animated.contains(&node.id),
+                    "animated transcript node {node:?}"
+                );
+                transcript.insert(node.id);
+            }
+        }
+        assert!(transcript.len() > 1);
         Ok(())
     }
 
