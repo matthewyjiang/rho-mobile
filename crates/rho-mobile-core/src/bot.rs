@@ -589,7 +589,7 @@ impl Bots {
                         .as_ref()
                         .is_some_and(|id| id.as_str() == session)
                 })
-                .then_some(Seat::Channel)
+                .then(|| Seat::Channel(bot.name.clone()))
         })
     }
 
