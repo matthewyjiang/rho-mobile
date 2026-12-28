@@ -35,8 +35,8 @@ impl Pair {
     fn show(self, address: Option<String>) {
         if self.step.get() != Step::Pairing {
             self.step.set(Step::Ready);
-            self.expected.set(address);
         }
+        self.expected.set(address);
         self.showing.set(true);
     }
 
@@ -179,20 +179,24 @@ impl Pair {
         if !self.showing.get() || self.step.get() == Step::Pairing {
             return;
         }
+        let target = self.expected.get();
         self.step.set(Step::Pairing);
         // Keep the redemption alive if the user swipes back before it finishes.
         self.owner.run(move || {
             spawn(async move {
-                match redeem(self.expected.get(), clipboard_text().await).await {
+                let result = redeem(target.as_deref(), clipboard_text().await).await;
+                let current = self.expected.get() == target;
+                match result {
                     Ok((machine, token)) => {
                         live.add(machine, token);
-                        if self.showing.get() {
+                        if current && self.showing.get() {
                             self.showing.set(false);
                             done();
                         }
                         self.step.set(Step::Ready);
                     }
-                    Err(line) => self.step.set(Step::Failed(line)),
+                    Err(line) if current => self.step.set(Step::Failed(line)),
+                    Err(_) => self.step.set(Step::Ready),
                 }
             })
         });
@@ -263,7 +267,7 @@ fn panel(step: Step, empty: bool, press: impl Fn() + 'static) -> impl IntoElemen
 }
 
 async fn redeem(
-    expected: Option<String>,
+    expected: Option<&str>,
     code: String,
 ) -> Result<(machines::SavedMachine, String), &'static str> {
     let address = rho_mobile_core::pairing_address(&code).map_err(problem)?;
@@ -298,6 +302,47 @@ mod tests {
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
     use rho_mobile_core::FakeMachine;
+
+    use nsh_core::prelude::*;
+
+    #[component]
+    fn Retry() -> impl IntoElement {
+        let live = crate::live::Live::start(Vec::new());
+        let pair = super::Pair::new();
+        crate::app_window().id("main").content(move || {
+            nsh_base::nav_stack()
+                .flex_1()
+                .child(
+                    nsh_base::nav_page().child(
+                        nsh_base::button()
+                            .accessibility_label("Switch machine")
+                            .on_press(move || {
+                                // Switch pages before the first clipboard read returns.
+                                pair.show(None);
+                                pair.paste(live, || {});
+                                pair.showing.set(false);
+                                pair.show(Some("another machine".into()));
+                            })
+                            .child(text("Switch machine")),
+                    ),
+                )
+                .child(pair.page(live, || {}))
+        })
+    }
+
+    #[test]
+    fn retry_uses_the_machine_selected_while_the_first_paste_was_pending() -> Result<(), String> {
+        let other = FakeMachine::start();
+        let mut app = Headless::start(EngineConfig::new(Root::of::<Retry>())).unwrap();
+        app.wait_for("label:Switch machine")?;
+        app.press("label:Switch machine")?;
+        app.wait_for("label:Paste code")?;
+        app.set_clipboard(Some(other.pairing_code("desk")));
+        app.press("label:Paste code")?;
+        app.wait_for("text:Use a pairing code for this machine.")?;
+        assert!(other.paired().is_empty());
+        Ok(())
+    }
 
     #[test]
     fn paste_into_home_then_pair_again_from_settings() -> Result<(), String> {

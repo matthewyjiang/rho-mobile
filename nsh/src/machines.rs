@@ -25,7 +25,7 @@ pub(crate) fn load() -> Vec<(SavedMachine, Token)> {
 pub(crate) fn load() -> Vec<(SavedMachine, Token)> {
     use crate::phone;
     use phone::keep::Keychain;
-    phone::keep::read(&phone::machines_path())
+    phone::keep::load(&phone::machines_path(), phone::keychain::forget_orphans)
         .unwrap_or_default()
         .into_iter()
         .map(|machine| {
