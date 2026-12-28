@@ -9,21 +9,25 @@ use rho_mobile_core::{
 };
 
 pub(crate) fn cards(open: Open) -> impl IntoElement {
-    requests(open.inputs, move |id, reply| open.answer(id, reply))
+    requests(open.inputs, open.replay, move |id, reply| {
+        open.answer(id, reply)
+    })
 }
 
 fn requests<F: Future<Output = Result<(), ClientError>> + 'static>(
     inputs: Signal<Vec<InputPrompt>>,
+    replay: Signal<u64>,
     answer: impl Fn(u64, InputReply) -> F + Copy + 'static,
 ) -> impl IntoElement {
     // A queue update must not remount the editor of an unchanged request.
     let oldest = computed(move || inputs.with(|queue| queue.first().cloned()));
     dynamic(move || {
+        let generation = replay.get();
         oldest.get().map(|prompt| {
             let sending = signal(false);
             let problem = signal(None);
             let send = move |reply| {
-                if sending.get() {
+                if sending.get() || replay.get() != generation {
                     return;
                 }
                 sending.set(true);
@@ -398,9 +402,10 @@ mod tests {
                 .collect::<Vec<_>>(),
         );
         let count = signal(0);
+        let replay = signal(0);
         view()
             .flex_1()
-            .child(requests(queue, move |id, reply| async move {
+            .child(requests(queue, replay, move |id, reply| async move {
                 let expected = match id {
                     0 => InputReply::Choice {
                         id: "deny".into(),
@@ -444,6 +449,12 @@ mod tests {
                     })
                     .child(text("Resolve")),
             )
+            .child(
+                button()
+                    .test_id("reload")
+                    .on_press(move || replay.update(|n| *n += 1))
+                    .child(text("Reload")),
+            )
             .child(dynamic(move || text(format!("Sent {}", count.get()))))
     }
 
@@ -451,6 +462,9 @@ mod tests {
     fn retry_without_losing_edits_and_advance_only_when_resolved() -> Result<(), String> {
         let mut app = Headless::start(EngineConfig::new(Root::of::<Forms>())).unwrap();
         app.wait_for("id:answer-field")?;
+        app.type_text("id:answer-field", "Old draft")?;
+        app.press("id:reload")?;
+        assert_eq!(app.screen().input_text("id:answer-field")?, Some(""));
         app.type_text("id:answer-field", "Later")?;
         app.press("id:update")?;
         app.wait_for("text:/1 of 3/")?;

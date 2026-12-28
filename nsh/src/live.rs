@@ -196,6 +196,11 @@ impl Live {
                 ref session,
                 ..
             }
+            | SurfaceChanged {
+                ref machine,
+                ref session,
+                ..
+            }
             | InputAsked {
                 ref machine,
                 ref session,

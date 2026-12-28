@@ -59,6 +59,13 @@ pub(crate) fn transcript(open: crate::session::Open, handle: ElementRef) -> impl
                     },
                     _,
                 ) => return None,
+                Item::Row(TimelineRow::Surface { surface, call, .. }, _)
+                    if !open
+                        .surfaces
+                        .with(|calls| calls.get(&surface) == Some(&call)) =>
+                {
+                    return None;
+                }
                 Item::Row(row, took) => draw(row, took, showing, steps),
                 Item::Failed(message) => {
                     line(Icon::Failed, format!("Failed · {message}")).into_element()
@@ -69,12 +76,9 @@ pub(crate) fn transcript(open: crate::session::Open, handle: ElementRef) -> impl
         }))
     })
     .element_ref(&handle)
-    .key_at(move |i| {
-        timeline.with(|t| {
-            t.as_ref()
-                .and_then(|t| t.rows.get(i))
-                .map(crate::session::entry)
-        })
+    .keys(move || {
+        let start = open.first.get();
+        start..start + count() as i64
     })
     .on_load_more_at_start(move || open.earlier())
     .initial_scroll_at_end()

@@ -9,6 +9,8 @@ use std::sync::Arc;
 pub struct Open {
     pub timeline: Signal<Option<SessionTimeline>>,
     pub draft: Signal<String>,
+    pub replay: Signal<u64>,
+    pub surfaces: Signal<std::collections::HashMap<String, String>>,
     pub inputs: Signal<Vec<InputPrompt>>,
     pub error: Signal<String>,
     pub busy: Signal<bool>,
@@ -26,6 +28,8 @@ impl Open {
             target: signal((machine, id)),
             timeline: signal(None),
             draft: signal(String::new()),
+            replay: signal(0),
+            surfaces: signal(Default::default()),
             inputs: signal(Vec::new()),
             error: signal(String::new()),
             busy: signal(false),
@@ -67,6 +71,9 @@ impl Open {
     }
     pub(crate) async fn answer(self, input: u64, reply: InputReply) -> Result<(), ClientError> {
         let (m, id) = self.target.get();
+        if self.detached.get() {
+            return Err(ClientError::NotAttached { session: id });
+        }
         self.client.get().answer(&m, &id, input, reply).await
     }
     pub(crate) fn writable(self) -> bool {
@@ -140,6 +147,8 @@ impl Open {
                 self.detached.set(false);
                 self.error.set(String::new());
                 self.first.set(0);
+                // The daemon can reuse input IDs after a restart.
+                self.replay.update(|n| *n += 1);
                 self.inputs.set(timeline.inputs.clone());
                 self.timeline.set(Some(timeline));
             }
@@ -151,6 +160,13 @@ impl Open {
                     DetachReason::Failed { message } => message,
                 });
             }
+            SurfaceChanged { surface, .. } => self.surfaces.update(|calls| {
+                if let Some(call) = surface.call {
+                    calls.insert(surface.id, call);
+                } else {
+                    calls.remove(&surface.id);
+                }
+            }),
             InputAsked { input, .. } => self.inputs.update(|inputs| inputs.push(input)),
             InputResolved { input, .. } => self
                 .inputs
@@ -238,6 +254,10 @@ mod tests {
                         assert_eq!(open.timeline.get().unwrap(), before);
                         assert_eq!(open.error.get(), "Unavailable");
                         assert!(!open.writable());
+                        assert!(matches!(
+                            open.answer(1, InputReply::Decline).await,
+                            Err(ClientError::NotAttached { .. })
+                        ));
                         open.apply(replay);
                         assert!(open.error.get().is_empty());
                         assert!(open.writable());
