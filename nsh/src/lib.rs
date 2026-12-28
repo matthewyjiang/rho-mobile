@@ -1,8 +1,10 @@
-//! rho's phone home and recorded sessions on Native Shell.
+//! rho's phone home and live sessions on Native Shell.
 
 mod composer;
 mod design;
-mod fixtures;
+
+mod live;
+mod machines;
 #[cfg(target_os = "ios")]
 mod phone;
 mod rows;
@@ -29,44 +31,80 @@ use std::{collections::HashMap, time::Duration};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
-    Session(&'static str, session::Open),
-    #[cfg(target_os = "ios")]
+    Session(Signal<String>, session::Open),
     Settings,
 }
 
-/// Phone home, with a page for the selected session or settings.
+/// The phone home and its open session.
 #[component]
 pub fn App() -> impl IntoElement {
+    application(machines::load())
+}
+
+fn application(saved: Vec<(machines::SavedMachine, machines::Token)>) -> impl IntoElement {
+    let live = live::Live::start(saved);
+    provide_context(live);
     let owner = Owner::current();
     let sessions = stored(HashMap::new());
     let page = signal(None);
-    let open = move |title: &'static str| {
+    let closing = stored(None::<Spawned<()>>);
+    let opening = signal(false);
+    let open = move |row: rho_mobile_core::ListRow| {
+        if row.heard_only || page.get().is_some() || opening.get() {
+            return;
+        }
+        opening.set(true);
         dismiss_keyboard();
-        let session = owner.run(|| {
-            sessions.with(|map| {
-                *map.entry(title).or_insert_with(|| {
-                    let recording = if title == "Ship the offline field guide" {
-                        "long-session.jsonl"
-                    } else {
-                        "recorded-session.jsonl"
+        owner.run(|| {
+            spawn(async move {
+                if let Some(task) = closing.with(Option::take) {
+                    task.await;
+                }
+                opening.set(false);
+                let client = live.client.get();
+                let machine = row.machine;
+                let Some(pairing) = client.machine_pairing(&machine) else {
+                    return;
+                };
+                let id = if matches!(row.bot, Some(rho_mobile_core::ListBotKind::Chat { .. })) {
+                    let Ok(id) = client.open_bot(&machine).await else {
+                        return;
                     };
-                    session::open(recording)
-                })
-            })
+                    id
+                } else {
+                    row.id
+                };
+                if page.get().is_some() || client.machine_pairing(&machine) != Some(pairing) {
+                    return;
+                }
+                let open = sessions.with(|map| {
+                    *map.entry((pairing, machine.clone(), id.clone()))
+                        .or_insert_with(|| {
+                            session::Open::new(live.client, machine.clone(), id.clone())
+                        })
+                });
+                client.on_screen(&machine, &id);
+                live.open.set(Some(open));
+                page.set(Some(Page::Session(signal(row.title), open)));
+                open.attach().await;
+            });
         });
-        page.set(Some(Page::Session(title, session)));
     };
     app_window().id("main").content(move || {
         let notice = signal(false);
         let later = move || notice.set(true);
-        #[cfg(target_os = "ios")]
         let settings = move || {
             dismiss_keyboard();
             page.set(Some(Page::Settings));
         };
-        #[cfg(not(target_os = "ios"))]
-        let settings = later;
-        let back = move || page.set(None);
+        let back = move || {
+            if let Some(open) = live.open.get() {
+                live.client.get().off_screen();
+                live.open.set(None);
+                closing.with(|task| *task = Some(owner.run(|| spawn(open.close()))));
+            }
+            page.set(None);
+        };
         nav_stack()
             .flex_1()
             .child(
@@ -85,15 +123,28 @@ pub fn App() -> impl IntoElement {
                         Page::Session(title, open) => {
                             let list = element_ref();
                             body.pb_keyboard()
-                                .child(header(title, back, Some(open)))
-                                .child(transcript::transcript(open.timeline, list))
-                                .child(composer::composer(open, list, owner))
+                                .child(header(title.get(), back, Some(open)))
+                                .child(transcript::transcript(open, list))
+                                .child(when(
+                                    move || !open.error.get().is_empty(),
+                                    move || {
+                                        text(move || open.error.get())
+                                            .text_color(|| theme().destructive)
+                                            .px_4()
+                                    },
+                                ))
+                                .child(when(
+                                    move || open.writable(),
+                                    move || composer::composer(open, list, owner),
+                                ))
                         }
                         #[cfg(target_os = "ios")]
                         Page::Settings => body
                             .pb(move || safe_area().bottom)
-                            .child(header(phone::TITLE, back, None))
+                            .child(header(phone::TITLE.into(), back, None))
                             .child(phone::screen()),
+                        #[cfg(not(target_os = "ios"))]
+                        Page::Settings => body.child(header("Settings".into(), back, None)),
                     };
                     nav_page()
                         .header_visible(false)
@@ -105,19 +156,24 @@ pub fn App() -> impl IntoElement {
 }
 
 fn home(
-    open: impl Fn(&'static str) + Copy + 'static,
-    settings: impl Fn() + 'static,
+    open: impl Fn(rho_mobile_core::ListRow) + Copy + 'static,
+    settings: impl Fn() + Copy + 'static,
     later: impl Fn() + Copy + 'static,
     notice: Signal<bool>,
 ) -> impl IntoElement {
     let query = signal(String::new());
-    let filter = signal(None);
+
     let controls_height = signal(Points::ZERO);
     let scrolled = signal(false);
-    #[cfg(target_os = "linux")]
-    let picture = std::env::var("RHO_HOME_PICTURE").ok();
-    #[cfg(not(target_os = "linux"))]
-    let picture: Option<String> = None;
+    let live = use_context::<live::Live>().unwrap();
+    let filter = signal(None::<search::Filter>);
+    effect(move || live.client.get().search(&query.get()));
+    effect(move || {
+        live.client.get().filter(match filter.get() {
+            Some(search::Filter::Machine { id, .. }) => Some(id),
+            _ => None,
+        })
+    });
     view()
         .flex_1()
         .bg(design::chrome)
@@ -157,24 +213,27 @@ fn home(
                         .child(icon(Icon::Settings, 22., ink)),
                 ),
         )
+        .child(rows::connections(live))
         .child(
-            scroll()
-                .flex_1()
-                .test_id("home-list")
-                .on_scroll(move |event: &ScrollEvent| scrolled.set(event.offset.y > Points::ZERO))
-                .child(
-                    view()
-                        .pb(move || keyboard_height() + controls_height.get())
-                        .child(rows::rows(
-                            query,
-                            filter,
-                            picture.as_deref() == Some("offline"),
-                            picture.as_deref() == Some("bots"),
-                            open,
-                        )),
-                ),
+            when(
+                move || live.machines().with(Vec::is_empty),
+                move || {
+                    view().flex_1().items_center().justify_center().child(
+                        button()
+                            .accessibility_label("Pair a machine")
+                            .min_h(px(48.))
+                            .on_press(settings)
+                            .child(text("Pair a machine").text_color(|| theme().primary)),
+                    )
+                },
+            )
+            .otherwise(move || {
+                view()
+                    .flex_1()
+                    .child(rows::rows(query, filter, open, controls_height, scrolled))
+                    .child(search::controls(query, filter, later, controls_height))
+            }),
         )
-        .child(search::controls(query, filter, later, controls_height))
         .child(when(
             move || notice.get(),
             move || {
@@ -201,7 +260,7 @@ fn home(
 }
 
 fn header(
-    title: &'static str,
+    title: String,
     back: impl Fn() + 'static,
     session: Option<session::Open>,
 ) -> impl IntoElement {
@@ -323,165 +382,158 @@ mod tests {
     use super::*;
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
-    const LEAD: &str = "label:Ship the offline field guide";
+    use rho_mobile_core::FakeMachine;
 
-    #[test]
-    fn back_keeps_folds_and_scroll() -> Result<(), String> {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
-        app.wait_for(LEAD)?;
-        app.press("label:Leads")?;
-        app.scroll("id:home-list", px(120.))?;
-        let row = "label:Export a route";
-        let before = app.screen().layout(row)?.unwrap();
-        app.press(row)?;
-        app.wait_for("id:composer")?;
-        app.press_key("Escape")?;
-        app.wait_for(row)?;
-        assert_eq!(before, app.screen().layout(row)?.unwrap());
-        assert!(!app.screen().matches(LEAD)?);
-        app.scroll("id:home-list", px(-119.))?;
-        app.scroll("id:home-list", px(-1.))?;
-        assert!(app.scroll("id:home-list", px(-1.)).is_err());
-        Ok(())
+    #[derive(Clone, PartialEq, Props)]
+    struct TestProps {
+        address: String,
+        token: String,
+        other: Option<String>,
     }
 
+    #[component]
+    fn TestApp(props: TestProps) -> impl IntoElement {
+        let saved = [("Desk", Some(props.address)), ("Laptop", props.other)]
+            .into_iter()
+            .filter_map(|(name, addr)| {
+                Some((
+                    machines::SavedMachine {
+                        id: name.into(),
+                        address: addr?,
+                        label: name.into(),
+                    },
+                    machines::Token::Kept(props.token.clone()),
+                ))
+            })
+            .collect();
+        application(saved)
+    }
+    fn phone(machine: &FakeMachine, second: Option<&FakeMachine>) -> Headless {
+        let first = machine.machine("Desk".into());
+        let other = second.map(|m| m.machine("Laptop".into()).address);
+        Headless::start(EngineConfig::new(Root::new::<TestApp>(move || TestProps {
+            address: first.address.clone(),
+            token: first.token.clone(),
+            other: other.clone(),
+        })))
+        .unwrap()
+    }
     #[test]
-    fn last_result_clears_keyboard_and_filter() -> Result<(), String> {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
+    fn filter_and_return_to_list() -> Result<(), String> {
+        let desk = FakeMachine::start();
+        let laptop = FakeMachine::start();
+        desk.save_session("atlas", "Chart routes");
+        laptop.save_session("trails", "Compare routes");
+        let mut app = phone(&desk, Some(&laptop));
         app.wait_for("label:Search")?;
         app.press("label:Search")?;
+        app.type_text("id:search-input", "routes")?;
+        app.wait_for("label:Chart routes")?;
+        app.wait_for("label:Compare routes")?;
         app.press("label:Filter")?;
-        app.press("label:studio")?;
-        app.type_text("id:search-input", "a")?;
-        app.set_environment("keyboard opens", |e| e.keyboard_height = px(336.0))?;
-        app.scroll("id:home-list", px(3000.0))?;
-        let last = app.screen().layout("label:Save alternate paths")?.unwrap();
-        let controls = app.screen().layout("label:Clear filter")?.unwrap();
-        assert!(
-            !last.clipped && last.bounds.bottom() <= controls.bounds.top(),
-            "{last:?} vs {controls:?}"
-        );
+        app.press("label:Laptop")?;
+        app.wait_for_gone("label:Chart routes", Duration::from_secs(5))?;
+        app.press("label:Compare routes")?;
+        app.wait_for("id:composer")?;
+        app.type_text("id:composer", "Later")?;
+        app.press("label:Back")?;
+        app.wait_for("label:Compare routes")?;
+        app.wait_until("detach", Duration::from_secs(5), |_| {
+            laptop.followers("trails") == 0
+        })?;
+        assert!(!app.screen().matches("label:Chart routes")?);
+        app.press("label:Compare routes")?;
+        app.wait_for("id:composer")?;
+        assert_eq!(app.screen().input_text("id:composer")?, Some("Later"));
+        Ok(())
+    }
+    #[test]
+    fn send_steer_stop_and_resume() -> Result<(), String> {
+        let machine = FakeMachine::start();
+        machine.save_session("atlas", "Chart routes");
+        let mut app = phone(&machine, None);
+        app.wait_for("label:Chart routes")?;
+        app.press("label:Chart routes")?;
+        app.wait_for("id:composer")?;
+        app.type_text("id:composer", "flaky")?;
+        app.press("id:send")?;
+        app.wait_for("label:Stop")?;
+        assert_eq!(machine.prompts("atlas"), 1);
+        app.type_text("id:composer", "wait")?;
+        app.press("id:send")?;
+        app.wait_for("label:Stop")?;
+        assert_eq!(machine.steer_texts("atlas"), ["wait"]);
+        app.wait(Duration::from_millis(350))?;
+        app.press("id:send")?;
+        app.wait_for("label:Send")?;
+        app.type_text("id:composer", "My draft")?;
+        app.set_environment("background", |e| {
+            e.lifecycle = nsh_core::platform::Lifecycle::Background
+        })?;
+        app.wait_until("suspended", Duration::from_secs(5), |_| {
+            machine.followers("atlas") == 0
+        })?;
+        app.set_environment("foreground", |e| {
+            e.lifecycle = nsh_core::platform::Lifecycle::Active
+        })?;
+        app.wait_until("attached", Duration::from_secs(5), |_| {
+            machine.followers("atlas") == 1
+        })?;
+        assert_eq!(app.screen().input_text("id:composer")?, Some("My draft"));
         Ok(())
     }
 
     #[test]
-    fn same_recording_keeps_separate_messages_and_drafts() -> Result<(), String> {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
-        app.wait_for("label:Pip")?;
-        app.press("label:Pip")?;
-        app.type_text("id:composer", "Check the trail")?;
+    fn a_lost_reply_does_not_start_a_second_turn() -> Result<(), String> {
+        let machine = FakeMachine::start();
+        machine.save_session("atlas", "Chart routes");
+        let mut app = phone(&machine, None);
+        app.wait_for("label:Chart routes")?;
+        app.press("label:Chart routes")?;
+        app.wait_for("id:composer")?;
+        machine.hold_prompts();
+        app.type_text("id:composer", "flaky")?;
         app.press("id:send")?;
-        app.wait_for("id:transcript >> text:Check the trail")?;
-        app.type_text("id:composer", "Pip draft")?;
-        app.press("label:Back")?;
-        app.press("label:Export a route")?;
-        app.wait_for("text:/one-line change/")?;
+        let start = std::time::Instant::now();
+        while !machine.prompt_waiting() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            app.next_batch(Duration::from_millis(10));
+        }
+        machine.lose_prompt_reply();
+        app.wait_for_within("label:Stop", Duration::from_secs(60))?;
+        assert_eq!(machine.prompts("atlas"), 1);
         assert_eq!(app.screen().input_text("id:composer")?, Some(""));
-        assert!(!app.screen().shows("Check the trail"));
-        app.press("label:Back")?;
-        app.press("label:Pip")?;
-        app.wait_for("id:transcript >> text:Check the trail")?;
-        assert_eq!(app.screen().input_text("id:composer")?, Some("Pip draft"));
         Ok(())
     }
 
     #[test]
-    fn search_and_filter() -> Result<(), String> {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
-        app.wait_for("label:Search")?;
-        app.press("label:Search")?;
-        app.type_text("id:search-input", "ROUTE")?;
-        app.wait_for("label:Export a route")?;
-        assert!(!app.screen().matches(LEAD)?);
-        app.press("label:Filter")?;
-        app.press("label:studio")?;
-        app.wait_for("label:Clear filter")?;
-        assert!(!app.screen().matches("label:Export a route")?);
-        app.press("label:Clear filter")?;
-        app.wait_for("label:Export a route")
-    }
-
-    #[test]
-    fn send_two_lines_above_the_keyboard() -> Result<(), String> {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
-        app.wait_for("label:Pip")?;
-        app.press("label:Pip")?;
+    fn history_keeps_the_visible_question_in_place() -> Result<(), String> {
+        let machine = FakeMachine::start_history();
+        machine.hold_history();
+        let mut app = phone(&machine, None);
+        app.wait_for("label:Settled")?;
+        app.press("label:Settled")?;
+        app.wait_for("label:History")?;
+        app.press("label:History")?;
         app.wait_for("id:composer")?;
-        let bounds = |app: &Headless, id| app.screen().layout(id).unwrap().unwrap().bounds;
-        app.type_text("id:composer", "Try again")?;
-        let list = bounds(&app, "id:transcript");
-        app.set_environment("keyboard opens", |e| e.keyboard_height = px(336.0))?;
-        let line = bounds(&app, "id:composer");
+        app.scroll("id:transcript", px(-100000.))?;
+        app.wait_until("earlier page", Duration::from_secs(5), |_| {
+            machine.history_waiting()
+        })?;
+        let (selector, before) = (1..60)
+            .find_map(|i| {
+                let selector = format!("text:Question {i}: what does this do?");
+                let layout = app.screen().layout(&selector).ok()??;
+                (!layout.clipped).then_some((selector, layout.bounds.top()))
+            })
+            .expect("a visible question");
+        machine.release_history();
+        app.next_change(Duration::from_secs(5))?;
+        app.wait_for(&selector)?;
         assert_eq!(
-            bounds(&app, "id:transcript").size.height,
-            list.size.height - px(336.0)
+            app.screen().layout(&selector)?.unwrap().bounds.top(),
+            before
         );
-        app.type_text("id:composer", "\nwith ties")?;
-        assert!(bounds(&app, "id:composer").size.height > line.size.height);
-        assert_eq!(
-            app.screen().input_text("id:composer")?,
-            Some("Try again\nwith ties")
-        );
-        app.press("id:send")?;
-        assert_eq!(app.screen().input_text("id:composer")?, Some(""));
-        app.wait_for("id:transcript >> text:/Try again\\nwith ties/")?;
-        app.wait_for("label:Stop")
-    }
-
-    #[test]
-    fn double_tap_does_not_stop_a_turn() -> Result<(), String> {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
-        app.wait_for("label:Pip")?;
-        app.press("label:Pip")?;
-        app.wait_for("id:composer")?;
-        app.type_text("id:composer", "Check mixed case")?;
-        app.press("id:send")?;
-        app.press("id:send")?;
-        app.wait_for("label:Stop")
-    }
-
-    #[test]
-    fn open_and_reopen_at_the_last_reply() -> Result<(), String> {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
-        app.wait_for(LEAD)?;
-        let last = "text:/Both sorts agree on all 120,000/";
-        let open = |app: &mut Headless| -> Result<(), String> {
-            app.press(LEAD)?;
-            app.wait_for(last)?;
-            let reply = app.screen().layout(last)?.unwrap();
-            let composer = app.screen().layout("id:composer")?.unwrap();
-            assert!(!reply.hidden && !reply.clipped);
-            assert!(reply.bounds.bottom() <= composer.bounds.top());
-            Ok(())
-        };
-        open(&mut app)?;
-        app.scroll("id:transcript", px(-2400.0))?;
-        assert!(app.screen().layout(last)?.is_none_or(|row| row.clipped));
-        app.press("label:Back")?;
-        app.press("label:Pip")?;
-        app.wait_for("text:/one-line change/")?;
-        app.press_key("Escape")?;
-        open(&mut app)
-    }
-
-    #[test]
-    fn send_from_earlier_in_the_long_recording() -> Result<(), String> {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<App>())).unwrap();
-        app.wait_for(LEAD)?;
-        app.press(LEAD)?;
-        app.wait_for("text:/Both sorts agree on all 120,000/")?;
-        app.scroll("id:transcript", px(-2400.0))?;
-        app.type_text("id:composer", "Check once more")?;
-        app.press("id:send")?;
-        app.wait_for("id:transcript >> text:Check once more")?;
-        app.wait_for("text:/120,000 rows/")?;
-        app.press("label:Back")?;
-        app.press("label:Pip")?;
-        app.wait_for("text:/one-line change/")?;
-        assert!(!app.screen().shows("Check once more"));
-        app.press("label:Back")?;
-        app.press(LEAD)?;
-        app.wait_for("id:transcript >> text:Check once more")?;
-        app.wait_for_within("label:Send", std::time::Duration::from_secs(10))
+        Ok(())
     }
 }

@@ -31,12 +31,11 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
                 .get()
                 .is_none_or(|last| time::now().duration_since(last) >= DOUBLE_TAP)
             {
-                open.stop();
+                sessions.run(|| open.submit());
             }
         } else if !empty() {
-            sessions.run(|| open.send(draft.get()));
+            sessions.run(|| open.submit());
             sent.set(Some(time::now()));
-            draft.set(String::new());
             editor.commit_composition();
             list.scroll_to_end(false);
         }
@@ -71,7 +70,7 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
             button()
                 .test_id("send")
                 .accessibility_label(move || Some(SharedString::from(label())))
-                .disabled(move || empty() && !open.running())
+                .disabled(move || open.busy.get() || (empty() && !open.running()))
                 .active(|s| s.opacity(0.8))
                 .size(px(48.0))
                 .items_center()

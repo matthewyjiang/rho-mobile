@@ -405,6 +405,22 @@ fn short_temp_dir() {
 }
 
 impl FakeMachine {
+    /// Holds prompts so a test can cut the connection before the reply.
+    pub fn hold_prompts(&self) {
+        self.daemon.hold(Answers::Prompts);
+    }
+
+    /// Whether a prompt has reached the daemon.
+    pub fn prompt_waiting(&self) -> bool {
+        self.daemon.waiting(Answers::Prompts) != 0
+    }
+
+    /// Let the daemon start the held turn but lose its answer on the old socket.
+    pub fn lose_prompt_reply(&self) {
+        self.bridge.stall();
+        self.daemon.release(Answers::Prompts);
+    }
+
     /// Starts one whose fake daemon runs `script`.
     fn with(script: Script) -> Self {
         short_temp_dir();

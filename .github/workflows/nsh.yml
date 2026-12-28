@@ -177,83 +177,25 @@ jobs:
               shell("input", "tap", (left + right) // 2, (top + bottom) // 2)
 
           package = sys.argv[1]
-          lead = "Ship the offline field guide"
 
           def home(mode, scale):
               shell("cmd", "uimode", "night", mode)
               shell("settings", "put", "system", "font_scale", scale)
               shell("am", "start", "-S", "-W", "-n", f"{package}/com.longbridge.nsh.AppActivity")
-              find("Pip")
+              find("Pair a machine")
 
           try:
               home("no", 1)
               shot("home-light")
-              tap("Pip")
-              find("one-line change")
-              shot("01-open")
+              tap("Pair a machine")
+              find("Back")
+              shot("settings")
               tap("Back")
-              find(lead)
-              shot("home-back")
-              tap(lead)
-              find("Both sorts agree on all 120,000")
-              shot("02-long")
-              shell("input", "swipe", 540, 450, 540, 1900, 600)
-              find("Message")
-              shot("03-scrolled")
-              tap("Message")
-              find("Message")
-              shot("04-keyboard")
-              assert "mInputShown=true" in shell("dumpsys", "input_method")
-              shell("input", "text", "Check%sties")
-              shell("input", "keyevent", "ENTER")
-              shell("input", "text", "Then%srepeat")
-              find("Check ties\nThen repeat")
-              shot("05-draft")
-              tap("Send")
-              assert find("Then repeat").get("class") != "android.widget.EditText"
-              find("Message")
-              shot("06-sent")
-              shell("input", "keyevent", "BACK")
-              find("Then repeat")
-              shot("07-closed")
-              assert "mInputShown=false" in shell("dumpsys", "input_method")
-              shell("input", "keyevent", "BACK")
-              find("Pip")
-
-              shell("dumpsys", "gfxinfo", package, "reset")
-              shell("input", "swipe", 540, 1900, 540, 450, 600)
-              find("Settled")
-              shot("home-scrolled")
-              shell("input", "swipe", 540, 450, 540, 1900, 600)
-              find("Pip")
-              stats = shell("dumpsys", "gfxinfo", package)
-              Path("shots/home-scroll.txt").write_text(stats)
-              for line in stats.splitlines():
-                  if line.startswith(("Total frames", "Janky frames")) or "percentile:" in line:
-                      print(line)
-
-              tap("Sessions")
-              find("Settled")
-              shot("home-folded")
-              tap("Sessions")
-              tap("Search")
-              tap("search-input")
-              shell("input", "text", "offline")
-              find("Pack the offline tiles")  # Only visible when search includes folded sections.
-              find(lead)
-              assert "mInputShown=true" in shell("dumpsys", "input_method")
-              shot("home-search")
-
+              find("Pair a machine")
               home("yes", 1)
               shot("home-dark")
-              tap("New session")
-              find("Coming later")
-              shot("home-new-session")
               home("no", 1.5)
               shot("home-large-text")
-              tap("Settings")
-              find("Coming later")
-              shot("home-settings")
           except Exception:
               shot("failure")
               raise

@@ -13,11 +13,9 @@ use crate::design::{
     SMALL_LINE, XSMALL, icon, ink, link, quiet, thought,
 };
 
-pub(crate) fn transcript(
-    timeline: Signal<Option<SessionTimeline>>,
-    handle: ElementRef,
-) -> impl IntoElement {
+pub(crate) fn transcript(open: crate::session::Open, handle: ElementRef) -> impl IntoElement {
     provide_context(markdown_parts());
+    let timeline = open.timeline;
     let showing = signal(false);
     let steps = signal(Vec::new());
     let count = move || timeline.with(|t| t.as_ref().map_or(0, |t| t.rows.len()));
@@ -37,6 +35,11 @@ pub(crate) fn transcript(
             )
         })
         .element_ref(&handle)
+        .keys(move || {
+            let start = open.first.get();
+            start..start + count() as i64
+        })
+        .on_load_more_at_start(move || open.earlier())
         .initial_scroll_at_end()
         .follow_end(px(40.0))
         .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)

@@ -13,10 +13,7 @@ nsh-base = "0.11.1"
 env_logger = "0.11"
 log = "0.4"
 rho-mobile-core = { path = "../crates/rho-mobile-core" }
-uniffi = "=0.33.0"
 
-[build-dependencies]
-rho-mobile-core = { path = "../crates/rho-mobile-core", features = ["test-support"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nsh-platform-linux = { version = "0.11.1", default-features = false, features = ["svg", "net"] }
@@ -35,7 +32,7 @@ dispatch2 = "0.3"
 getrandom = "0.4"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSPathUtilities", "NSString", "NSError"] }
-objc2-ui-kit = { version = "0.3", default-features = false, features = ["UIApplication"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["UIApplication", "block2"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["UNUserNotificationCenter", "block2", "std"] }
 security-framework-sys = "2"
 tokio = { version = "1", features = ["sync"] }
@@ -50,6 +47,7 @@ name = "phone"
 path = "src/phone/model.rs"
 
 [dev-dependencies]
+rho-mobile-core = { path = "../crates/rho-mobile-core", features = ["test-support"] }
 nsh-engine = { version = "0.11.1", default-features = false }
 nsh-testing = { version = "0.11.1", default-features = false }
 base64 = "0.22"

@@ -1,21 +1,21 @@
 #![cfg(target_os = "ios")]
 
 mod apns;
-mod keychain;
+pub(crate) mod keychain;
 mod model;
 
 use crate::design::ink;
 use model::SavedMachine;
 use nsh_core::prelude::*;
 use objc2_foundation::NSHomeDirectory;
-use rho_mobile_core::{Client, ClientEvent, ConnectionState, Machine, PushEnvironment};
+use rho_mobile_core::PushEnvironment;
 use std::path::PathBuf;
 
 pub(crate) use apns::observe;
 type Check<T> = Result<T, &'static str>;
 const PUSH_ENVIRONMENT: PushEnvironment = PushEnvironment::Production;
 
-fn machines() -> Check<Vec<SavedMachine>> {
+pub(crate) fn machines() -> Check<Vec<SavedMachine>> {
     let path = PathBuf::from(NSHomeDirectory().to_string())
         .join("Library/Application Support/machines.json");
     let data = std::fs::read(path).map_err(|_| "Machines unavailable")?;
@@ -29,28 +29,7 @@ async fn register(machine: SavedMachine, status: Signal<&'static str>) -> Check<
     }
     status.set(REQUESTING);
     let device = apns::device_token().await?;
-    status.set("Connecting");
-    let client = Client::new();
-    client
-        .connect(&Machine {
-            token,
-            id: machine.id.clone(),
-            address: machine.address.clone(),
-        })
-        .map_err(|_| "Invalid pairing")?;
-    loop {
-        match client.next_event().await {
-            ClientEvent::Connection {
-                state: ConnectionState::Connected,
-                ..
-            } => break,
-            ClientEvent::Connection {
-                state: ConnectionState::Failed { .. },
-                ..
-            } => return Err("Connection failed"),
-            _ => {}
-        }
-    }
+    let client = use_context::<crate::live::Live>().unwrap().client.get();
     status.set("Registering");
     let pairing = client
         .machine_pairing(&machine.id)
