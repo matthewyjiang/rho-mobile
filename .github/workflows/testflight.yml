@@ -18,7 +18,7 @@ on:
         description: App (NSH uploads to internal testers by default; keep testers off)
         type: choice
         options: [swiftui, nsh]
-        default: swiftui
+        default: nsh
       testers:
         description: Send to the external TestFlight group, even a version it has had
         type: boolean
@@ -59,7 +59,7 @@ jobs:
           python3 scripts/test_signing.py
       - id: gate
         env:
-          IOS_APP: ${{ inputs.app || 'swiftui' }}
+          IOS_APP: ${{ inputs.app || 'nsh' }}
           ENABLED: ${{ vars.IOS_SIGNING_ENABLED }}
           UPLOAD: ${{ inputs.upload }}
           TESTERS: ${{ inputs.testers }}
