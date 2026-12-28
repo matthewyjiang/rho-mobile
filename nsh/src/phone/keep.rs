@@ -19,28 +19,17 @@ pub(crate) trait Keychain {
     fn replace(&self, id: &str, data: &[u8]) -> Result<()>;
 }
 
-fn read(path: &Path) -> Result<Option<Vec<SavedMachine>>> {
+pub(crate) fn read(path: &Path) -> Result<Vec<SavedMachine>> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
         Err(_) => return Err(KeepError),
     };
     let rows: Vec<SavedMachine> = serde_json::from_slice(&bytes).map_err(|_| KeepError)?;
     if !rows.iter().all(SavedMachine::readable) {
         return Err(KeepError);
     }
-    Ok(Some(rows))
-}
-
-pub(crate) fn load(path: &Path, forget_orphans: impl FnOnce()) -> Result<Vec<SavedMachine>> {
-    match read(path)? {
-        Some(rows) => Ok(rows),
-        None => {
-            // iOS keeps Keychain items when it removes the app's files.
-            forget_orphans();
-            Ok(Vec::new())
-        }
-    }
+    Ok(rows)
 }
 
 fn uuid() -> String {
@@ -95,7 +84,7 @@ pub(crate) fn keep(
     keys: &impl Keychain,
     paired: &PairedMachine,
 ) -> Result<SavedMachine> {
-    let mut rows = read(path)?.unwrap_or_default();
+    let mut rows = read(path)?;
     let index = rows.iter().position(|row| row.address == paired.address);
     let i = index.unwrap_or_else(|| {
         rows.push(SavedMachine {
@@ -245,19 +234,6 @@ mod tests {
         let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert!(file[0].get("token").is_none());
         assert_eq!(file[0]["pushOn"], false);
-    }
-
-    #[test]
-    fn only_a_missing_book_forgets_orphans() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("machines.json");
-        let mut forgotten = false;
-        load(&path, || forgotten = true).unwrap();
-        assert!(forgotten);
-        fs::write(&path, "[]").unwrap();
-        load(&path, || panic!("empty book")).unwrap();
-        fs::write(&path, "[{}").unwrap();
-        assert!(load(&path, || panic!("unreadable book")).is_err());
     }
 
     #[test]

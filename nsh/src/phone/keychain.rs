@@ -41,7 +41,7 @@ unsafe fn string(key: CFStringRef) -> CFString {
     unsafe { CFString::wrap_under_get_rule(key) }
 }
 
-fn query(service: &str, account: Option<&str>, group: Option<&str>) -> Attributes {
+fn query(service: &str, account: &str, group: Option<&str>) -> Attributes {
     unsafe {
         let mut attrs = vec![
             (
@@ -52,13 +52,11 @@ fn query(service: &str, account: Option<&str>, group: Option<&str>) -> Attribute
                 string(kSecAttrService),
                 CFString::new(service).into_CFType(),
             ),
-        ];
-        if let Some(account) = account {
-            attrs.push((
+            (
                 string(kSecAttrAccount),
                 CFString::new(account).into_CFType(),
-            ));
-        }
+            ),
+        ];
         if let Some(group) = group {
             attrs.push((
                 string(kSecAttrAccessGroup),
@@ -115,29 +113,12 @@ fn add(mut attrs: Attributes, data: &[u8]) -> i32 {
 
 pub(crate) struct Device;
 
-const BRIDGE: &str = "com.matthewyjiang.rho.bridge";
-const PUSH: &str = "com.matthewyjiang.rho.push";
-
-fn delete(attrs: Attributes) {
-    let query = CFDictionary::from_CFType_pairs(&attrs);
-    unsafe {
-        SecItemDelete(query.as_concrete_TypeRef());
-    }
-}
-
-pub(crate) fn forget_orphans() {
-    delete(query(BRIDGE, None, None));
-    if let Ok(group) = group() {
-        delete(query(PUSH, None, Some(&group)));
-    }
-}
-
 fn bridge(account: &str) -> Attributes {
-    query(BRIDGE, Some(account), None)
+    query("com.matthewyjiang.rho.bridge", account, None)
 }
 
 fn push_item(id: &str) -> Result<Attributes, KeepError> {
-    Ok(query(PUSH, Some(id), Some(&group()?)))
+    Ok(query("com.matthewyjiang.rho.push", id, Some(&group()?)))
 }
 
 fn update(attrs: Attributes, data: &[u8], token: bool) -> i32 {
@@ -178,7 +159,10 @@ impl Keychain for Device {
     }
 
     fn delete(&self, account: &str) {
-        delete(bridge(account));
+        let query = CFDictionary::from_CFType_pairs(&bridge(account));
+        unsafe {
+            SecItemDelete(query.as_concrete_TypeRef());
+        }
     }
 
     fn push(&self, id: &str) -> Result<Option<Vec<u8>>, KeepError> {
