@@ -97,6 +97,10 @@ fn bubble(markdown: String) -> impl IntoElement {
             .child(
                 text_view()
                     .markdown(markdown)
+                    .options(nsh_base::MarkdownOptions {
+                        preserve_line_breaks: true,
+                        ..Default::default()
+                    })
                     .selectable(true)
                     .text_size(BODY)
                     .line_height(SMALL_LINE)

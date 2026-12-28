@@ -1,6 +1,6 @@
 //! The sidebar below the home header. Search never changes the saved folds.
 
-use crate::design::{Icon, PART, SIBLING, SMALL, XSMALL, added, icon, quiet, removed};
+use crate::design::{BODY, Icon, PART, SIBLING, SMALL, added, icon, quiet, removed};
 use crate::fixtures::{self, Mark, Row, State};
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
@@ -71,6 +71,10 @@ pub fn rows(
     })
 }
 
+fn scale(size: Points) -> Points {
+    size * font_scale().max(1.)
+}
+
 fn heading(name: &'static str, count: usize, folded: Signal<bool>) -> impl IntoElement {
     let arrow = if folded.get() {
         Icon::Folded
@@ -80,17 +84,17 @@ fn heading(name: &'static str, count: usize, folded: Signal<bool>) -> impl IntoE
     button()
         .accessibility_label(name)
         .on_press(move || folded.update(|v| *v = !*v))
-        .min_h(px(44.0))
+        .min_h(scale(px(44.0)))
         .px(px(16.0))
         .flex_row()
         .items_center()
-        .gap(PART)
+        .gap(scale(PART))
         .child(
             text(format!("{name} · {count}"))
                 .text_size(SMALL)
                 .text_color(quiet),
         )
-        .child(icon(arrow, 12., quiet))
+        .child(icon(arrow, 12. * font_scale(), quiet))
 }
 
 fn bot(
@@ -102,18 +106,24 @@ fn bot(
     let row = button()
         .accessibility_label(name)
         .on_press(move || open(name))
-        .min_h(px(60.0))
+        .min_h(scale(px(60.0)))
         .px(px(16.0))
         .flex_row()
         .items_center()
-        .gap(SIBLING)
-        .child(image(face).size(px(48.0)))
-        .child(text(name).text_size(SMALL).text_color(TITLE).flex_1());
+        .gap(scale(SIBLING))
+        .child(image(face).size(scale(px(48.0))))
+        .child(
+            text(name)
+                .text_size(BODY)
+                .text_color(TITLE)
+                .truncate()
+                .flex_1(),
+        );
     if unread {
         row.child(
             view()
-                .size(SIBLING)
-                .rounded(PART)
+                .size(scale(SIBLING))
+                .rounded(scale(PART))
                 .bg(|| theme().ring)
                 .label("Unread"),
         )
@@ -132,17 +142,17 @@ fn session(
         .on_press(move || open(title))
         .px(px(16.0));
     let title = text(title)
-        .text_size(SMALL)
+        .text_size(BODY)
         .font_weight(FontWeight::MEDIUM)
         .text_color(TITLE)
         .truncate();
     let mark = project_mark(project.mark);
     if compact {
         return row
-            .min_h(px(44.0))
+            .min_h(scale(px(44.0)))
             .flex_row()
             .items_center()
-            .gap(SIBLING)
+            .gap(scale(SIBLING))
             .child(view().opacity(0.4).child(mark))
             .child(title.flex_1())
             .child(status(state));
@@ -152,20 +162,21 @@ fn session(
     } else {
         asset!("rows/laptop.svg")
     };
-    row.min_h(px(60.0))
+    row.min_h(scale(px(60.0)))
         .flex_col()
         .justify_center()
-        .gap(PART)
+        .gap(scale(PART))
         .child(title)
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap(SIBLING)
+                .gap(scale(SIBLING))
                 .child(mark)
                 .child(
                     text(project.name)
-                        .text_size(XSMALL)
+                        .max_w(relative(1. / 3.))
+                        .text_size(SMALL)
                         .text_color(quiet)
                         .truncate(),
                 )
@@ -174,11 +185,17 @@ fn session(
                         .flex_1()
                         .flex_row()
                         .items_center()
-                        .gap(PART)
-                        .child(image(machine).size(XSMALL).tint_color(quiet))
+                        .gap(scale(PART))
+                        .child(
+                            image(machine)
+                                .flex_shrink_0()
+                                .size(scale(SMALL))
+                                .tint_color(quiet),
+                        )
                         .child(
                             text(project.machine)
-                                .text_size(XSMALL)
+                                .flex_1()
+                                .text_size(SMALL)
                                 .text_color(quiet)
                                 .truncate(),
                         ),
@@ -189,23 +206,23 @@ fn session(
 
 fn project_mark(mark: Mark) -> impl IntoElement {
     let tile = view()
-        .size(px(16.0))
+        .size(scale(px(18.0)))
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .rounded(PART)
+        .rounded(scale(PART))
         .border(px(1.))
         .border_color(|| theme().border);
     match mark {
-        Mark::Atlas => tile.child(image(asset!("rows/atlas.svg")).size(SMALL)),
-        Mark::Trails => tile.child(image(asset!("rows/trails.svg")).size(SMALL)),
+        Mark::Atlas => tile.child(image(asset!("rows/atlas.svg")).size(scale(BODY))),
+        Mark::Trails => tile.child(image(asset!("rows/trails.svg")).size(scale(BODY))),
         Mark::Initials(letters, light, dark) => {
             let color = AdaptiveColor::rgb(light, dark);
             tile.bg(color.opacity(0.06))
                 .border_color(color.opacity(0.2))
                 .child(
                     text(letters)
-                        .text_size(px(8.))
+                        .text_size(px(9.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(color),
                 )
@@ -225,22 +242,22 @@ fn status(state: State) -> impl IntoElement {
     view()
         .flex_row()
         .items_center()
-        .gap(PART)
+        .gap(scale(PART))
         .flex_shrink_0()
-        .children(glyph.map(|asset| image(asset).size(XSMALL).tint_color(color)))
-        .child(text(label).text_size(XSMALL).text_color(color))
+        .children(glyph.map(|asset| image(asset).size(scale(SMALL)).tint_color(color)))
+        .child(text(label).text_size(SMALL).text_color(color))
 }
 
 fn offline_notice() -> impl IntoElement {
     view()
-        .min_h(px(60.0))
+        .min_h(scale(px(60.0)))
         .flex_row()
         .items_center()
         .px(px(16.))
-        .gap(SIBLING)
+        .gap(scale(SIBLING))
         .child(
             image(asset!("rows/circle-dashed.svg"))
-                .size(px(16.))
+                .size(scale(px(16.)))
                 .tint_color(quiet),
         )
         .child(
@@ -251,7 +268,7 @@ fn offline_notice() -> impl IntoElement {
         )
         .child(
             image(asset!("rows/rotate-cw.svg"))
-                .size(px(18.))
+                .size(scale(px(18.)))
                 .tint_color(quiet),
         )
 }

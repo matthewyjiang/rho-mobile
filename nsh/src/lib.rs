@@ -113,6 +113,7 @@ fn home(
     let query = signal(String::new());
     let filter = signal(None);
     let controls_height = signal(Points::ZERO);
+    let scrolled = signal(false);
     #[cfg(target_os = "linux")]
     let picture = std::env::var("RHO_HOME_PICTURE").ok();
     #[cfg(not(target_os = "linux"))]
@@ -126,6 +127,14 @@ fn home(
                 .flex_row()
                 .items_center()
                 .min_h(px(52.))
+                .border_b_1()
+                .border_color(move || {
+                    if scrolled.get() {
+                        theme().border
+                    } else {
+                        design::chrome()
+                    }
+                })
                 .pl_4()
                 .pr(px(12.))
                 .gap(SIBLING)
@@ -149,17 +158,21 @@ fn home(
                 ),
         )
         .child(
-            scroll().flex_1().test_id("home-list").child(
-                view()
-                    .pb(move || keyboard_height() + controls_height.get())
-                    .child(rows::rows(
-                        query,
-                        filter,
-                        picture.as_deref() == Some("offline"),
-                        picture.as_deref() == Some("bots"),
-                        open,
-                    )),
-            ),
+            scroll()
+                .flex_1()
+                .test_id("home-list")
+                .on_scroll(move |event: &ScrollEvent| scrolled.set(event.offset.y > Points::ZERO))
+                .child(
+                    view()
+                        .pb(move || keyboard_height() + controls_height.get())
+                        .child(rows::rows(
+                            query,
+                            filter,
+                            picture.as_deref() == Some("offline"),
+                            picture.as_deref() == Some("bots"),
+                            open,
+                        )),
+                ),
         )
         .child(search::controls(query, filter, later, controls_height))
         .child(when(
@@ -411,7 +424,7 @@ mod tests {
         );
         app.press("id:send")?;
         assert_eq!(app.screen().input_text("id:composer")?, Some(""));
-        app.wait_for("id:transcript >> text:/Try again/")?;
+        app.wait_for("id:transcript >> text:/Try again\\nwith ties/")?;
         app.wait_for("label:Stop")
     }
 

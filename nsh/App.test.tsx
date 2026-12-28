@@ -9,6 +9,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     const shot = (name: string) => app.screenshot(`shots/${colorScheme}-${name}.png`);
     await app.waitFor("label:Pip");
     await shot("home");
+    await app.press("label:New session");
+    await app.waitFor("label:Coming later");
+    await shot("later");
+    await app.press("label:Dismiss");
     await app.scroll("id:home-list", 419);
     await shot("scrolled");
     await app.scroll("id:home-list", -419);
@@ -32,7 +36,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await app.waitFor("id:done");
     await shot("work");
     await app.press("id:done");
-    await app.type("id:composer", "Check mixed case too.");
+    await app.type("id:composer", "Check **mixed case** too.\nKeep the old behavior.\nAdd a test.");
     await shot("send");
     await app.press("id:send");
     await app.waitFor("label:Stop");
