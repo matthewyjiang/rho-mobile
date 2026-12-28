@@ -165,6 +165,8 @@ pub enum ListBotKind {
         /// Channel id when the row stands in and opens through
         /// `Client::open_bot_channel`; `None` when the session opens directly.
         open_channel_id: Option<String>,
+        /// Bot to open the channel through on a multi-bot daemon.
+        owner: Option<String>,
     },
 }
 
@@ -574,13 +576,13 @@ fn bot_kind(list: &SessionList, row: &Row) -> Option<ListBotKind> {
         });
     }
     if row.is_channels() {
-        let open_channel_id = match row.opens_through_bot() {
-            Some(BotSeat {
-                channel: Some(id), ..
-            }) => Some(id.clone()),
-            _ => None,
-        };
-        return Some(ListBotKind::Channel { open_channel_id });
+        let seat = row.opens_through_bot();
+        return Some(ListBotKind::Channel {
+            open_channel_id: seat.and_then(|seat| seat.channel.clone()),
+            owner: seat
+                .and_then(|seat| seat.owner.as_ref())
+                .map(|id| id.as_str().to_owned()),
+        });
     }
     None
 }

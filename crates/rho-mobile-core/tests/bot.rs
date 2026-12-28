@@ -108,7 +108,7 @@ fn bot_add_rename_and_session_list_pinning() {
         assert_eq!(channels, &Vec::<u32>::new());
 
         client
-            .rename_bot("devbox", "Whiskers".to_owned())
+            .rename_bot("devbox", "Whiskers".to_owned(), None)
             .await
             .expect("rename_bot");
         wait_for_bots(&client, |bots| {
@@ -128,7 +128,7 @@ async fn setup_discord_channel(client: &Client) -> String {
         .expect("add_bot");
 
     let err = client
-        .add_bot_to_discord("devbox", REFUSED_BOT_TOKEN.to_owned())
+        .add_bot_to_discord("devbox", REFUSED_BOT_TOKEN.to_owned(), None)
         .await
         .expect_err("refused token should fail");
     assert!(
@@ -137,7 +137,7 @@ async fn setup_discord_channel(client: &Client) -> String {
     );
 
     client
-        .add_bot_to_discord("devbox", "valid-discord-token".to_owned())
+        .add_bot_to_discord("devbox", "valid-discord-token".to_owned(), None)
         .await
         .expect("add_bot_to_discord");
     wait_for_bots(client, |bots| {
@@ -149,7 +149,10 @@ async fn setup_discord_channel(client: &Client) -> String {
     })
     .await;
 
-    let visible = client.bot_channels("devbox").await.expect("bot_channels");
+    let visible = client
+        .bot_channels("devbox", None)
+        .await
+        .expect("bot_channels");
     let agents_id = visible
         .iter()
         .find(|c| c.name == "agents")
@@ -157,7 +160,7 @@ async fn setup_discord_channel(client: &Client) -> String {
         .id
         .clone();
     client
-        .change_bot_channel("devbox", &agents_id, BotChannelEdit::Add)
+        .change_bot_channel("devbox", &agents_id, BotChannelEdit::Add, None)
         .await
         .expect("add channel");
     agents_id
@@ -170,7 +173,7 @@ fn bot_discord_channels_and_removal() {
         let agents_id = setup_discord_channel(&client).await;
 
         let writers = client
-            .bot_channel_writers("devbox", &agents_id)
+            .bot_channel_writers("devbox", &agents_id, None)
             .await
             .expect("writers");
         let alex = writers
@@ -185,6 +188,7 @@ fn bot_discord_channels_and_removal() {
                     account: alex.id.clone(),
                     level: BotLevel::Ask,
                 },
+                None,
             )
             .await
             .expect("set level");
@@ -197,12 +201,13 @@ fn bot_discord_channels_and_removal() {
                     path: "/tmp/project".to_owned(),
                     allowed: true,
                 },
+                None,
             )
             .await
             .expect("set can_read");
 
         let channel_session = client
-            .open_bot_channel("devbox", &agents_id)
+            .open_bot_channel("devbox", &agents_id, None)
             .await
             .expect("open_bot_channel");
         assert_ne!(channel_session, "");
@@ -235,14 +240,14 @@ fn bot_discord_channels_and_removal() {
         assert!(matches!(ch_row.bot, Some(ListBotKind::Channel { .. })));
 
         let preview = client
-            .bot_removal("devbox", BotPartKind::Whole)
+            .bot_removal("devbox", BotPartKind::Whole, None)
             .await
             .expect("bot_removal");
         assert!(preview.chat);
         assert!(preview.token);
         assert_eq!(preview.channel_conversations, 1);
 
-        client.remove_bot("devbox").await.expect("remove_bot");
+        client.remove_bot("devbox", None).await.expect("remove_bot");
         wait_for_bots(&client, |bots| {
             matches!(
                 bots.first().map(|b| &b.listing),
@@ -430,7 +435,7 @@ fn bot_channel_shows_discord_bubbles() {
         let (daemon, _bridge, client) = connected_served("devbox").await;
         added_bot(&client).await;
         client
-            .add_bot_to_discord("devbox", "valid-discord-token".to_owned())
+            .add_bot_to_discord("devbox", "valid-discord-token".to_owned(), None)
             .await
             .expect("discord");
         wait_for_bots(&client, |bots| {
@@ -442,7 +447,7 @@ fn bot_channel_shows_discord_bubbles() {
         })
         .await;
         let agents = client
-            .bot_channels("devbox")
+            .bot_channels("devbox", None)
             .await
             .expect("channels")
             .into_iter()
@@ -450,11 +455,11 @@ fn bot_channel_shows_discord_bubbles() {
             .expect("agents")
             .id;
         client
-            .change_bot_channel("devbox", &agents, BotChannelEdit::Add)
+            .change_bot_channel("devbox", &agents, BotChannelEdit::Add, None)
             .await
             .expect("add channel");
         let channel = client
-            .open_bot_channel("devbox", &agents)
+            .open_bot_channel("devbox", &agents, None)
             .await
             .expect("open channel");
         wait_for_bots(&client, |bots| {
@@ -625,13 +630,54 @@ fn each_bot_opens_its_own_chat_and_only_its_channels_fold_under_it() {
             let chat = client.open_bot("desk", id.clone()).await.expect("open");
             wait_for_bots(&client, |bots| {
                 bots.iter().any(|entry| {
-                    entry.id == *id && matches!(&entry.listing, BotListing::Present { bot }
+                    entry.id == *id
+                        && matches!(&entry.listing, BotListing::Present { bot }
                         if bot.chat_session.as_ref() == Some(&chat) && bot.name == row.title)
                 })
-            }).await;
+            })
+            .await;
             chats.push(chat);
         }
         assert_eq!(chats.len(), 2);
         assert_ne!(chats[0], chats[1]);
+    });
+}
+
+#[test]
+fn opening_a_new_channel_uses_its_bots_selector() {
+    block_on(async {
+        let machine = rho_mobile_core::FakeMachine::two_bots();
+        let client = Client::new();
+        client
+            .connect(&machine.machine("desk".into()))
+            .expect("connect");
+        let bots = wait_for_bots(&client, |bots| bots.len() == 2).await;
+        let owner = bots
+            .iter()
+            .find(
+                |entry| matches!(&entry.listing, BotListing::Present { bot } if bot.name == "Pine"),
+            )
+            .expect("second bot")
+            .id
+            .clone();
+        let channel = client
+            .bot_channels("desk", owner.clone())
+            .await
+            .expect("visible channels")
+            .into_iter()
+            .next()
+            .expect("a channel")
+            .id;
+        client
+            .change_bot_channel("desk", &channel, BotChannelEdit::Add, owner.clone())
+            .await
+            .expect("add channel");
+        let opened = client
+            .open_bot_channel("desk", &channel, owner.clone())
+            .await
+            .expect("open new channel");
+        wait_for_bots(&client, |bots| bots.iter().any(|entry| {
+            entry.id == owner && matches!(&entry.listing, BotListing::Present { bot } if bot.discord.as_ref().is_some_and(|discord| discord.channels.iter().any(|c|c.id == channel && c.session.as_ref() == Some(&opened))))
+        })).await;
     });
 }

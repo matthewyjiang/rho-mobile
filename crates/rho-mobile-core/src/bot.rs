@@ -702,8 +702,14 @@ impl Client {
     /// # Errors
     ///
     /// Fails if `machine` isn't connected, has no bot, or the daemon refuses.
-    pub async fn rename_bot(&self, machine: &str, name: String) -> Result<(), ClientError> {
-        let bot = self.bot_client(machine, None)?;
+    #[uniffi::method(default(id = None))]
+    pub async fn rename_bot(
+        &self,
+        machine: &str,
+        name: String,
+        id: Option<String>,
+    ) -> Result<(), ClientError> {
+        let bot = self.bot_client(machine, id.map(BotId::new))?;
         bot.rename_bot(name).await?;
         Ok(())
     }
@@ -715,12 +721,14 @@ impl Client {
     ///
     /// Fails if `machine` isn't connected, Discord refuses the token, or the
     /// daemon refuses.
+    #[uniffi::method(default(id = None))]
     pub async fn add_bot_to_discord(
         &self,
         machine: &str,
         token: String,
+        id: Option<String>,
     ) -> Result<(), ClientError> {
-        let bot = self.bot_client(machine, None)?;
+        let bot = self.bot_client(machine, id.map(BotId::new))?;
         bot.add_bot_to_discord(SecretValue::new(token)).await?;
         Ok(())
     }
@@ -743,12 +751,14 @@ impl Client {
     /// # Errors
     ///
     /// Fails if `machine` isn't connected, has no bot, or the daemon refuses.
+    #[uniffi::method(default(id = None))]
     pub async fn bot_removal(
         &self,
         machine: &str,
         part: BotPartKind,
+        id: Option<String>,
     ) -> Result<BotRemovalSummary, ClientError> {
-        let bot = self.bot_client(machine, None)?;
+        let bot = self.bot_client(machine, id.map(BotId::new))?;
         let removal = bot.bot_removal(part.into()).await?;
         Ok(removal.into())
     }
@@ -758,8 +768,9 @@ impl Client {
     /// # Errors
     ///
     /// Fails if `machine` isn't connected, has no bot, or the daemon refuses.
-    pub async fn remove_bot(&self, machine: &str) -> Result<(), ClientError> {
-        let bot = self.bot_client(machine, None)?;
+    #[uniffi::method(default(id = None))]
+    pub async fn remove_bot(&self, machine: &str, id: Option<String>) -> Result<(), ClientError> {
+        let bot = self.bot_client(machine, id.map(BotId::new))?;
         bot.remove_bot().await?;
         Ok(())
     }
@@ -770,11 +781,13 @@ impl Client {
     ///
     /// Fails if `machine` isn't connected, has no bot on Discord, or Discord
     /// can't be reached.
+    #[uniffi::method(default(id = None))]
     pub async fn bot_channels(
         &self,
         machine: &str,
+        id: Option<String>,
     ) -> Result<Vec<BotVisibleChannelSummary>, ClientError> {
-        let bot = self.bot_client(machine, None)?;
+        let bot = self.bot_client(machine, id.map(BotId::new))?;
         let channels = bot.bot_channels().await?;
         Ok(channels
             .into_iter()
@@ -789,12 +802,14 @@ impl Client {
     ///
     /// Fails if `machine` isn't connected, the bot doesn't answer there, or
     /// Discord can't be reached.
+    #[uniffi::method(default(id = None))]
     pub async fn bot_channel_writers(
         &self,
         machine: &str,
         channel: &str,
+        id: Option<String>,
     ) -> Result<Vec<BotAccountSummary>, ClientError> {
-        let bot = self.bot_client(machine, None)?;
+        let bot = self.bot_client(machine, id.map(BotId::new))?;
         let accounts = bot.bot_channel_writers(channel).await?;
         Ok(accounts.iter().map(BotAccountSummary::from).collect())
     }
@@ -806,12 +821,14 @@ impl Client {
     ///
     /// Fails if `machine` isn't connected, the bot doesn't answer there, or
     /// the daemon refuses.
+    #[uniffi::method(default(id = None))]
     pub async fn open_bot_channel(
         &self,
         machine: &str,
         channel: &str,
+        id: Option<String>,
     ) -> Result<String, ClientError> {
-        let bot = self.bot_client(machine, None)?;
+        let bot = self.bot_client(machine, id.map(BotId::new))?;
         let session = bot.open_bot_channel(channel).await?;
         Ok(session.as_str().to_owned())
     }
@@ -821,13 +838,15 @@ impl Client {
     /// # Errors
     ///
     /// Fails if `machine` isn't connected or the daemon refuses the change.
+    #[uniffi::method(default(id = None))]
     pub async fn change_bot_channel(
         &self,
         machine: &str,
         channel: &str,
         edit: BotChannelEdit,
+        id: Option<String>,
     ) -> Result<(), ClientError> {
-        let bot = self.bot_client(machine, None)?;
+        let bot = self.bot_client(machine, id.map(BotId::new))?;
         bot.change_bot_channel(channel, edit.try_into()?).await?;
         Ok(())
     }

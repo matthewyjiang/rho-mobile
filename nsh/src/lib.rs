@@ -84,13 +84,16 @@ fn application(saved: machines::Listing) -> impl IntoElement {
                 let Some(pairing) = client.machine_pairing(&machine) else {
                     return;
                 };
-                let id = if let Some(rho_mobile_core::ListBotKind::Chat { id, .. }) = row.bot {
-                    let Ok(id) = client.open_bot(&machine, id).await else {
-                        return;
-                    };
-                    id
-                } else {
-                    row.id
+                use rho_mobile_core::ListBotKind;
+                let Ok(id) = (match row.bot {
+                    Some(ListBotKind::Chat { id, .. }) => client.open_bot(&machine, id).await,
+                    Some(ListBotKind::Channel {
+                        open_channel_id: Some(channel),
+                        owner,
+                    }) => client.open_bot_channel(&machine, &channel, owner).await,
+                    _ => Ok(row.id),
+                }) else {
+                    return;
                 };
                 if page.get().is_some() || client.machine_pairing(&machine) != Some(pairing) {
                     return;

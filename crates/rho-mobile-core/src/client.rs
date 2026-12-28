@@ -865,7 +865,13 @@ impl Client {
         let link = self.inner.machine(machine)?;
         let (daemon, _write) = link.daemon_for_write(machine)?;
         link.state().writable(session)?;
-        let Some(shown) = shown else { return Ok(()) };
+        let shown = match shown {
+            Some(turn) => turn,
+            None => match self.timeline(machine, session)?.state {
+                crate::TurnState::Running { turn } | crate::TurnState::NeedsYou { turn } => turn,
+                _ => return Ok(()),
+            },
+        };
         let turn = shown.key.as_ref().map(|key| &key.0);
         if turn.is_none() && daemon.info().keeps_queue() {
             return Ok(());
