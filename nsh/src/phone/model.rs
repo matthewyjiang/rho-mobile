@@ -131,3 +131,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "keep.rs"]
+mod keep;

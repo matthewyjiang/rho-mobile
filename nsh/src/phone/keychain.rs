@@ -183,3 +183,75 @@ pub(super) fn round_trip(shared: bool) -> Check<()> {
     }
     Ok(())
 }
+
+use super::keep::{KeepError, Keychain};
+
+pub(crate) struct Device;
+
+fn bridge(account: &str) -> Attributes {
+    query("com.matthewyjiang.rho.bridge", account, None)
+}
+
+fn push_item(id: &str) -> Result<Attributes, KeepError> {
+    Ok(query(
+        "com.matthewyjiang.rho.push",
+        id,
+        Some(&group().map_err(|_| KeepError)?),
+    ))
+}
+
+fn update(attrs: Attributes, data: &[u8], token: bool) -> i32 {
+    let query = CFDictionary::from_CFType_pairs(&attrs);
+    unsafe {
+        let mut changes = vec![(
+            string(kSecValueData),
+            CFData::from_buffer(data).into_CFType(),
+        )];
+        if token {
+            changes.push((
+                string(kSecAttrAccessible),
+                string(kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly).into_CFType(),
+            ));
+        }
+        let values = CFDictionary::from_CFType_pairs(&changes);
+        SecItemUpdate(query.as_concrete_TypeRef(), values.as_concrete_TypeRef())
+    }
+}
+
+impl Keychain for Device {
+    fn token(&self, account: &str) -> Result<Option<String>, KeepError> {
+        read(bridge(account))
+            .map_err(|_| KeepError)?
+            .map(String::from_utf8)
+            .transpose()
+            .map_err(|_| KeepError)
+    }
+
+    fn save(&self, account: &str, token: &str) -> Result<(), KeepError> {
+        let bytes = token.as_bytes();
+        match update(bridge(account), bytes, true) {
+            base::errSecSuccess => Ok(()),
+            base::errSecItemNotFound if add(bridge(account), bytes) == base::errSecSuccess => {
+                Ok(())
+            }
+            _ => Err(KeepError),
+        }
+    }
+
+    fn delete(&self, account: &str) {
+        let query = CFDictionary::from_CFType_pairs(&bridge(account));
+        unsafe {
+            SecItemDelete(query.as_concrete_TypeRef());
+        }
+    }
+
+    fn push(&self, id: &str) -> Result<Option<Vec<u8>>, KeepError> {
+        read(push_item(id)?).map_err(|_| KeepError)
+    }
+
+    fn replace(&self, id: &str, data: &[u8]) -> Result<(), KeepError> {
+        (update(push_item(id)?, data, false) == base::errSecSuccess)
+            .then_some(())
+            .ok_or(KeepError)
+    }
+}

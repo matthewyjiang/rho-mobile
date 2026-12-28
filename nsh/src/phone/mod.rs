@@ -1,6 +1,7 @@
 #![cfg(target_os = "ios")]
 
 mod apns;
+pub(crate) mod keep;
 pub(crate) mod keychain;
 mod model;
 
@@ -15,10 +16,12 @@ pub(crate) use apns::observe;
 type Check<T> = Result<T, &'static str>;
 const PUSH_ENVIRONMENT: PushEnvironment = PushEnvironment::Production;
 
+pub(crate) fn machines_path() -> PathBuf {
+    PathBuf::from(NSHomeDirectory().to_string()).join("Library/Application Support/machines.json")
+}
+
 pub(crate) fn machines() -> Check<Vec<SavedMachine>> {
-    let path = PathBuf::from(NSHomeDirectory().to_string())
-        .join("Library/Application Support/machines.json");
-    let data = std::fs::read(path).map_err(|_| "Machines unavailable")?;
+    let data = std::fs::read(machines_path()).map_err(|_| "Machines unavailable")?;
     serde_json::from_slice(&data).map_err(|_| "Invalid machines file")
 }
 
