@@ -1,5 +1,6 @@
 //! rho's phone home and live sessions on Native Shell.
 
+mod cards;
 mod composer;
 mod design;
 
@@ -125,6 +126,7 @@ fn application(saved: Vec<(machines::SavedMachine, machines::Token)>) -> impl In
                             body.pb_keyboard()
                                 .child(header(title.get(), back, Some(open)))
                                 .child(transcript::transcript(open, list))
+                                .child(cards::cards(open))
                                 .child(when(
                                     move || !open.error.get().is_empty(),
                                     move || {
@@ -408,7 +410,7 @@ mod tests {
             .collect();
         application(saved)
     }
-    fn phone(machine: &FakeMachine, second: Option<&FakeMachine>) -> Headless {
+    pub(super) fn phone(machine: &FakeMachine, second: Option<&FakeMachine>) -> Headless {
         let first = machine.machine("Desk".into());
         let other = second.map(|m| m.machine("Laptop".into()).address);
         Headless::start(EngineConfig::new(Root::new::<TestApp>(move || TestProps {

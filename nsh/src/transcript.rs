@@ -4,8 +4,8 @@
 use nsh_base::{TextViewCodeAction, TextViewPart, TextViewParts, button, text_view, theme};
 use nsh_core::prelude::*;
 use rho_mobile_core::{
-    Lead, SessionTimeline, TimelineRow, ToolBody, ToolFact, ToolKind, ToolState, ToolStep, WorkRow,
-    WorkStep, took_text,
+    HandoffStage, ImageRef, Lead, Origin, SessionTimeline, TimelineRow, ToolBody, ToolFact,
+    ToolKind, ToolState, ToolStep, TurnState, WorkRow, WorkStep, took_text,
 };
 
 use crate::design::{
@@ -13,40 +13,77 @@ use crate::design::{
     SMALL_LINE, XSMALL, icon, ink, link, quiet, thought,
 };
 
+#[derive(Clone, PartialEq)]
+enum Item {
+    Row(TimelineRow, Option<String>),
+    Failed(String),
+    Stopped,
+}
+
 pub(crate) fn transcript(open: crate::session::Open, handle: ElementRef) -> impl IntoElement {
     provide_context(markdown_parts());
     let timeline = open.timeline;
     let showing = signal(false);
     let steps = signal(Vec::new());
-    let count = move || timeline.with(|t| t.as_ref().map_or(0, |t| t.rows.len()));
-    let rows =
-        list(count, move |at| {
-            let row =
-                move || timeline.with(|t| t.as_ref().and_then(|t| t.rows.get(at.index()).cloned()));
-            view().px_4().items_center().child(
-                view()
-                    .w_full()
-                    .max_w(CONTENT_WIDTH)
-                    .pb(GROUP)
-                    .child(dynamic(move || {
-                        let took = timeline.with(|t| took(t.as_ref()?, at.index()));
-                        row().map(|row| draw(row, took, showing, steps))
-                    })),
-            )
+    let count = move || {
+        timeline.with(|t| {
+            t.as_ref().map_or(0, |t| {
+                t.rows.len()
+                    + usize::from(matches!(
+                        t.state,
+                        TurnState::Failed { .. } | TurnState::Cancelled
+                    ))
+            })
         })
-        .element_ref(&handle)
-        .keys(move || {
-            let start = open.first.get();
-            start..start + count() as i64
+    };
+    let rows = list(count, move |at| {
+        let item = computed(move || {
+            timeline.with(|t| {
+                let t = t.as_ref()?;
+                let index = at.index();
+                if let Some(row) = t.rows.get(index) {
+                    return Some(Item::Row(row.clone(), took(t, index)));
+                }
+                match &t.state {
+                    TurnState::Failed { message } => Some(Item::Failed(message.clone())),
+                    TurnState::Cancelled => Some(Item::Stopped),
+                    _ => None,
+                }
+            })
+        });
+        view().px_4().items_center().child(dynamic(move || {
+            let body = match item.get()? {
+                Item::Row(
+                    TimelineRow::Wake {
+                        explained: true, ..
+                    },
+                    _,
+                ) => return None,
+                Item::Row(row, took) => draw(row, took, showing, steps),
+                Item::Failed(message) => {
+                    line(Icon::Failed, format!("Failed · {message}")).into_element()
+                }
+                Item::Stopped => line(Icon::Stopped, "Stopped".into()).into_element(),
+            };
+            Some(view().w_full().max_w(CONTENT_WIDTH).pb(GROUP).child(body))
+        }))
+    })
+    .element_ref(&handle)
+    .key_at(move |i| {
+        timeline.with(|t| {
+            t.as_ref()
+                .and_then(|t| t.rows.get(i))
+                .map_or(0, |row| u64::from(crate::session::entry(row)) + 1)
         })
-        .on_load_more_at_start(move || open.earlier())
-        .initial_scroll_at_end()
-        .follow_end(px(40.0))
-        .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)
-        .estimated_item_size(px(120.0))
-        .content_padding_top(px(16.0))
-        .test_id("transcript")
-        .flex_1();
+    })
+    .on_load_more_at_start(move || open.earlier())
+    .initial_scroll_at_end()
+    .follow_end(px(40.0))
+    .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)
+    .estimated_item_size(px(120.0))
+    .content_padding_top(px(16.0))
+    .test_id("transcript")
+    .flex_1();
     let details = scroll()
         .h(move || window().height * 0.55)
         .child(dynamic(move || {
@@ -75,20 +112,114 @@ fn draw(
     steps: Signal<Vec<WorkStep>>,
 ) -> AnyElement {
     match row {
-        TimelineRow::User { text, .. } => bubble(text).into_element(),
+        TimelineRow::User {
+            text,
+            images,
+            origin,
+            ..
+        } => {
+            let mut message = view().gap(SIBLING);
+            if let Some(origin) = origin {
+                let name = match origin {
+                    Origin::Session { title, .. } => {
+                        title.unwrap_or_else(|| "Another session".into())
+                    }
+                    Origin::Discord(asked) => asked.name,
+                    Origin::Rho(_) => "Rho".into(),
+                    Origin::Other => "Message".into(),
+                };
+                message = message.child(line(Icon::Send, name)).child(reply(text));
+            } else if !text.is_empty() {
+                message = message.child(bubble(text));
+            }
+            for image in images {
+                let name = match image {
+                    ImageRef::Held { index, .. } => format!("Image {}", index + 1),
+                    ImageRef::File { src, .. } => src,
+                    ImageRef::Surface { surface, .. } => surface,
+                };
+                message = message.child(line(Icon::Read, name));
+            }
+            message.into_element()
+        }
         TimelineRow::Agent { text, .. } => reply(text).into_element(),
         TimelineRow::Work(work) => run(work, took, showing, steps).into_element(),
-        // The spike draws what the recorded session holds; the port draws
-        // each of these.
-        TimelineRow::Notice { .. }
-        | TimelineRow::Compaction { .. }
-        | TimelineRow::Handoff(_)
-        | TimelineRow::Child { .. }
-        | TimelineRow::Wake { .. }
-        | TimelineRow::Surface { .. } => view().into_element(),
+        TimelineRow::Notice { lines, detail, .. } => {
+            let title = view().children(
+                lines
+                    .into_iter()
+                    .map(|notice| line(Icon::Mark, notice.text)),
+            );
+            if let Some(detail) = detail {
+                let expanded = signal(false);
+                view()
+                    .gap(SIBLING)
+                    .child(
+                        button()
+                            .test_id("notice")
+                            .min_h(px(44.0))
+                            .active(|s| s.opacity(0.65))
+                            .flex_row()
+                            .items_center()
+                            .on_press(move || expanded.update(|v| *v = !*v))
+                            .child(title.flex_1())
+                            .child(
+                                when(expanded, || icon(Icon::Open, 16.0, quiet))
+                                    .otherwise(|| icon(Icon::Folded, 16.0, quiet)),
+                            ),
+                    )
+                    .child(when(expanded, move || reply(detail.clone())))
+                    .into_element()
+            } else {
+                title.into_element()
+            }
+        }
+        TimelineRow::Compaction { before, after, .. } => line(
+            Icon::Think,
+            format!("Compacted · {before} to {after} messages"),
+        )
+        .into_element(),
+        TimelineRow::Handoff(row) => {
+            let name = row.to.name;
+            let (glyph, label) = match row.stage {
+                HandoffStage::Running => (Icon::Think, format!("Handing off to {name}")),
+                HandoffStage::Done { .. } => (Icon::Other, format!("Handed off to {name}")),
+                HandoffStage::Failed { reason, .. } => {
+                    (Icon::Failed, format!("Handoff failed · {reason}"))
+                }
+            };
+            line(glyph, label).into_element()
+        }
+        TimelineRow::Child { label, .. } => view()
+            .rounded(GROUP)
+            .p(GROUP)
+            .border_1()
+            .border_color(|| theme().border)
+            .child(line(Icon::Sessions, label))
+            .into_element(),
+        TimelineRow::Wake { returned, .. } => line(
+            Icon::Other,
+            match returned {
+                0 => "Rho continued on its own".into(),
+                1 => "An agent returned".into(),
+                n => format!("{n} agents returned"),
+            },
+        )
+        .into_element(),
+        TimelineRow::Surface { surface, .. } => {
+            line(Icon::Other, format!("UI · {surface}")).into_element()
+        }
     }
 }
 
+fn line(glyph: Icon, label: String) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(SIBLING)
+        .child(icon(glyph, 16.0, quiet))
+        .child(text(label).flex_1().text_size(SMALL).text_color(quiet))
+}
 fn bubble(markdown: String) -> impl IntoElement {
     view().flex_row().justify_end().child(
         view()
@@ -112,7 +243,7 @@ fn bubble(markdown: String) -> impl IntoElement {
     )
 }
 
-fn reply(markdown: String) -> impl IntoElement {
+pub(crate) fn reply(markdown: String) -> impl IntoElement {
     text_view()
         .markdown(markdown)
         .selectable(true)
