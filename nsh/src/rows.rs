@@ -152,12 +152,8 @@ pub fn rows(
                                         .map(|m| m.saved.label.clone())
                                 })
                                 .unwrap_or_else(|| row.machine.clone());
-                            if let Some(ListBotKind::Chat { face, .. }) = row.bot {
+                            if let Some(ListBotKind::Chat { face, unread, .. }) = row.bot {
                                 let frame = bot_face_still(face, 144);
-                                let unread = row
-                                    .status
-                                    .as_ref()
-                                    .is_some_and(|s| s.kind == MarkKind::Done);
                                 cell = cell.child(bot(
                                     row.title.clone(),
                                     unread,
@@ -399,6 +395,19 @@ pub fn connections(live: Live) -> impl IntoElement {
                 use ConnectionState::*;
                 let name = &machine.saved.label;
                 let label = match &machine.state {
+                    Connected
+                        if live
+                            .unreadable_bots
+                            .with(|ids| ids.contains(&machine.saved.id)) =>
+                    {
+                        return Some(
+                            text(format!("Can't read bots on {name}."))
+                                .px_4()
+                                .text_color(crate::design::ink)
+                                .text_size(BODY)
+                                .into_element(),
+                        );
+                    }
                     Connected | Suspended => return None,
                     Connecting => format!("Connecting to {name}"),
                     Reconnecting | Stalled => format!("Reconnecting to {name}"),
@@ -418,7 +427,7 @@ pub fn connections(live: Live) -> impl IntoElement {
                         format!("{name} · {reason}")
                     }
                 };
-                Some(offline_notice(label, live))
+                Some(offline_notice(label, live).into_element())
             }))
         })
     })

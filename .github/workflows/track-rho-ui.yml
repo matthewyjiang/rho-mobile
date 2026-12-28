@@ -69,13 +69,13 @@ jobs:
           echo "TITLE=chore: track rho-ui ${sha:0:7}" >> "$GITHUB_ENV"
       - name: Commit and push the move
         run: |
-          if git diff --quiet -- Cargo.toml Cargo.lock; then
+          if git diff --quiet -- Cargo.toml Cargo.lock nsh/Cargo.toml nsh/Cargo.lock; then
             echo "Cargo.lock already has rho-ui's latest."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit --quiet -m "$TITLE" -m "rho-ui at $SHA, by scripts/track-rho-ui.sh." -- Cargo.toml Cargo.lock
+          git commit --quiet -m "$TITLE" -m "rho-ui at $SHA, by scripts/track-rho-ui.sh." -- Cargo.toml Cargo.lock nsh/Cargo.toml nsh/Cargo.lock
           # A branch left by a merged or closed pull request is deleted
           # first, so the push creates the branch rather than rewrites it,
           # which this token may not do once main has changed a workflow

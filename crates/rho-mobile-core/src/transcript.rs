@@ -403,6 +403,11 @@ impl Transcript {
     /// synced; before, as while an attach replays, it reads as idle.
     pub(crate) fn state(&self, session: &Session) -> TurnState {
         let running = self.clock.running_since().map(|since| RunningTurn {
+            key: session
+                .running_turn()
+                .cloned()
+                .map(crate::TurnKey)
+                .map(std::sync::Arc::new),
             index: self
                 .clock
                 .running_turn()

@@ -373,7 +373,7 @@ checksum = "dc0b364ead1874514c8c2855ab558056ebfeb775653e7ae45ff72f28f8f3166c"
 [[package]]
 name = "bot-mascot-core"
 version = "0.1.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#781d1f2b71627a2e4b21cfb0ffe161ed46308b20"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#9f899b25c2cae7e9692e7e8aa389084d6bb4ec8c"
 dependencies = [
  "serde",
  "serde_json",
@@ -382,7 +382,7 @@ dependencies = [
 [[package]]
 name = "bot-mascot-render"
 version = "0.1.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#781d1f2b71627a2e4b21cfb0ffe161ed46308b20"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#9f899b25c2cae7e9692e7e8aa389084d6bb4ec8c"
 dependencies = [
  "bot-mascot-core",
  "tiny-skia",
@@ -892,7 +892,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1396,7 +1396,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3534,8 +3534,9 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.36.0"
-source = "git+https://github.com/matthewyjiang/rho?rev=36c8290021eb87da61167674bda7db71745083c2#36c8290021eb87da61167674bda7db71745083c2"
+version = "1.38.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd44c93c1fe5d45c9fb5c514e4e4e04bc276dbb281c8381de766d25ea3d1878d"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -3555,7 +3556,7 @@ dependencies = [
 [[package]]
 name = "rho-ui-core"
 version = "0.23.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#781d1f2b71627a2e4b21cfb0ffe161ed46308b20"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#9f899b25c2cae7e9692e7e8aa389084d6bb4ec8c"
 dependencies = [
  "base64 0.22.1",
  "blocking",
@@ -3710,7 +3711,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3777,7 +3778,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3922,7 +3923,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b8050abb251097357e24aff63ba2c52a6309ecb7d23a5474023df960a02694d8"
 dependencies = [
  "annotate-snippets",
- "base64 0.23.1",
+ "base64 0.22.1",
  "encoding_rs_io",
  "granit-parser",
  "nohash-hasher",
@@ -4352,7 +4353,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5246,7 +5247,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

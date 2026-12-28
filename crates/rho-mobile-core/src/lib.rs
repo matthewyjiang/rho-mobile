@@ -86,8 +86,8 @@ pub use timeline::{
     running_text, took_text, BadEnding, BotChat, BotChatActivity, BotChatRow, BotReaction,
     Composing, ContextUse, DeferredOutput, DiscordChatLine, FileDiff, NoticeLine, RowSpan,
     RunningTurn, SearchLine, SessionTimeline, SessionWriter, TextRange, TimelineChange,
-    TimelinePage, TimelineRow, ToolBody, ToolState, ToolStep, Turn, TurnDelay, TurnState, WorkRow,
-    WorkStep,
+    TimelinePage, TimelineRow, ToolBody, ToolState, ToolStep, Turn, TurnDelay, TurnKey, TurnState,
+    WorkRow, WorkStep,
 };
 pub use words::certificate_words;
 

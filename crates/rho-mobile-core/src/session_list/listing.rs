@@ -152,6 +152,10 @@ pub enum ListBotKind {
     Chat {
         /// The bot's selected face.
         face: BotFace,
+        /// The selected bot on a machine that supports several.
+        id: Option<String>,
+        /// The bot needs attention or left an unread message.
+        unread: bool,
         /// True when the chat has never been opened (`id == "bot:"`) and
         /// opens through `Client::open_bot`.
         stand_in: bool,
@@ -552,20 +556,24 @@ pub(super) fn list_row<'a>(
             detached_since: heard.detached_since,
         }),
         origin: list.origin(row).map(SessionOrigin::of),
-        bot: bot_kind(row),
+        bot: bot_kind(list, row),
     }
 }
 
-fn bot_kind(row: &Row) -> Option<ListBotKind> {
+fn bot_kind(list: &SessionList, row: &Row) -> Option<ListBotKind> {
     if let Some(face) = row.bot {
         return Some(ListBotKind::Chat {
             face: face.into(),
-            stand_in: matches!(row.opens_through_bot(), Some(BotSeat::Chat)),
+            id: row.bot_id.as_ref().map(|id| id.as_str().to_owned()),
+            unread: list.bot_calls(row).is_some(),
+            stand_in: matches!(row.opens_through_bot(), Some(BotSeat { channel: None, .. })),
         });
     }
     if row.is_channels() {
         let open_channel_id = match row.opens_through_bot() {
-            Some(BotSeat::Channel(id)) => Some(id.clone()),
+            Some(BotSeat {
+                channel: Some(id), ..
+            }) => Some(id.clone()),
             _ => None,
         };
         return Some(ListBotKind::Channel { open_channel_id });
@@ -619,7 +627,6 @@ fn line(
                     .as_ref()
                     .and_then(|id| index.get(id).copied()),
                 working: count(counts.working),
-                done: count(counts.done),
                 ..InboxActivity::default()
             });
             let channels = if row.bot.is_some() {
@@ -730,7 +737,7 @@ pub(super) fn rollup_mark(rollup: Rollup) -> Mark {
         Some(Says::Status(status)) => status_mark(status),
         Some(Says::Note(note)) => note_mark(note),
         Some(Says::State(state)) => state_mark(state),
-        None => Mark {
+        None | Some(Says::Idle) => Mark {
             kind: MarkKind::Idle,
             progress: None,
             state: None,
@@ -760,7 +767,6 @@ fn under_mark(counts: Counts) -> Option<UnderMark> {
     let (count, kind, one, many) = [
         (counts.waiting, MarkKind::NeedsYou, "needs you", "need you"),
         (counts.failed, MarkKind::Failed, "failed", "failed"),
-        (counts.done, MarkKind::Done, "done", "done"),
         (counts.working, MarkKind::Working, "working", "working"),
     ]
     .into_iter()
@@ -928,7 +934,7 @@ mod tests {
                 agents: 3,
                 waiting: 2,
                 failed: 1,
-                done: 1,
+                in_progress: 1,
                 working: 1,
             }),
         });

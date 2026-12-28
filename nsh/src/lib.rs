@@ -84,8 +84,8 @@ fn application(saved: machines::Listing) -> impl IntoElement {
                 let Some(pairing) = client.machine_pairing(&machine) else {
                     return;
                 };
-                let id = if matches!(row.bot, Some(rho_mobile_core::ListBotKind::Chat { .. })) {
-                    let Ok(id) = client.open_bot(&machine).await else {
+                let id = if let Some(rho_mobile_core::ListBotKind::Chat { id, .. }) = row.bot {
+                    let Ok(id) = client.open_bot(&machine, id).await else {
                         return;
                     };
                     id
@@ -139,10 +139,16 @@ fn application(saved: machines::Listing) -> impl IntoElement {
                 let body = match page.get_untracked().unwrap() {
                     Page::Session(title, open) => {
                         let list = element_ref();
+                        let queued =
+                            move || open.timeline.with(|t| t.as_ref()?.composing.queued.clone());
                         body.pb_keyboard()
                             .child(header(title.get(), back, Some(open)))
                             .child(transcript::transcript(open, list))
                             .child(cards::cards(open))
+                            .child(when(
+                                move || queued().is_some(),
+                                move || text(move || queued().unwrap_or_default()).px_4(),
+                            ))
                             .child(when(
                                 move || !open.error.get().is_empty(),
                                 move || {
@@ -434,6 +440,14 @@ mod tests {
         })))
         .unwrap()
     }
+    #[test]
+    fn unreadable_roster_names_its_machine() -> Result<(), String> {
+        let desk = FakeMachine::unreadable_bots();
+        let mut app = phone(&desk, None);
+        app.wait_for("text:Can't read bots on Desk.")?;
+        Ok(())
+    }
+
     #[test]
     fn filter_and_return_to_list() -> Result<(), String> {
         let desk = FakeMachine::start();

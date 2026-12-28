@@ -114,12 +114,16 @@ impl Open {
         let text = self.draft.get();
         let stop = text.trim().is_empty();
         let retry = self.retry.get().filter(|(last, _)| last == &text);
-        let steer = retry.is_none() && self.running();
+        let turn = self.timeline.with(|t| match &t.as_ref()?.state {
+            TurnState::Running { turn } | TurnState::NeedsYou { turn } => Some(turn.clone()),
+            _ => None,
+        });
+        let steer = retry.is_none() && turn.is_some();
         self.busy.set(true);
         self.error.set(String::new());
         spawn(async move {
             let result = if stop {
-                client.stop(&m, &id).await
+                client.stop(&m, &id, turn).await
             } else if steer {
                 client.steer(&m, &id, &text, vec![]).await
             } else {
@@ -241,6 +245,7 @@ mod tests {
                     earlier: None,
                     bot_chat: None,
                     composing: rho_mobile_core::Composing {
+                        queued: None,
                         writer: SessionWriter::Person,
                         agent: None,
                         model: None,

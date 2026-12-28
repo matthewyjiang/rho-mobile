@@ -67,6 +67,9 @@ pins=$(for crate in $crates; do
   echo "$crate $theirs"
 done)
 
+track() (
+cd "$1"
+
 # Ours is the last section of Cargo.toml, from its marker comment on:
 # drop it, then write it again from rho-ui's.
 marker="# rho's crates as rho-ui patches them"
@@ -124,3 +127,7 @@ while read -r crate version source; do
   fi
   echo "  $crate $ours"
 done <<<"$pins"
+)
+
+track .
+track nsh
