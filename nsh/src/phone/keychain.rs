@@ -114,7 +114,7 @@ fn add(mut attrs: Attributes, data: &[u8]) -> i32 {
     }
 }
 
-pub(super) fn token(machine: &SavedMachine) -> Check<String> {
+pub(crate) fn token(machine: &SavedMachine) -> Check<String> {
     let data = read(query(
         "com.matthewyjiang.rho.bridge",
         &machine.token_account(),

@@ -1,6 +1,7 @@
 //! The client replays recordings on the build host. Phones only need the
 //! resulting timeline and a local echo for trying out the composer.
 use nsh_core::prelude::*;
+use rho_mobile_core::{ClientError, InputPrompt, InputReply};
 use rho_mobile_core::{RowSpan, SessionTimeline, TimelineRow, Turn, TurnState, UniFfiTag};
 
 include!(concat!(env!("OUT_DIR"), "/recordings.rs"));
@@ -9,12 +10,16 @@ include!(concat!(env!("OUT_DIR"), "/recordings.rs"));
 pub struct Open {
     pub timeline: Signal<Option<SessionTimeline>>,
     pub draft: Signal<String>,
+    pub inputs: Signal<Vec<InputPrompt>>,
+    target: Signal<(String, String)>,
 }
 
 pub(crate) fn open(recording: &'static str) -> Open {
     Open {
         timeline: signal(Some(load(recording).1)),
         draft: signal(String::new()),
+        inputs: signal(Vec::new()),
+        target: signal(Default::default()),
     }
 }
 
@@ -29,6 +34,15 @@ fn load(recording: &str) -> (&'static str, SessionTimeline) {
 }
 
 impl Open {
+    pub(crate) async fn answer(self, input: u64, reply: InputReply) -> Result<(), ClientError> {
+        let (machine, session) = self.target.get();
+        use_context::<crate::live::Live>()
+            .unwrap()
+            .client
+            .get()
+            .answer(&machine, &session, input, reply)
+            .await
+    }
     pub(crate) fn running(self) -> bool {
         self.timeline.with(|timeline| {
             timeline.as_ref().is_some_and(|timeline| {

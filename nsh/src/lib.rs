@@ -3,6 +3,8 @@
 mod composer;
 mod design;
 mod fixtures;
+mod live;
+mod machines;
 #[cfg(target_os = "ios")]
 mod phone;
 mod rows;
@@ -37,6 +39,7 @@ enum Page {
 /// Phone home, with a page for the selected session or settings.
 #[component]
 pub fn App() -> impl IntoElement {
+    provide_context(live::Live::new());
     let owner = Owner::current();
     let sessions = stored(HashMap::new());
     let page = signal(None);

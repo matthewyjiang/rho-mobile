@@ -1,7 +1,7 @@
 #![cfg(target_os = "ios")]
 
 mod apns;
-mod keychain;
+pub(crate) mod keychain;
 mod model;
 
 use crate::design::ink;
@@ -15,7 +15,7 @@ pub(crate) use apns::observe;
 type Check<T> = Result<T, &'static str>;
 const PUSH_ENVIRONMENT: PushEnvironment = PushEnvironment::Production;
 
-fn machines() -> Check<Vec<SavedMachine>> {
+pub(crate) fn machines() -> Check<Vec<SavedMachine>> {
     let path = PathBuf::from(NSHomeDirectory().to_string())
         .join("Library/Application Support/machines.json");
     let data = std::fs::read(path).map_err(|_| "Machines unavailable")?;
