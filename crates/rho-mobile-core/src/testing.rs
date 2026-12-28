@@ -546,3 +546,6 @@ pub fn recorded_timeline(text: &str) -> (String, Vec<u8>) {
     <SessionTimeline as uniffi::FfiConverter<UniFfiTag>>::write(timeline, &mut bytes);
     (followed.title.clone().unwrap_or_default(), bytes)
 }
+
+#[cfg(test)]
+mod settings;

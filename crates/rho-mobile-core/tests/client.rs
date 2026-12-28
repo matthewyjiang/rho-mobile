@@ -3874,6 +3874,17 @@ fn a_subagents_session_is_observed_while_its_run_writes_it() {
             .await
             .expect("the subagent's session is followed");
         let (_, timeline) = replaced(&client, &sub).await;
+        assert_eq!(client.session_settings("devbox", &sub), None);
+        assert!(
+            client
+                .change_setting(
+                    "devbox",
+                    &sub,
+                    rho_mobile_core::Setting::Mode(PermissionMode::Plan)
+                )
+                .is_err(),
+            "observer cannot change mode"
+        );
         assert!(
             timeline.rows.iter().any(
                 |row| matches!(row, TimelineRow::Agent { text, .. } if text == "Reading the parser.")

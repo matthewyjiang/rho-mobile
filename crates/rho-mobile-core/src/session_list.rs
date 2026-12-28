@@ -319,6 +319,11 @@ impl Sessions {
         (self.list.row(&session_key(machine, session))).is_some_and(Row::is_delegated)
     }
 
+    pub(crate) fn in_channel(&self, machine: &str, session: &str) -> bool {
+        let key = session_key(machine, session);
+        self.list.bot_channel(&key).is_some() || self.list.row(&key).is_some_and(|r| r.in_channel)
+    }
+
     /// Whether rho continues session `session` of `machine`, a subagent's
     /// whose run ended, as its row says: only its own loop does, and one
     /// whose runtime the row doesn't say yet counts as one that doesn't, as

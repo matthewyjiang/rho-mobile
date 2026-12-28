@@ -13,6 +13,7 @@ mod phone;
 mod rows;
 mod search;
 mod session;
+mod settings;
 mod transcript;
 
 use design::{BODY, Icon, SIBLING, SMALL, icon, ink, quiet};
@@ -328,6 +329,15 @@ fn header(
 }
 fn model(open: session::Open) -> impl IntoElement {
     let model = move || {
+        if let Some(name) = open.settings.with(|settings| {
+            let s = settings.as_ref()?;
+            Some(match s.reasoning {
+                Some(level) => format!("{} · {}", s.model.label, level.label()),
+                None => s.model.label.clone(),
+            })
+        }) {
+            return name;
+        }
         open.timeline.with(|t| {
             let Some(t) = t else { return String::new() };
             [

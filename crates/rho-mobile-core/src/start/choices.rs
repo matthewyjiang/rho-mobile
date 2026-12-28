@@ -171,7 +171,7 @@ fn rho(models: &[ModelChoice]) -> RuntimeChoice {
     }
 }
 
-fn pick(choice: &ModelChoice) -> ModelPick {
+pub(crate) fn pick(choice: &ModelChoice) -> ModelPick {
     ModelPick {
         provider: choice.model().provider().to_owned(),
         model: choice.model().model().to_owned(),

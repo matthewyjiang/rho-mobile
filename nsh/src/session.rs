@@ -9,6 +9,7 @@ use std::sync::Arc;
 pub struct Open {
     pub timeline: Signal<Option<SessionTimeline>>,
     pub draft: Signal<String>,
+    pub settings: Signal<Option<rho_mobile_core::SessionSettings>>,
     pub replay: Signal<u64>,
     pub surfaces: Signal<std::collections::HashMap<String, String>>,
     pub inputs: Signal<Vec<InputPrompt>>,
@@ -30,6 +31,7 @@ impl Open {
             target: signal((machine, id)),
             timeline: signal(None),
             draft: signal(String::new()),
+            settings: signal(None),
             replay: signal(0),
             surfaces: signal(Default::default()),
             inputs: signal(Vec::new()),
@@ -54,6 +56,7 @@ impl Open {
     pub(crate) async fn close(self) {
         let (m, id) = self.target.get();
         self.client.get().end_follow(&m, &id).await;
+        self.settings.set(None);
         self.timeline.set(None);
         self.inputs.set(Vec::new());
     }
@@ -79,6 +82,28 @@ impl Open {
             return Err(ClientError::NotAttached { session: id });
         }
         self.client.get().answer(&m, &id, input, reply).await
+    }
+    pub(crate) fn refresh_settings(self) {
+        let next = self
+            .target
+            .with(|(m, id)| self.client.get().session_settings(m, id));
+        if self.settings.with(|shown| *shown != next) {
+            self.settings.set(next);
+        }
+    }
+    pub(crate) fn choose(
+        self,
+        setting: rho_mobile_core::Setting,
+    ) -> Option<rho_mobile_core::ModelPick> {
+        let (m, id) = self.target.get();
+        match self.client.get().change_setting(&m, &id, setting) {
+            Ok(ask) => ask,
+            Err(e) => {
+                self.failed(e);
+                self.refresh_settings();
+                None
+            }
+        }
     }
     pub(crate) fn writable(self) -> bool {
         !self.detached.get()
@@ -150,6 +175,12 @@ impl Open {
     }
     pub(crate) fn apply(self, event: ClientEvent) {
         use ClientEvent::*;
+        if matches!(
+            event,
+            TimelineReplaced { .. } | ComposingChanged { .. } | TurnChanged { .. }
+        ) {
+            self.refresh_settings();
+        }
         batch(|| match event {
             TimelineReplaced { timeline, .. } => {
                 self.detached.set(false);
@@ -162,6 +193,7 @@ impl Open {
                 self.timeline.set(Some(timeline));
             }
             SessionDetached { reason, .. } => {
+                self.settings.set(None);
                 self.detached.set(true);
                 self.inputs.set(Vec::new());
                 self.error.set(match reason {

@@ -552,6 +552,16 @@ impl Bots {
         self.machines.remove(machine).is_some()
     }
 
+    pub(crate) fn permits_mode(&self, machine: &str, session: &str) -> bool {
+        self.machines
+            .get(machine)
+            .is_some_and(|m| matches!(m.roster, Roster::Known(_) | Roster::TooOld))
+            && !matches!(
+                self.seat(machine, session),
+                Some(crate::bot_chat::Seat::Channel)
+            )
+    }
+
     /// Where the bot speaks, and the channels it can post to.
     pub(crate) fn seat(&self, machine: &str, session: &str) -> Option<crate::bot_chat::Seat> {
         use crate::bot_chat::Seat;

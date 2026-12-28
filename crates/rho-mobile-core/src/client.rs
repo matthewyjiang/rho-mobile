@@ -6,6 +6,8 @@
 //! no Rust executor: every method is a plain future that any executor can
 //! poll, Swift's included, or a plain function.
 
+pub(crate) mod settings;
+
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt,
@@ -1943,6 +1945,7 @@ struct LinkState {
     listed: Arc<Listed>,
     /// The connection `listed` was last asked on, once it was.
     listed_on: Option<u64>,
+    models_ready: Option<u64>,
     /// A subscription ended without a recovery action. Its absence is not
     /// permission for a loose write. Only a new replay can lift the block.
     detached: HashSet<String>,
@@ -1971,6 +1974,7 @@ impl LinkState {
             next_follow: 0,
             listed: Arc::default(),
             listed_on: None,
+            models_ready: None,
             detached: HashSet::new(),
             suspending: false,
             suspend_close_sent: false,
@@ -2447,6 +2451,7 @@ impl MachineLink {
         change: impl FnOnce(&mut Open),
     ) {
         let generation = state.generation;
+        let daemon = state.daemon.clone();
         let Some((events, open)) = state.session(session) else {
             return;
         };
@@ -2455,7 +2460,21 @@ impl MachineLink {
             open.resume.is_some() && open.attached_on == Some(generation) && open.caught_up();
         note_changes(events, &self.id, session, open);
         let changed = open.caught_up() && open.live_changed();
-        let handed_off = open.transcript.handed_off();
+        if let (Some(daemon), Some(write)) = (daemon, open.release_switch()) {
+            self.configure(
+                inner,
+                session,
+                Attachment {
+                    generation,
+                    serial: open.serial,
+                },
+                daemon,
+                write,
+            );
+            open.notify_settings(events, &self.id, session);
+        }
+        let handed_off =
+            open.transcript.handed_off() || (fresh && open.session.engine().external().is_some());
         if fresh {
             state.detached.remove(session);
         }
@@ -2481,8 +2500,13 @@ impl MachineLink {
         if expected.is_some_and(|a| !state.current(session, a)) {
             return false;
         }
-        if state.sessions.remove(session).is_none() {
+        let Some(mut open) = state.sessions.remove(session) else {
             return false;
+        };
+        if reason.is_none() && expected.is_none() && open.attached_on == Some(state.generation) {
+            if let Some(daemon) = &state.daemon {
+                open.leave(daemon);
+            }
         }
         if let Some(reason) = reason {
             if matches!(reason, DetachReason::Failed { .. }) {
@@ -2701,6 +2725,7 @@ impl MachineLink {
                 events, sessions, ..
             } = &mut *state;
             for (id, open) in sessions.iter_mut() {
+                open.settings.disconnected();
                 open.cursor = open.session.reattach();
                 open.reported = None;
                 open.attached_on = None;
@@ -3010,13 +3035,16 @@ impl MachineLink {
         };
         let link = Arc::clone(self);
         inner.spawn(async move {
-            let Ok(read) = Listed::read(&daemon).await else {
-                return;
-            };
+            let read = Listed::read(&daemon).await;
             let mut state = link.state();
             if state.generation != generation {
                 return;
             }
+            let Ok(read) = read else {
+                state.listed_on = None;
+                return;
+            };
+            state.models_ready = Some(generation);
             let LinkState {
                 events,
                 sessions,
@@ -3026,6 +3054,9 @@ impl MachineLink {
             *listed = Arc::new(read);
             for (id, open) in sessions.iter_mut() {
                 open.listed = Arc::clone(listed);
+                if open.session.engine().external().is_some() {
+                    open.notify_settings(events, &link.id, id);
+                }
                 note_changes(events, &link.id, id, open);
             }
         });
@@ -3191,6 +3222,7 @@ fn note_changes(events: &Events, machine: &str, session: &str, open: &mut Open) 
             composing.clone(),
         );
         open.shown_state = Some(state);
+        open.settings_changed();
         open.shown_composing = Some(composing);
         open.shown_inputs = timeline.inputs.iter().map(|input| input.id).collect();
         events.send(ClientEvent::TimelineReplaced {
@@ -3271,11 +3303,12 @@ fn set_writer(events: &Events, machine: &str, session: &str, open: &mut Open, wr
 /// who runs it, or a read of the session list says whether rho continues
 /// it. Under the machine's state lock, which holds `open`.
 fn note_composing(events: &Events, machine: &str, session: &str, open: &mut Open) {
+    let changed = open.settings_changed();
     let Some(shown) = &open.shown_composing else {
         return;
     };
     let composing = open.composing();
-    if *shown == composing {
+    if !changed && *shown == composing {
         return;
     }
     open.shown_composing = Some(composing.clone());
@@ -3337,6 +3370,7 @@ struct Open {
     /// What the app was last told it can send ([`note_composing`]), once
     /// its timeline told it.
     shown_composing: Option<Composing>,
+    settings: settings::Settings,
 }
 
 impl Open {
@@ -3352,6 +3386,7 @@ impl Open {
             join_refused: None,
             continues: false,
             shown_composing: None,
+            settings: settings::Settings::default(),
             session: Session::new(SessionId::from(session)),
             transcript: Transcript::default(),
             surfaces: Surfaces::default(),

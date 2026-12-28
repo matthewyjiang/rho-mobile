@@ -13,6 +13,20 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
     let draft = open.draft;
     let editor = element_ref();
     let height = signal(px(24.0));
+    let focused = signal(false);
+    let focus = move |next| {
+        if !reduce_motion() && focused.get_untracked() != next {
+            animate_layout(crate::design::COMPOSER_FOCUS);
+        }
+        focused.set(next);
+    };
+    let eligible = move || {
+        open.timeline.with(|t| {
+            t.as_ref()
+                .is_some_and(|t| t.composing.writer == rho_mobile_core::SessionWriter::Person)
+        })
+    };
+    let expanded = move || focused.get() && eligible();
     let sent = signal(None::<time::Instant>);
     let empty = move || draft.with(|text| text.trim().is_empty());
     let stop = move || open.running() && empty();
@@ -41,8 +55,7 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
         }
     };
     let card = view()
-        .flex_row()
-        .items_end()
+        .style_when(move || !expanded(), |s| s.flex_row().items_end())
         .p(px(4.0))
         .rounded(px(20.0))
         .border_1()
@@ -52,6 +65,8 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
             input()
                 .element_ref(&editor)
                 .multiline(true)
+                .on_focus(move || focus(true))
+                .on_blur(move || focus(false))
                 .on_content_size_change(move |size: &Size<Points>| height.set(size.height))
                 .value(draft)
                 .on_change(move |text: &str| draft.set(text.to_owned()))
@@ -59,7 +74,7 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
                 .placeholder_color(|| color(quiet()))
                 .caret_color(|| color(ink()))
                 .test_id("composer")
-                .flex_1()
+                .style_when(move || !expanded(), |s| s.flex_1())
                 .h(move || height.get().max(px(24.0)).min(px(120.0)) + px(24.0))
                 .px(px(12.0))
                 .py(px(12.0))
@@ -67,46 +82,56 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
                 .text_color(ink),
         )
         .child(
-            button()
-                .test_id("send")
-                .accessibility_label(move || Some(SharedString::from(label())))
-                .disabled(move || open.busy.get() || (empty() && !open.running()))
-                .active(|s| s.opacity(0.8))
-                .size(px(48.0))
+            view()
+                .flex_row()
                 .items_center()
-                .justify_center()
-                .on_press(submit)
+                .child(when(eligible, move || {
+                    crate::settings::picker(open.settings, focused, editor, move |choice| {
+                        open.choose(choice)
+                    })
+                }))
                 .child(
-                    view()
-                        .size(px(40.0))
-                        .rounded(px(14.0))
+                    button()
+                        .test_id("send")
+                        .accessibility_label(move || Some(SharedString::from(label())))
+                        .disabled(move || open.busy.get() || (empty() && !open.running()))
+                        .active(|s| s.opacity(0.8))
+                        .size(px(48.0))
                         .items_center()
                         .justify_center()
-                        .bg(move || {
-                            if stop() {
-                                theme().destructive
-                            } else if empty() {
-                                theme().border
-                            } else {
-                                theme().primary
-                            }
-                        })
+                        .on_press(submit)
                         .child(
-                            when(stop, || {
-                                view()
-                                    .size(px(14.0))
-                                    .rounded(px(3.0))
-                                    .bg(move || theme().background)
-                            })
-                            .otherwise(move || {
-                                icon(Icon::Send, 22.0, move || {
-                                    if empty() {
-                                        quiet()
+                            view()
+                                .size(px(40.0))
+                                .rounded(px(14.0))
+                                .items_center()
+                                .justify_center()
+                                .bg(move || {
+                                    if stop() {
+                                        theme().destructive
+                                    } else if empty() {
+                                        theme().border
                                     } else {
-                                        theme().primary_foreground
+                                        theme().primary
                                     }
                                 })
-                            }),
+                                .child(
+                                    when(stop, || {
+                                        view()
+                                            .size(px(14.0))
+                                            .rounded(px(3.0))
+                                            .bg(move || theme().background)
+                                    })
+                                    .otherwise(move || {
+                                        icon(Icon::Send, 22.0, move || {
+                                            if empty() {
+                                                quiet()
+                                            } else {
+                                                theme().primary_foreground
+                                            }
+                                        })
+                                    }),
+                                ),
                         ),
                 ),
         );
@@ -121,5 +146,27 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
                     safe_area().bottom
                 }
         })
+        .child(dynamic(move || {
+            let status = open.settings.with(|s| {
+                let s = s.as_ref()?;
+                s.error.clone().or_else(|| {
+                    s.switching.as_ref().map(|target| {
+                        let when = if s.waiting {
+                            "After this turn"
+                        } else {
+                            "Switching"
+                        };
+                        format!("{when} · {}", target.label)
+                    })
+                })
+            });
+            status.map(|message| {
+                text(message)
+                    .text_size(crate::design::SMALL)
+                    .text_color(quiet)
+                    .number_of_lines(1)
+                    .pb(SIBLING)
+            })
+        }))
         .child(card)
 }

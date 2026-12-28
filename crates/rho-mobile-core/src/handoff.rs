@@ -105,7 +105,7 @@ pub fn tokens_text(count: u64) -> String {
 #[derive(Debug, Default)]
 pub(crate) struct Listed {
     /// Its runtimes, each with its models, as the model picker offers them.
-    runtimes: Vec<RuntimeChoice>,
+    pub(crate) runtimes: Vec<RuntimeChoice>,
     /// The providers it signs in to, which name the logo of one newer than
     /// rho-ui-core's table.
     providers: Vec<ProviderEntry>,
