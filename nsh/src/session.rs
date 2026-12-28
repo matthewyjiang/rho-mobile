@@ -91,7 +91,9 @@ impl Open {
         let next = self.target.with(|(m, id)| {
             // A reconnect is not a change of session. Keep its draft or channel label.
             let messaging = client.messaging(m, id);
-            if messaging != Messaging::Unknown {
+            let missing_name = messaging == Messaging::Channel(None)
+                && matches!(self.messaging.get_untracked(), Messaging::Channel(Some(_)));
+            if messaging != Messaging::Unknown && !missing_name {
                 self.messaging.set(messaging);
             }
             client.session_settings(m, id)
@@ -362,8 +364,8 @@ mod tests {
             client.connect(&machine.machine("desk".into())).unwrap();
             loop {
                 match client.next_event().await {
-                    ClientEvent::Connection {
-                        state: rho_mobile_core::ConnectionState::Connected,
+                    ClientEvent::SessionListState {
+                        state: rho_mobile_core::ListState::Current,
                         ..
                     } => open.attach().await,
                     replay @ ClientEvent::TimelineReplaced { .. } => {
