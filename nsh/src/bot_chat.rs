@@ -133,16 +133,25 @@ mod tests {
                 text: "Check the forecast".into(),
             }],
             bot_chat: Some(BotChat {
-                rows: vec![BotChatRow::Post {
-                    entry: 1,
-                    text: "Clear skies".into(),
-                    mentions: String::new(),
-                    arrived: false,
-                }],
+                rows: vec![
+                    BotChatRow::Post {
+                        entry: 1,
+                        text: "Clear skies".into(),
+                        mentions: String::new(),
+                        arrived: false,
+                    },
+                    BotChatRow::Ending {
+                        entry: 2,
+                        text: "Ended without an answer.".into(),
+                        failed: false,
+                    },
+                ],
                 activity: None,
             }),
             turns: vec![],
-            state: TurnState::Idle,
+            state: TurnState::Failed {
+                message: "Connection closed".into(),
+            },
             earlier: None,
             inputs: vec![],
             composing: Composing {
@@ -158,6 +167,14 @@ mod tests {
             .flex_1()
             .child(super::details(open))
             .child(crate::transcript::transcript(open, element_ref()))
+    }
+
+    #[test]
+    fn a_failure_before_the_turn_starts_survives_an_older_ending() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<Chat>())).unwrap();
+        app.wait_for("text:Ended without an answer.")?;
+        app.wait_for("text:Failed · Connection closed")?;
+        Ok(())
     }
 
     #[test]

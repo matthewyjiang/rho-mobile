@@ -12,6 +12,7 @@ use crate::{
     image,
     timeline::{
         index, BotChat, BotChatActivity, BotChatRow, BotReaction, DiscordChatLine, TimelineRow,
+        TurnState,
     },
 };
 
@@ -223,17 +224,7 @@ fn ending_after(at: usize, view: &View<'_>) -> Option<BotChatRow> {
             return None;
         }
         Ending::Silent(_) => ("Ended without an answer.".to_owned(), false),
-        Ending::Cut(CutShort::Failed { reason }) => {
-            let text = reason
-                .as_deref()
-                .map(str::trim)
-                .filter(|why| !why.is_empty())
-                .map_or_else(
-                    || "Couldn't answer.".to_owned(),
-                    |why| format!("Couldn't answer. {}", in_short(why)),
-                );
-            (text, true)
-        }
+        Ending::Cut(CutShort::Failed { reason }) => (failure(reason.as_deref()), true),
         Ending::Cut(cut) => (cut_words(cut), false),
     };
     let entry = timeline
@@ -245,6 +236,31 @@ fn ending_after(at: usize, view: &View<'_>) -> Option<BotChatRow> {
         text,
         failed,
     })
+}
+
+fn failure(reason: Option<&str>) -> String {
+    reason
+        .map(str::trim)
+        .filter(|why| !why.is_empty())
+        .map_or_else(
+            || "Couldn't answer.".to_owned(),
+            |why| format!("Couldn't answer. {}", in_short(why)),
+        )
+}
+
+impl BotChat {
+    /// A new turn can fail before it adds any rows of its own.
+    #[must_use]
+    pub fn shows_cut(&self, state: &TurnState) -> bool {
+        let Some(BotChatRow::Ending { text, .. }) = self.rows.last() else {
+            return false;
+        };
+        match state {
+            TurnState::Cancelled => *text == cut_words(&CutShort::Stopped),
+            TurnState::Failed { message } => *text == failure(Some(message)),
+            _ => false,
+        }
+    }
 }
 
 enum Ending<'a> {

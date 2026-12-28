@@ -24,19 +24,13 @@ enum Item {
 
 // A failure before the turn starts has no row in the projection.
 fn chat_footer(t: &SessionTimeline, chat: &rho_mobile_core::BotChat) -> Option<Item> {
-    if let Some(activity) = chat.activity {
-        return Some(Item::Activity(activity));
-    }
-    if matches!(
-        chat.rows.last(),
-        Some(rho_mobile_core::BotChatRow::Ending { .. })
-    ) {
+    if chat.shows_cut(&t.state) {
         return None;
     }
     match &t.state {
         TurnState::Failed { message } => Some(Item::Failed(message.clone())),
         TurnState::Cancelled => Some(Item::Stopped),
-        _ => None,
+        _ => chat.activity.map(Item::Activity),
     }
 }
 
