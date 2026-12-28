@@ -12,6 +12,7 @@ pub struct Open {
     pub inputs: Signal<Vec<InputPrompt>>,
     pub error: Signal<String>,
     pub busy: Signal<bool>,
+    detached: Signal<bool>,
     pub first: Signal<i64>,
     client: Signal<Arc<Client>>,
     target: Signal<(String, String)>,
@@ -28,6 +29,7 @@ impl Open {
             inputs: signal(Vec::new()),
             error: signal(String::new()),
             busy: signal(false),
+            detached: signal(false),
             first: signal(0),
             retry: signal(None),
         }
@@ -48,6 +50,9 @@ impl Open {
         self.inputs.set(Vec::new());
     }
     pub(crate) fn earlier(self) {
+        if self.detached.get() {
+            return;
+        }
         let Some(key) = self.timeline.with(|t| t.as_ref()?.earlier) else {
             return;
         };
@@ -66,15 +71,16 @@ impl Open {
         self.client.get().answer(&m, &id, input, reply).await
     }
     pub(crate) fn writable(self) -> bool {
-        self.timeline.with(|t| {
-            t.as_ref().is_some_and(|t| {
-                !matches!(t.state, TurnState::NotRestored { .. })
-                    && matches!(
-                        t.composing.writer,
-                        SessionWriter::Person | SessionWriter::Ended { continuable: true }
-                    )
+        !self.detached.get()
+            && self.timeline.with(|t| {
+                t.as_ref().is_some_and(|t| {
+                    !matches!(t.state, TurnState::NotRestored { .. })
+                        && matches!(
+                            t.composing.writer,
+                            SessionWriter::Person | SessionWriter::Ended { continuable: true }
+                        )
+                })
             })
-        })
     }
     pub(crate) fn running(self) -> bool {
         self.timeline.with(|t| {
@@ -132,12 +138,14 @@ impl Open {
         use ClientEvent::*;
         match event {
             TimelineReplaced { timeline, .. } => {
+                self.detached.set(false);
+                self.error.set(String::new());
                 self.first.set(0);
                 self.inputs.set(timeline.inputs.clone());
                 self.timeline.set(Some(timeline));
             }
             SessionDetached { reason, .. } => {
-                self.timeline.set(None);
+                self.detached.set(true);
                 self.inputs.set(Vec::new());
                 self.error.set(match reason {
                     DetachReason::Deleted => "Session deleted".into(),
@@ -190,4 +198,63 @@ fn prepend(t: &mut SessionTimeline, page: TimelinePage) {
     t.state = page.state;
     t.earlier = page.earlier;
     t.bot_chat = page.bot_chat;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_engine::{EngineConfig, Root};
+    use nsh_testing::Headless;
+    use rho_mobile_core::FakeMachine;
+
+    #[component]
+    fn Recovery() -> impl IntoElement {
+        let client = Arc::new(Client::new());
+        let open = Open::new(
+            signal_with(client.clone(), SignalEquals::Never),
+            "desk".into(),
+            "old".into(),
+        );
+        let done = signal(false);
+        spawn(async move {
+            let machine = FakeMachine::start_history();
+            client.connect(&machine.machine("desk".into())).unwrap();
+            loop {
+                match client.next_event().await {
+                    ClientEvent::Connection {
+                        state: rho_mobile_core::ConnectionState::Connected,
+                        ..
+                    } => open.attach().await,
+                    replay @ ClientEvent::TimelineReplaced { .. } => {
+                        open.apply(replay.clone());
+                        let before = open.timeline.get().unwrap();
+                        assert!(open.writable());
+                        open.apply(ClientEvent::SessionDetached {
+                            machine: "desk".into(),
+                            session: "old".into(),
+                            reason: DetachReason::Failed {
+                                message: "Unavailable".into(),
+                            },
+                        });
+                        assert_eq!(open.timeline.get().unwrap(), before);
+                        assert_eq!(open.error.get(), "Unavailable");
+                        assert!(!open.writable());
+                        open.apply(replay);
+                        assert!(open.error.get().is_empty());
+                        assert!(open.writable());
+                        done.set(true);
+                        break;
+                    }
+                    _ => (),
+                }
+            }
+        });
+        text(move || if done.get() { "Recovered" } else { "Opening" })
+    }
+
+    #[test]
+    fn detach_keeps_history_read_only_until_reattached() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<Recovery>())).unwrap();
+        app.wait_for("text:Recovered")
+    }
 }

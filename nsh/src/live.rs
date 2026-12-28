@@ -50,7 +50,10 @@ impl Live {
                 live.event(client.next_event().await);
             }
         });
-        let away = stored(false);
+        let owner = Owner::current();
+        let away = stored(None::<Spawned<()>>);
+        #[cfg(target_os = "ios")]
+        let hold = stored(None);
         effect(move || {
             let state = lifecycle();
             let client = live.client.get();
@@ -60,19 +63,26 @@ impl Live {
                 Focus::Unfocused
             });
             away.with(|away| match state {
-                Lifecycle::Background if !*away => {
-                    *away = true;
+                Lifecycle::Background if away.is_none() => {
                     client.begin_suspend();
                     #[cfg(target_os = "ios")]
-                    let hold = background::hold(client.clone());
-                    spawn(async move {
-                        client.suspend().await;
-                        #[cfg(target_os = "ios")]
-                        background::finish(hold);
-                    });
+                    hold.with(|slot| *slot = Some(background::hold(client.clone())));
+                    *away = Some(owner.run(|| {
+                        spawn(async move {
+                            client.suspend().await;
+                            #[cfg(target_os = "ios")]
+                            if let Some(task) = hold.with(Option::take) {
+                                background::finish(task);
+                            }
+                        })
+                    }));
                 }
-                Lifecycle::Active if *away => {
-                    *away = false;
+                Lifecycle::Active if away.is_some() => {
+                    away.take().unwrap().cancel();
+                    #[cfg(target_os = "ios")]
+                    if let Some(task) = hold.with(Option::take) {
+                        background::finish(task);
+                    }
                     client.resume_now();
                 }
                 _ => (),
@@ -222,16 +232,29 @@ mod background {
     use rho_mobile_core::Client;
     use std::sync::{Arc, Mutex};
 
-    type Hold = Arc<Mutex<Option<usize>>>;
+    #[derive(Default)]
+    pub(super) enum State {
+        #[default]
+        Starting,
+        Running(usize),
+        Ended,
+    }
+    type Hold = Arc<Mutex<State>>;
     pub(super) fn hold(client: Arc<Client>) -> Hold {
         let task = Hold::default();
         let started = task.clone();
         DispatchQueue::main().exec_async(move || {
+            let mut state = started.lock().unwrap();
+            if matches!(*state, State::Ended) {
+                return;
+            }
             let app = UIApplication::sharedApplication(MainThreadMarker::new().unwrap());
             let expire = RcBlock::new({
                 let task = started.clone();
                 move || {
-                    if let Some(id) = task.lock().unwrap().take() {
+                    let mut state = task.lock().unwrap();
+                    if let State::Running(id) = *state {
+                        *state = State::Ended;
                         client.suspend_now();
                         UIApplication::sharedApplication(MainThreadMarker::new().unwrap())
                             .endBackgroundTask(id);
@@ -239,17 +262,17 @@ mod background {
                 }
             });
             let id = app.beginBackgroundTaskWithExpirationHandler(Some(&expire));
-            *started.lock().unwrap() = Some(id);
+            *state = State::Running(id);
         });
         task
     }
     pub(super) fn finish(task: Hold) {
-        DispatchQueue::main().exec_async(move || {
-            if let Some(id) = task.lock().unwrap().take() {
+        if let State::Running(id) = std::mem::replace(&mut *task.lock().unwrap(), State::Ended) {
+            DispatchQueue::main().exec_async(move || {
                 UIApplication::sharedApplication(MainThreadMarker::new().unwrap())
                     .endBackgroundTask(id);
-            }
-        });
+            });
+        }
     }
 }
 

@@ -28,6 +28,14 @@ pub fn rows(
 ) -> impl IntoElement {
     let live = use_context::<Live>().unwrap();
     let folded = signal(false);
+    let now = signal(std::time::SystemTime::now());
+    effect(move || {
+        if lifecycle() == nsh_core::platform::Lifecycle::Active {
+            let refresh = move || now.set(std::time::SystemTime::now());
+            refresh();
+            set_interval(std::time::Duration::from_secs(60), refresh);
+        }
+    });
     let lines = computed(move || {
         let filter = filter.get();
         let searching = !query.get().is_empty();
@@ -157,7 +165,7 @@ pub fn rows(
                                     move || open(row.clone()),
                                 ));
                             } else {
-                                cell = cell.child(session(row, label, compact, open));
+                                cell = cell.child(session(row, label, compact, open, now));
                             }
                         }
                     }
@@ -237,6 +245,7 @@ fn session(
     label: String,
     compact: bool,
     open: impl Fn(ListRow) + 'static,
+    now: Signal<std::time::SystemTime>,
 ) -> impl IntoElement {
     let title = record.title.clone();
     let target = record.clone();
@@ -249,16 +258,16 @@ fn session(
         .font_weight(FontWeight::MEDIUM)
         .text_color(TITLE)
         .truncate();
-    let mark = project_mark(record.projects.first().map_or("", String::as_str));
+    let mark = record.projects.first().map(|name| project_mark(name));
     if compact {
         return row
             .min_h(scale(px(44.0)))
             .flex_row()
             .items_center()
             .gap(scale(SIBLING))
-            .child(view().opacity(0.4).child(mark))
+            .children(mark.map(|badge| view().opacity(0.4).child(badge)))
             .child(title.flex_1())
-            .child(status(record.status.as_ref(), record.updated));
+            .child(status(record.status.as_ref(), record.updated, now));
     }
     let machine = asset!("rows/laptop.svg");
     row.min_h(scale(px(60.0)))
@@ -271,14 +280,14 @@ fn session(
                 .flex_row()
                 .items_center()
                 .gap(scale(SIBLING))
-                .child(mark)
-                .child(
+                .children(mark)
+                .children((!record.project_names.is_empty()).then(|| {
                     text(record.project_names)
                         .max_w(relative(1. / 3.))
                         .text_size(SMALL)
                         .text_color(quiet)
-                        .truncate(),
-                )
+                        .truncate()
+                }))
                 .child(
                     view()
                         .flex_1()
@@ -299,7 +308,7 @@ fn session(
                                 .truncate(),
                         ),
                 )
-                .child(status(record.status.as_ref(), record.updated)),
+                .child(status(record.status.as_ref(), record.updated, now)),
         )
 }
 
@@ -336,7 +345,11 @@ fn project_mark(name: &str) -> impl IntoElement {
                 .text_color(color),
         )
 }
-fn status(mark: Option<&Mark>, updated: i64) -> impl IntoElement {
+fn status(
+    mark: Option<&Mark>,
+    updated: i64,
+    now: Signal<std::time::SystemTime>,
+) -> impl IntoElement {
     use MarkKind::*;
     let (glyph, color) = match mark.map(|s| s.kind) {
         Some(Working | CiRunning) => (Some(asset!("rows/circle-dashed.svg")), quiet()),
@@ -350,20 +363,22 @@ fn status(mark: Option<&Mark>, updated: i64) -> impl IntoElement {
         Some(Watching | CiUnknown | Draft | Open) => (Some(asset!("rows/info.svg")), quiet()),
         None | Some(Idle) => (None, quiet()),
     };
-    let label = mark
-        .filter(|m| m.kind != Idle)
-        .map_or_else(|| age(updated), |m| m.word.clone());
+    let label = mark.filter(|m| m.kind != Idle).map(|m| m.word.clone());
     view()
         .flex_row()
         .items_center()
         .gap(scale(PART))
         .flex_shrink_0()
         .children(glyph.map(|asset| image(asset).size(scale(SMALL)).tint_color(color)))
-        .child(text(label).text_size(SMALL).text_color(color))
+        .child(
+            text(move || label.clone().unwrap_or_else(|| age(updated, now.get())))
+                .text_size(SMALL)
+                .text_color(color),
+        )
 }
 
-fn age(updated: i64) -> String {
-    let now = std::time::SystemTime::now()
+fn age(updated: i64, now: std::time::SystemTime) -> String {
+    let now = now
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64;
