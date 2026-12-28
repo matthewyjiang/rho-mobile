@@ -5,9 +5,9 @@ use crate::{
 use nsh_core::{platform::Lifecycle, prelude::*};
 use rho_mobile_core::{
     BridgeRefusal, Client, ClientError, ClientEvent, ConnectionFailure, ConnectionState, Focus,
-    Machine, MachineBotEntry, SessionListing,
+    Machine, SessionListing,
 };
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct LiveMachine {
@@ -20,7 +20,7 @@ pub(crate) struct Live {
     pub client: Signal<Arc<Client>>,
     machines: Signal<Vec<LiveMachine>>,
     pub sessions: Signal<SessionListing>,
-    pub bots: Signal<Vec<MachineBotEntry>>,
+    retiring: Stored<HashMap<String, usize>>,
     pub open: Signal<Option<Open>>,
 }
 
@@ -31,7 +31,7 @@ impl Live {
             client: signal_with(client.clone(), SignalEquals::Never),
             machines: signal(Vec::new()),
             sessions: signal(SessionListing::default()),
-            bots: signal(Vec::new()),
+            retiring: stored(HashMap::new()),
             open: signal(None),
         };
         for (machine, token) in saved {
@@ -84,12 +84,21 @@ impl Live {
         self.machines
     }
     pub(crate) fn add(self, machine: SavedMachine, token: String) {
-        let state = match self.client.get().connect(&Machine {
+        let client = self.client.get();
+        let replacing = client.machine_pairing(&machine.id).is_some();
+        let state = match client.connect(&Machine {
             id: machine.id.clone(),
             address: machine.address.clone(),
             token,
         }) {
-            Ok(()) => ConnectionState::Connecting,
+            Ok(()) => {
+                if replacing {
+                    self.retiring
+                        .with(|counts| *counts.entry(machine.id.clone()).or_default() += 1);
+                    self.sessions.set(client.sessions());
+                }
+                ConnectionState::Connecting
+            }
             Err(ClientError::InvalidToken) => ConnectionState::Failed {
                 failure: ConnectionFailure::Refused(BridgeRefusal::Token),
             },
@@ -98,6 +107,17 @@ impl Live {
             },
         };
         self.set(machine, state);
+    }
+    pub fn retry(self) {
+        let client = self.client.get();
+        client.resume_now();
+        for (saved, token) in crate::machines::load() {
+            if client.machine_pairing(&saved.id).is_none()
+                && let Token::Kept(value) = token
+            {
+                self.add(saved, value);
+            }
+        }
     }
     fn set(self, saved: SavedMachine, state: ConnectionState) {
         self.machines.update(|rows| {
@@ -119,12 +139,28 @@ impl Live {
                     }
                 })
             }
-            MachineRemoved { machine } if self.client.get().machine_pairing(&machine).is_none() => {
-                self.machines
-                    .update(|rows| rows.retain(|row| row.saved.id != machine))
+            MachineRemoved { machine } => {
+                self.retiring.with(|counts| {
+                    if let Some(left) = counts.get_mut(&machine) {
+                        *left -= 1;
+                        if *left == 0 {
+                            counts.remove(&machine);
+                        }
+                    }
+                });
+                if self.client.get().machine_pairing(&machine).is_none() {
+                    self.machines
+                        .update(|rows| rows.retain(|row| row.saved.id != machine));
+                }
             }
-            SessionsChanged { list } => self.sessions.set(list),
-            BotsChanged { bots } => self.bots.set(bots),
+            SessionsChanged { list } => {
+                self.sessions
+                    .set(if self.retiring.with(|counts| counts.is_empty()) {
+                        list
+                    } else {
+                        self.client.get().sessions()
+                    })
+            }
             TimelineReplaced {
                 ref machine,
                 ref session,
@@ -167,6 +203,7 @@ impl Live {
             } => {
                 if let Some(open) = self.open.get()
                     && open.matches(machine, session)
+                    && !self.retiring.with(|counts| counts.contains_key(machine))
                 {
                     open.apply(event);
                 }
@@ -213,5 +250,59 @@ mod background {
                     .endBackgroundTask(id);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_engine::{EngineConfig, Root};
+    use nsh_testing::Headless;
+    use rho_mobile_core::FakeMachine;
+
+    #[component]
+    fn Replaced() -> impl IntoElement {
+        let live = Live::start(Vec::new());
+        let first = FakeMachine::start();
+        let next = FakeMachine::start();
+        next.save_session("atlas", "New routes");
+        let connect = |server: &FakeMachine| {
+            let machine = server.machine("desk".into());
+            live.add(
+                SavedMachine {
+                    id: machine.id,
+                    label: "Desk".into(),
+                    address: machine.address,
+                },
+                machine.token,
+            );
+        };
+        connect(&first);
+        let old = live.client.get().machine_pairing("desk").unwrap();
+        connect(&next);
+        live.event(ClientEvent::Connection {
+            machine: "desk".into(),
+            pairing: old,
+            state: ConnectionState::Failed {
+                failure: ConnectionFailure::Stopped,
+            },
+        });
+        assert_eq!(live.machines().get()[0].state, ConnectionState::Connecting);
+        stored((first, next));
+        text(move || {
+            live.sessions.with(|list| {
+                list.rows
+                    .iter()
+                    .find(|r| r.id == "atlas")
+                    .map(|r| r.title.clone())
+                    .unwrap_or_default()
+            })
+        })
+    }
+
+    #[test]
+    fn a_replacement_ignores_the_previous_connections_failure() -> Result<(), String> {
+        let mut app = Headless::start(EngineConfig::new(Root::of::<Replaced>())).unwrap();
+        app.wait_for("text:New routes")
     }
 }

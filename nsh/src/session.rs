@@ -1,7 +1,7 @@
 use nsh_core::prelude::*;
 use rho_mobile_core::{
     Client, ClientError, ClientEvent, DetachReason, InputPrompt, InputReply, PromptKey,
-    SessionTimeline, SessionWriter, TimelinePage, TimelineRow, TurnState,
+    SessionTimeline, SessionWriter, TimelinePage, TurnState,
 };
 use std::sync::Arc;
 
@@ -12,6 +12,7 @@ pub struct Open {
     pub inputs: Signal<Vec<InputPrompt>>,
     pub error: Signal<String>,
     pub busy: Signal<bool>,
+    pub first: Signal<i64>,
     client: Signal<Arc<Client>>,
     target: Signal<(String, String)>,
     retry: Signal<Option<(String, PromptKey)>>,
@@ -27,6 +28,7 @@ impl Open {
             inputs: signal(Vec::new()),
             error: signal(String::new()),
             busy: signal(false),
+            first: signal(0),
             retry: signal(None),
         }
     }
@@ -130,6 +132,7 @@ impl Open {
         use ClientEvent::*;
         match event {
             TimelineReplaced { timeline, .. } => {
+                self.first.set(0);
                 self.inputs.set(timeline.inputs.clone());
                 self.timeline.set(Some(timeline));
             }
@@ -156,6 +159,10 @@ impl Open {
                         t.bot_chat = change.bot_chat;
                     }
                     TimelinePrepended { page, .. } if t.earlier == Some(page.key) => {
+                        // A joined work row can gain an earlier first entry, but keeps its list slot.
+                        self.first.update(|first| {
+                            *first -= page.rows.len() as i64 - i64::from(page.replaces)
+                        });
                         prepend(t, page)
                     }
                     TurnChanged { state, .. } => t.state = state,
@@ -183,19 +190,4 @@ fn prepend(t: &mut SessionTimeline, page: TimelinePage) {
     t.state = page.state;
     t.earlier = page.earlier;
     t.bot_chat = page.bot_chat;
-}
-
-pub(crate) fn entry(row: &TimelineRow) -> u32 {
-    use TimelineRow::*;
-    match row {
-        User { entry, .. }
-        | Agent { entry, .. }
-        | Notice { entry, .. }
-        | Compaction { entry, .. }
-        | Child { entry, .. }
-        | Wake { entry, .. }
-        | Surface { entry, .. } => *entry,
-        Work(work) => work.entry,
-        Handoff(h) => h.entry,
-    }
 }

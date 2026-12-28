@@ -30,12 +30,27 @@ pub fn rows(
     let folded = signal(false);
     let lines = computed(move || {
         let filter = filter.get();
-        let searching = !query.get().is_empty() || filter.is_some();
+        let searching = !query.get().is_empty();
         live.sessions.with(|listing| {
             let mut lines = Vec::new();
+            if !searching && let Some(Filter::Project(name)) = &filter {
+                return listing
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, row)| row.projects.contains(name))
+                    .map(|(i, row)| {
+                        (
+                            format!("{}:{}", row.machine, row.id),
+                            Line::Session(i as u32, false),
+                        )
+                    })
+                    .collect();
+            }
             for section in &listing.sections {
                 let mut compact = false;
-                if !searching && let Some(header) = &section.header {
+                if !searching {
+                    let header = section.header.as_ref().unwrap_or(&SectionHeader::Sessions);
                     let (name, count, closed, toggle) = match header {
                         SectionHeader::Sessions => {
                             ("Sessions", section.lines.len() as u32, folded.get(), None)
@@ -396,7 +411,7 @@ pub fn connections(live: Live) -> impl IntoElement {
 
 fn offline_notice(label: String, live: Live) -> impl IntoElement {
     button()
-        .on_press(move || live.client.get().resume_now())
+        .on_press(move || live.retry())
         .min_h(scale(px(60.0)))
         .flex_row()
         .items_center()

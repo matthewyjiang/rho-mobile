@@ -35,6 +35,7 @@ enum Page {
     Settings,
 }
 
+/// The phone home and its open session.
 #[component]
 pub fn App() -> impl IntoElement {
     application(machines::load())
@@ -47,16 +48,19 @@ fn application(saved: Vec<(machines::SavedMachine, machines::Token)>) -> impl In
     let sessions = stored(HashMap::new());
     let page = signal(None);
     let closing = stored(None::<Spawned<()>>);
+    let opening = signal(false);
     let open = move |row: rho_mobile_core::ListRow| {
-        if row.heard_only || page.get().is_some() {
+        if row.heard_only || page.get().is_some() || opening.get() {
             return;
         }
+        opening.set(true);
         dismiss_keyboard();
         owner.run(|| {
             spawn(async move {
                 if let Some(task) = closing.with(Option::take) {
                     task.await;
                 }
+                opening.set(false);
                 let client = live.client.get();
                 let machine = row.machine;
                 let Some(pairing) = client.machine_pairing(&machine) else {
@@ -476,6 +480,60 @@ mod tests {
             machine.followers("atlas") == 1
         })?;
         assert_eq!(app.screen().input_text("id:composer")?, Some("My draft"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_lost_reply_does_not_start_a_second_turn() -> Result<(), String> {
+        let machine = FakeMachine::start();
+        machine.save_session("atlas", "Chart routes");
+        let mut app = phone(&machine, None);
+        app.wait_for("label:Chart routes")?;
+        app.press("label:Chart routes")?;
+        app.wait_for("id:composer")?;
+        machine.hold_prompts();
+        app.type_text("id:composer", "flaky")?;
+        app.press("id:send")?;
+        let start = std::time::Instant::now();
+        while !machine.prompt_waiting() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            app.next_batch(Duration::from_millis(10));
+        }
+        machine.lose_prompt_reply();
+        app.wait_for_within("label:Stop", Duration::from_secs(60))?;
+        assert_eq!(machine.prompts("atlas"), 1);
+        assert_eq!(app.screen().input_text("id:composer")?, Some(""));
+        Ok(())
+    }
+
+    #[test]
+    fn history_keeps_the_visible_question_in_place() -> Result<(), String> {
+        let machine = FakeMachine::start_history();
+        machine.hold_history();
+        let mut app = phone(&machine, None);
+        app.wait_for("label:Settled")?;
+        app.press("label:Settled")?;
+        app.wait_for("label:History")?;
+        app.press("label:History")?;
+        app.wait_for("id:composer")?;
+        app.scroll("id:transcript", px(-100000.))?;
+        app.wait_until("earlier page", Duration::from_secs(5), |_| {
+            machine.history_waiting()
+        })?;
+        let (selector, before) = (1..60)
+            .find_map(|i| {
+                let selector = format!("text:Question {i}: what does this do?");
+                let layout = app.screen().layout(&selector).ok()??;
+                (!layout.clipped).then_some((selector, layout.bounds.top()))
+            })
+            .expect("a visible question");
+        machine.release_history();
+        app.next_change(Duration::from_secs(5))?;
+        app.wait_for(&selector)?;
+        assert_eq!(
+            app.screen().layout(&selector)?.unwrap().bounds.top(),
+            before
+        );
         Ok(())
     }
 }

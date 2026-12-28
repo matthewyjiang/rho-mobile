@@ -35,7 +35,10 @@ pub(crate) fn transcript(open: crate::session::Open, handle: ElementRef) -> impl
             )
         })
         .element_ref(&handle)
-        .key_at(move |i| timeline.with(|t| crate::session::entry(&t.as_ref().unwrap().rows[i])))
+        .keys(move || {
+            let start = open.first.get();
+            start..start + count() as i64
+        })
         .on_load_more_at_start(move || open.earlier())
         .initial_scroll_at_end()
         .follow_end(px(40.0))
