@@ -306,7 +306,7 @@ pub enum Messaging {
     Direct,
     /// A Discord session, including one the bot no longer answers in.
     Channel(Option<String>),
-    /// The machine's list or bot roster is not current yet.
+    /// Still waiting for the machine's first list or bot roster.
     Unknown,
 }
 
@@ -316,11 +316,11 @@ impl super::Machines {
             Messaging::Channel(Some(name))
         } else if self.sessions.in_channel(machine, session) {
             Messaging::Channel(None)
-        } else if self.bots.roster_ready(machine)
+        } else if self.bots.roster_read(machine)
             && self
                 .entries
                 .get(machine)
-                .is_some_and(|e| e.list_state == Some(super::ListState::Current))
+                .is_some_and(|e| e.list_state.is_some())
         {
             Messaging::Direct
         } else {

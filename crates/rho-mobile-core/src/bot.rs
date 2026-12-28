@@ -552,10 +552,10 @@ impl Bots {
         self.machines.remove(machine).is_some()
     }
 
-    pub(crate) fn roster_ready(&self, machine: &str) -> bool {
+    pub(crate) fn roster_read(&self, machine: &str) -> bool {
         self.machines
             .get(machine)
-            .is_some_and(|m| matches!(m.roster, Roster::Known(_) | Roster::TooOld))
+            .is_some_and(|m| !matches!(m.roster, Roster::Reading))
     }
 
     /// Where the bot speaks, and the channels it can post to.

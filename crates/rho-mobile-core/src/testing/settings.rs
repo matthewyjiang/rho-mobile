@@ -163,6 +163,27 @@ fn suspend_does_not_wait_for_a_setting() {
 }
 
 #[test]
+fn an_older_machine_allows_messages_as_soon_as_the_list_arrives() {
+    run(async {
+        let fake = FakeMachine::start();
+        fake.hold_session_lists();
+        let client = Client::new();
+        client
+            .connect(&fake.machine("desk".into()))
+            .expect("connect");
+        while !fake.session_lists_waiting() {
+            smol::future::yield_now().await;
+        }
+        assert_eq!(client.messaging("desk", "old"), crate::Messaging::Unknown);
+        fake.release_session_lists();
+        while client.messaging("desk", "old") == crate::Messaging::Unknown {
+            client.next_event().await;
+        }
+        assert_eq!(client.messaging("desk", "old"), crate::Messaging::Direct);
+    });
+}
+
+#[test]
 fn the_channel_names_its_bot_and_offers_no_composer_settings() {
     run(async {
         let fake = FakeMachine::two_bots();
