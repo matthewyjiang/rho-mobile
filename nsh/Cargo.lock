@@ -373,7 +373,7 @@ checksum = "dc0b364ead1874514c8c2855ab558056ebfeb775653e7ae45ff72f28f8f3166c"
 [[package]]
 name = "bot-mascot-core"
 version = "0.1.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#412d4529be6a704211048f0d3e901de9fe99f602"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#8d5bb6e8384dc89c3f2d02f84b5fdf5154d6fdaa"
 dependencies = [
  "serde",
  "serde_json",
@@ -382,7 +382,7 @@ dependencies = [
 [[package]]
 name = "bot-mascot-render"
 version = "0.1.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#412d4529be6a704211048f0d3e901de9fe99f602"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#8d5bb6e8384dc89c3f2d02f84b5fdf5154d6fdaa"
 dependencies = [
  "bot-mascot-core",
  "tiny-skia",
@@ -3534,9 +3534,9 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.38.0"
+version = "1.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd44c93c1fe5d45c9fb5c514e4e4e04bc276dbb281c8381de766d25ea3d1878d"
+checksum = "1fd366b3427ae6b11252edb5f48931ca958488940e2d2af808c93d0092bb3182"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -3556,7 +3556,7 @@ dependencies = [
 [[package]]
 name = "rho-ui-core"
 version = "0.23.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#412d4529be6a704211048f0d3e901de9fe99f602"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#8d5bb6e8384dc89c3f2d02f84b5fdf5154d6fdaa"
 dependencies = [
  "base64 0.22.1",
  "blocking",
