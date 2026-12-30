@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 from contextlib import ExitStack
+from datetime import datetime
 from pathlib import Path
 
 APP = 'com.matthewyjiang.rho'
@@ -40,36 +41,30 @@ def run(reason, *args, cwd=None):
     return result.stdout
 
 
-def app_name(env):
-    app = env.get('IOS_APP', 'swiftui')
-    require(app in ('swiftui', 'nsh'), 'unknown iOS app')
-    return app
-
-
-def project(env):
-    return 'nsh/ios/Rho.xcodeproj' if app_name(env) == 'nsh' else 'apple/Rho.xcodeproj'
-
-
 def mode(env):
-    app = app_name(env)
-    event = env['GITHUB_EVENT_NAME']
-    ref = env['GITHUB_REF']
-    if env['GITHUB_REPOSITORY'] != 'matthewyjiang/rho-mobile' or event not in ('push', 'workflow_dispatch'):
-        return 'skip'
-    require(ref == 'refs/heads/main', 'only main can sign')
-    if event == 'push' and not env.get('ENABLED'):
-        return 'skip'
-    require(env.get('ENABLED') == 'true' and env.get('GITHUB_REF_PROTECTED') == 'true',
-            'main signing requires confirmed branch protection and setup')
-    if app == 'nsh':
-        require(event == 'workflow_dispatch' and env.get('TESTERS') == 'false',
-                'NSH requires a manual run with external testers disabled')
-    if event == 'push':
-        return 'upload'
-    require(env.get('UPLOAD') in ('true', 'false') and env.get('TESTERS') in ('true', 'false'),
-            'expected boolean upload and testers inputs')
-    require(env['UPLOAD'] == 'true' or env['TESTERS'] == 'false', 'export cannot send to testers')
+    require(env['GITHUB_REPOSITORY'] == 'matthewyjiang/rho-mobile' and
+            env['GITHUB_EVENT_NAME'] == 'workflow_dispatch' and env['GITHUB_REF'] == 'refs/heads/main' and
+            env.get('GITHUB_REF_PROTECTED') == 'true' and env.get('ENABLED') == 'true',
+            'signing requires a manual run on protected main with signing enabled')
+    require(env.get('UPLOAD') in ('true', 'false'), 'expected boolean upload input')
     return 'upload' if env['UPLOAD'] == 'true' else 'export'
+
+
+def rho_ui(path):
+    return json.loads(run('cannot verify rho-ui history', 'gh', 'api',
+                          'repos/matthewyjiang/rho-ui/' + path))
+
+
+def approved_sha(sha):
+    require(re.fullmatch('[0-9a-fA-F]{40}', sha), 'expected a full rho-ui commit SHA')
+    sha = sha.lower()
+    branch = rho_ui('branches/main')
+    require(branch['protected'] is True, 'rho-ui main must be protected')
+    tip = branch['commit']['sha']
+    if sha != tip:
+        comparison = rho_ui(f'compare/{sha}...{tip}')
+        require(comparison['merge_base_commit']['sha'] == sha, 'commit is not on rho-ui main')
+    return sha
 
 
 def validate_settings(rows, team):
@@ -168,9 +163,16 @@ def install(work):
         source = work / (target + '.mobileprovision')
         source.write_bytes(base64.b64decode(os.environ.pop(name), validate=True))
         profile = profile_at(source, target)
-        require(profile.get('ProvisionedDevices') and any(
-            hashlib.sha1(cert).hexdigest().upper().encode() == matches[0][0] for cert in profile['DeveloperCertificates']
-        ), f'{target}: development profile does not match identity or devices')
+        cert = next((c for c in profile['DeveloperCertificates']
+                     if hashlib.sha1(c).hexdigest().upper().encode() == matches[0][0]), None)
+        require(profile.get('ProvisionedDevices') and cert, f'{target}: development profile does not match identity or devices')
+        with open(setting('GITHUB_STEP_SUMMARY'), 'a') as summary:
+            if target == 'Rho':
+                result = subprocess.run(['openssl', 'x509', '-inform', 'DER', '-noout', '-enddate'],
+                                        input=cert, capture_output=True, check=True)
+                expiry = datetime.strptime(result.stdout.decode().strip(), 'notAfter=%b %d %H:%M:%S %Y GMT')
+                print(f'- Development certificate expires {expiry.date()}', file=summary)
+            print(f'- {target} development profile expires {profile["ExpirationDate"].date()}', file=summary)
         uuid = profile['UUID']
         require(re.fullmatch('[0-9a-fA-F-]+', uuid), f'{target}: invalid profile identifier')
         destination = profiles / (uuid + '.mobileprovision')
@@ -183,12 +185,12 @@ def archive(work):
     for name in ('IOS_DEVELOPMENT_P12_BASE64', 'IOS_DEVELOPMENT_P12_PASSWORD',
                  'IOS_APP_PROFILE_BASE64', 'IOS_NSE_PROFILE_BASE64'):
         setting(name)
-    team = setting('DEVELOPMENT_TEAM')
+    team = os.environ.pop('DEVELOPMENT_TEAM')
     build = setting('BUILD_NUMBER')
     install(work)
     # Release still sends production tokens. This variable expands only the
     # archive entitlement; distribution signing must replace it at export.
-    args = ['-project', project(os.environ), '-configuration', 'Release', f'DEVELOPMENT_TEAM={team}',
+    args = ['-project', '../rho-ui/phone/ios/Rho.xcodeproj', '-configuration', 'Release', f'DEVELOPMENT_TEAM={team}',
             f'CURRENT_PROJECT_VERSION={build}', 'APS_ENVIRONMENT=development']
     raw = run('cannot read Release settings', 'xcodebuild', *args, '-target', 'Rho', '-target', 'RhoNotifications',
               '-sdk', 'iphoneos', '-showBuildSettings', '-json')
@@ -197,9 +199,7 @@ def archive(work):
     run('offline development archive failed', 'xcodebuild', 'archive', *args, '-scheme', 'Rho',
         '-destination', 'generic/platform=iOS', '-archivePath', path, '-derivedDataPath', work / 'DerivedData')
     verify(path / 'Products/Applications/rho.app', team, development=True)
-    outputs = run('archive validation failed', 'scripts/check-archive.sh', path, build)
-    with open(setting('GITHUB_OUTPUT'), 'ab') as output:
-        output.write(outputs)
+    run('archive validation failed', 'scripts/check-archive.sh', path, build)
 
 
 def ipa_digest(export):
@@ -216,7 +216,6 @@ def ipa_digest(export):
 
 def distribute(work):
     destination = mode(os.environ)
-    require(destination in ('upload', 'export'), 'signing not authorized')
     team = setting('DEVELOPMENT_TEAM')
     key_id = setting('ASC_KEY_ID')
     issuer = setting('ASC_ISSUER_ID')
@@ -226,8 +225,7 @@ def distribute(work):
     require(options['signingStyle'] == 'automatic' and options['method'] == 'app-store-connect',
             'automatic App Store distribution signing required')
     options.update(teamID=team, destination='export')
-    if os.environ.get('IOS_APP') == 'nsh':
-        options['testFlightInternalTestingOnly'] = True
+    options['testFlightInternalTestingOnly'] = True
     path = work / 'ExportOptions.plist'
     path.write_bytes(plistlib.dumps(options))
     export = work / 'export'
@@ -248,10 +246,8 @@ def distribute(work):
     require(ipa_digest(export) == (ipa, digest), 'IPA changed during validation')
     if destination == 'export':
         return
-    with open(setting('GITHUB_OUTPUT'), 'a') as output:
-        run('verified IPA upload failed', 'xcrun', 'altool', '--upload-app', '-f', ipa, '-t', 'ios',
-            '--api-key', key_id, '--api-issuer', issuer, '--wait', cwd=work)
-        print('uploaded=true', file=output)
+    run('verified IPA upload failed', 'xcrun', 'altool', '--upload-app', '-f', ipa, '-t', 'ios',
+        '--api-key', key_id, '--api-issuer', issuer, '--wait', cwd=work)
 
 
 def cleanup(work):
@@ -277,11 +273,10 @@ if __name__ == '__main__':
     try:
         if sys.argv[1] == 'gate':
             destination = mode(os.environ)
-            if destination == 'skip' and os.environ['GITHUB_EVENT_NAME'] == 'push':
-                print('::notice::TestFlight disabled. See README for signing setup.')
+            sha = approved_sha(setting('RHO_UI_SHA'))
             with open(setting('GITHUB_OUTPUT'), 'a') as output:
                 print(f'mode={destination}', file=output)
-                print(f'app={app_name(os.environ)}', file=output)
+                print(f'sha={sha}', file=output)
             sys.exit(0)
         command = {'archive': archive, 'distribute': distribute, 'cleanup': cleanup}[sys.argv[1]]
         command(Path(setting('RUNNER_TEMP')) / 'rho-signing')

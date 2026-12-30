@@ -1,165 +1,51 @@
 name: TestFlight
 
-# An upload starts by hand; a merge uploads nothing. Only protected main can
-# export. The test and archive jobs are the repository's only macOS jobs, and
-# a pull request runs the gate's checks alone. The upload uses the verified
-# IPA, not another export.
 on:
-  pull_request:
-    paths:
-      - .github/workflows/testflight.yml
-      - apple/**
-      - nsh/ios/**
-      - scripts/*signing*.py
-      - scripts/check-layout-literals.py
   workflow_dispatch:
     inputs:
-      app:
-        description: App (NSH uploads to internal testers by default; keep testers off)
-        type: choice
-        options: [swiftui, nsh]
-        default: nsh
-      testers:
-        description: Send to the external TestFlight group, even a version it has had
+      rho_ui_sha:
+        description: Full rho-ui commit SHA on protected main
+        type: string
+        required: true
+      upload:
+        description: Upload the verified IPA for internal testers
         type: boolean
         default: false
-      upload:
-        description: Upload to TestFlight; off, sign and export only, and say what was signed
-        type: boolean
-        default: true
-
-# A new push to a PR replaces its running check; other runs go on, with
-# their uploads in order (the archive job's own group).
-concurrency:
-  group: testflight-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
-  CARGO_TERM_COLOR: always
+  ENABLED: ${{ vars.IOS_SIGNING_ENABLED }}
+  UPLOAD: ${{ inputs.upload }}
 
 jobs:
   gate:
-    name: Gate
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       mode: ${{ steps.gate.outputs.mode }}
-      app: ${{ steps.gate.outputs.app }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-      - name: Check layout literals and signing rules
-        run: |
-          scripts/check-layout-literals.py --self-test
-          scripts/check-layout-literals.py
-          python3 scripts/test_signing.py
-      - id: gate
-        env:
-          IOS_APP: ${{ inputs.app || 'nsh' }}
-          ENABLED: ${{ vars.IOS_SIGNING_ENABLED }}
-          UPLOAD: ${{ inputs.upload }}
-          TESTERS: ${{ inputs.testers }}
-        run: python3 scripts/signing.py gate
-
-  # The app's XCTest (RhoTests and RhoScreenTests) before anything is signed,
-  # with no secret or deployment environment. On macos-26, a Mac of its own:
-  # on the archive's xcode-27, the Simulator hung in 5 of 19 runs, once after
-  # every test had passed, and here in none of 19.
-  test:
-    name: XCTest (iOS 26)
-    needs: gate
-    if: needs.gate.outputs.mode != 'skip' && needs.gate.outputs.app == 'swiftui'
-    runs-on: macos-26
-    timeout-minutes: 30
-    # One at a time, so that archives start in the order of their commits.
-    concurrency:
-      group: testflight-test-${{ github.ref }}-${{ needs.gate.outputs.mode }}
-      cancel-in-progress: false
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      sha: ${{ steps.gate.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      # The Simulator runtimes the tests don't use, deleted before any other
-      # step uses CoreSimulator. The image carries a dozen, and on some of
-      # its machines SimLaunchHost crashes as an xcodebuild unloads one it
-      # loaded ("Malformed Mach-o file"), taking a booted iPhone down with
-      # it.
-      - name: Delete the Simulator runtimes the tests don't use
-        shell: bash
-        run: |
-          xcrun simctl runtime list -j | python3 -c "import json, sys
-          for id, r in json.load(sys.stdin).items():
-              if r['state'] == 'Ready' and r['runtimeIdentifier'] != 'com.apple.CoreSimulator.SimRuntime.iOS-26-5':
-                  print(id)" |
-            while read -r id; do xcrun simctl runtime delete "$id"; done
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-        with:
-          install_args: rust
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Build the XCFramework, with the test hooks
-        run: ./scripts/build-xcframework.sh --test-support
-      - name: Find the Simulator
-        run: |
-          udid=$(xcrun simctl list devices 'iOS 26.5' -j | python3 -c "import json, sys
-          d = json.load(sys.stdin)['devices']
-          print(next(x['udid'] for r in d.values() for x in r if x['name'] == 'iPhone 17' and x.get('isAvailable')))") ||
-            { xcrun simctl list devices available; exit 1; }
-          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
-      # Not CODE_SIGNING_ALLOWED=NO: the Simulator build signs to run
-      # locally (apple/project.yml), without which the app's Keychain calls
-      # fail, and pairing keeps the token there.
-      - name: Build for testing
-        run: |
-          xcodebuild build-for-testing -project apple/Rho.xcodeproj -scheme Rho \
-            -destination "platform=iOS Simulator,id=$SIMULATOR" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" | xcbeautify
-          exit "${PIPESTATUS[0]}"
-      # Boot after building so the Simulator's first-boot data migration
-      # doesn't contend with cargo and xcodebuild for CPU and disk I/O.
-      - name: Boot the Simulator
-        timeout-minutes: 5
-        run: xcrun simctl bootstatus "$SIMULATOR" -b
-      - name: XCTest and screen tests in the Simulator
-        timeout-minutes: 20
-        run: |
-          xcodebuild test-without-building -project apple/Rho.xcodeproj -scheme Rho \
-            -destination "platform=iOS Simulator,id=$SIMULATOR" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -resultBundlePath "$RUNNER_TEMP/Rho.xcresult" \
-            -test-timeouts-enabled YES
-      - name: Shut down the Simulator
-        if: always() && env.SIMULATOR != ''
-        run: xcrun simctl shutdown "$SIMULATOR" || true
-      # The bundle's folder, which Xcode opens, not its contents, and
-      # CoreSimulator's log, for a failure before the tests began.
-      - name: Keep the test results
-        if: ${{ failure() || cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: Rho.xcresult-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/*.xcresult
-            ~/Library/Logs/CoreSimulator/CoreSimulator.log
-          retention-days: 14
+      - run: python3 scripts/test_signing.py
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RHO_UI_SHA: ${{ inputs.rho_ui_sha }}
+        run: python3 -I scripts/signing.py gate
 
   archive:
     name: Archive and ${{ needs.gate.outputs.mode }}
-    needs: [gate, test]
+    needs: gate
     if: >-
-      needs.gate.result == 'success' && !cancelled() &&
-      ((needs.gate.outputs.app == 'swiftui' && needs.test.result == 'success') ||
-       (needs.gate.outputs.app == 'nsh' && needs.test.result == 'skipped')) &&
-      github.repository == 'matthewyjiang/rho-mobile' &&
-      (needs.gate.outputs.mode == 'upload' || needs.gate.outputs.mode == 'export') &&
-      github.ref == 'refs/heads/main' && github.ref_protected &&
-      github.event_name == 'workflow_dispatch'
+      github.repository == 'matthewyjiang/rho-mobile' && vars.IOS_SIGNING_ENABLED == 'true' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      needs.gate.outputs.sha != '' &&
+      (needs.gate.outputs.mode == 'upload' || needs.gate.outputs.mode == 'export')
     environment: ios-signing
     runs-on: xcode-27
     timeout-minutes: 60
@@ -167,152 +53,56 @@ jobs:
       group: testflight-archive-${{ github.ref }}-${{ needs.gate.outputs.mode }}
       cancel-in-progress: false
     env:
-      IOS_APP: ${{ needs.gate.outputs.app }}
       DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
       BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
-    outputs:
-      uploaded: ${{ steps.distribution.outputs.uploaded }}
-      bundle-id: ${{ steps.check.outputs.bundle-id }}
-      version: ${{ steps.check.outputs.version }}
-      build: ${{ steps.check.outputs.build }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          repository: matthewyjiang/rho-ui
+          ref: ${{ needs.gate.outputs.sha }}
+          path: rho-ui
           persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           install_args: rust
+          working_directory: rho-ui/phone
           cache: false
-      - if: needs.gate.outputs.app == 'swiftui'
-        run: ./scripts/build-xcframework.sh
-      - name: Build NSH and check an unsigned archive before signing
-        if: needs.gate.outputs.app == 'nsh'
+      - name: Build and check the unsigned archive
+        working-directory: rho-ui/phone/ios
         run: |
-          python3 nsh/ios/build.py
-          xcodebuild archive -project nsh/ios/Rho.xcodeproj -scheme Rho -configuration Release \
+          python3 build.py
+          xcodebuild archive -project Rho.xcodeproj -scheme Rho -configuration Release \
             -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/Unsigned.xcarchive" \
             -derivedDataPath "$RUNNER_TEMP/UnsignedData" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO
-          scripts/check-archive.sh "$RUNNER_TEMP/Unsigned.xcarchive" "$BUILD_NUMBER"
+          ./check-archive.sh "$RUNNER_TEMP/Unsigned.xcarchive" "$BUILD_NUMBER"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: rho-mobile
+          persist-credentials: false
       - name: Archive offline and verify development signatures
-        id: check
+        id: signing
+        working-directory: rho-mobile
         env:
           DEVELOPMENT_TEAM: ${{ secrets.IOS_DEVELOPMENT_TEAM }}
           IOS_DEVELOPMENT_P12_BASE64: ${{ secrets.IOS_DEVELOPMENT_P12_BASE64 }}
           IOS_DEVELOPMENT_P12_PASSWORD: ${{ secrets.IOS_DEVELOPMENT_P12_PASSWORD }}
           IOS_APP_PROFILE_BASE64: ${{ secrets.IOS_APP_PROFILE_BASE64 }}
           IOS_NSE_PROFILE_BASE64: ${{ secrets.IOS_NSE_PROFILE_BASE64 }}
-        run: python3 scripts/signing.py archive
+        run: python3 -I scripts/signing.py archive
       - name: Write the App Store Connect key
         env:
           ASC_KEY_P8: ${{ secrets.IOS_ASC_KEY_P8 }}
+        working-directory: rho-mobile
         run: ./scripts/write-asc-key.sh
       - name: Export once, verify, then upload only the checked IPA
-        id: distribution
+        working-directory: rho-mobile
         env:
           ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
           DEVELOPMENT_TEAM: ${{ secrets.IOS_DEVELOPMENT_TEAM }}
-          ENABLED: ${{ vars.IOS_SIGNING_ENABLED }}
-          UPLOAD: ${{ inputs.upload }}
-          TESTERS: ${{ inputs.testers }}
-        run: python3 scripts/signing.py distribute
+        run: python3 -I scripts/signing.py distribute
       - name: Remove signing material before action post steps
-        if: always()
-        run: python3 scripts/signing.py cleanup
-
-  # Off the Mac: the wait for App Store Connect's processing is most of it.
-  testers:
-    name: Hand to testers
-    needs: [gate, archive]
-    # Not after a run that only exported.
-    if: >-
-      github.ref == 'refs/heads/main' && github.ref_protected &&
-      needs.gate.outputs.app == 'swiftui' && needs.gate.outputs.mode == 'upload' && needs.archive.outputs.uploaded == 'true'
-    environment: ios-signing
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      BUNDLE_ID: ${{ needs.archive.outputs.bundle-id }}
-      MARKETING_VERSION: ${{ needs.archive.outputs.version }}
-      BUILD_NUMBER: ${{ needs.archive.outputs.build }}
-    outputs:
-      sent: ${{ steps.beta.outputs.sent }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          # The tester tags and the commits since the last one.
-          fetch-depth: 0
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: false
-      - name: Write the App Store Connect key
-        env:
-          ASC_KEY_P8: ${{ secrets.IOS_ASC_KEY_P8 }}
-        run: ./scripts/write-asc-key.sh
-      - name: Set What to Test
-        env:
-          ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
-        run: WHAT_TO_TEST=$(git log -1 --format='%s (%h)') scripts/testflight-beta.py
-      # The external group (TESTFLIGHT_GROUP, a repository variable) gets the
-      # build when the run asks, or on main when the group has had none of
-      # this version: no testflight/<version>-* tag. The version is the one
-      # built, and the check holds across superseded and failed runs. Until
-      # the group's first build, sent by hand, no version goes on its own.
-      # Checked once the build is processed, against tags fetched then, so a
-      # run that overlaps an earlier one of the same version almost always
-      # sees its tag. What to Test becomes the commits since the last build
-      # the group got (a send whose review fails, or a rare overlap, may skip
-      # or repeat some).
-      - name: Send to the group
-        id: beta
-        env:
-          ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
-          ASKED: ${{ inputs.testers }}
-          GROUP: ${{ vars.TESTFLIGHT_GROUP }}
-        run: |
-          git fetch --quiet --tags --force origin
-          external=$ASKED
-          if [ "$GITHUB_REF" = refs/heads/main ] && [ -n "$(git tag -l 'testflight/*')" ] &&
-            [ -z "$(git tag -l "testflight/$MARKETING_VERSION-*")" ]; then
-            external=true
-          fi
-          [ "$external" = true ] || exit 0
-          if [ -z "$GROUP" ]; then
-            echo "::warning::Set the TESTFLIGHT_GROUP variable to send builds to the external group (README, TestFlight)."
-            exit 0
-          fi
-          WHAT_TO_TEST=$(git log -1 --format='%s (%h)')
-          if last=$(git describe --tags --match 'testflight/*' --abbrev=0 2>/dev/null); then
-            changes=$(git log --no-merges --format='- %s (%h)' "$last..HEAD")
-            WHAT_TO_TEST=${changes:-$WHAT_TO_TEST}
-          fi
-          WHAT_TO_TEST=$WHAT_TO_TEST TESTFLIGHT_GROUP=$GROUP scripts/testflight-beta.py
-          echo "sent=true" >> "$GITHUB_OUTPUT"
-      - name: Remove the App Store Connect key
-        if: always()
-        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
-
-  # The build the external group got, the base of the next one's What to
-  # Test; from main only, where the next one looks. Apart from the key, as
-  # the only job that writes to the repository.
-  tag:
-    name: Tag the tester build
-    needs: [archive, testers]
-    if: needs.testers.outputs.sent == 'true' && github.ref == 'refs/heads/main' && github.ref_protected
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-      - env:
-          TAG: testflight/${{ needs.archive.outputs.version }}-${{ needs.archive.outputs.build }}
-        run: |
-          git tag "$TAG"
-          git push origin "refs/tags/$TAG"
+        if: always() && steps.signing.outcome != 'skipped' && steps.signing.outcome != ''
+        working-directory: rho-mobile
+        run: python3 -I scripts/signing.py cleanup

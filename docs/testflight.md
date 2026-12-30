@@ -1,20 +1,19 @@
 # TestFlight releases
 
-The TestFlight workflow (`.github/workflows/testflight.yml`) builds the app and uploads it for testers. Uploads start by hand; a merge to `main` uploads nothing and uses no Mac:
+Run TestFlight by hand from protected `main` in rho-mobile. A push, merge or pull request starts no TestFlight job. To sign and check an export **without uploading**:
 
 ```bash
-gh workflow run testflight.yml
+gh workflow run testflight.yml -R matthewyjiang/rho-mobile --ref main \
+  -f rho_ui_sha=a413dfc290612c800f0a57c9e5cbd08cc82c2c4d -f upload=false
 ```
 
-| Run | Result |
-| --- | --- |
-| Pull request matching the workflow paths | The layout and signing-rule checks, on Linux. This workflow builds nothing |
-| Manual run on `main` | An upload for internal testers, and for the external group with `testers` on |
-| Manual run on `main` with `upload` and `testers` both off | A signed and checked export, with no upload |
+Replace the example with the full SHA of the reviewed rho-ui commit. Ubuntu checks that signing is enabled and that the commit is the tip of rho-ui’s protected `main` or an ancestor. If GitHub cannot confirm either protection or history, no Mac starts. The Mac checks out the approved SHA, not the moving branch.
 
-Uploads happen only on the upstream repository, only from `main`, and only while the repository variable `IOS_SIGNING_ENABLED` is `true`. The run number and attempt give the build number, such as `12.1`. The commit subject gives What to Test.
+Set `upload=true` to upload for **internal testing only**. Use an internal TestFlight group with automatic distribution. There is no external delivery or SwiftUI build in this workflow.
 
-Only this workflow uses macOS runners: one runs the app's XCTest (`RhoTests` and `RhoScreenTests`) in the iOS 26.5 Simulator, then another signs and uploads. If a test fails, nothing is signed or uploaded, and the run keeps the result bundle under Artifacts. No other workflow builds the iPhone app, so broken Swift on `main` shows up only at the next run. While signing is off, a run fails before it starts a Mac.
+Both bundles take `MARKETING_VERSION` from `phone/ios/Rho.xcodeproj` (0.2.0 at the example commit). This workflow overrides `CURRENT_PROJECT_VERSION` with its run number and attempt, continuing the sequence after 0.1.0 (286.1). Export preserves both numbers.
+
+Review the source and its locked dependencies before dispatch. The Mac installs Rust from `phone/mise.toml`, runs `phone/ios/build.py` (including Cargo build scripts) and checks an unsigned archive before signing. The signing scripts come from a separate rho-mobile checkout. Only signing and distribution steps receive signing secrets, but steps share a runner: earlier code can affect later steps. rho-ui’s checker runs only on the unsigned archive. Xcode reads the rho-ui project again during offline signing. rho-mobile’s `scripts/check-archive.sh` checks the signed archive. Neither checkout retains Git credentials.
 
 ## Set up signing from a Mac
 
@@ -68,34 +67,10 @@ Only the owner can write to `main`, and there is no second approval, so anyone w
 
 1. Freeze pushes, merges, dispatches and reruns on `main`, and drain active runs.
 2. Confirm all eight `IOS_*` names are in the environment, and that no workflow on `main` reads the old repository secrets `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` and `DEVELOPMENT_TEAM`. Then remove those four.
-3. Confirm `TESTFLIGHT_GROUP` is unset, so nothing can reach external testers.
-4. Set the repository variable `IOS_SIGNING_ENABLED` to `true`. Run TestFlight on `main` with `upload` and `testers` both **off**; `upload` defaults to on.
-5. If the run passes, lift the freeze. Uploads are then ready to start by hand. If it fails, unset the variable first.
+3. Set the repository variable `IOS_SIGNING_ENABLED` to `true`. Run the export check above.
+4. If the run passes, lift the freeze. If it fails, unset the variable first.
 
-Setup proves development signing only. The export run in step 4 is the first proof that the key can sign for distribution. Processing and availability to testers show only in App Store Connect.
-
-## Add testers
-
-In the app's TestFlight tab, fill in Test Information, then add testers:
-
-- **People on the team:** an internal group with automatic distribution gets every build.
-- **Anyone else:** make an external group, and invite people by email or turn on its public link. Then set the repository variable `TESTFLIGHT_GROUP` to the group's name:
-
-  ```bash
-  gh variable set TESTFLIGHT_GROUP --body <name>
-  ```
-
-## Send a build to the external group
-
-Send the first build by hand. The same command sends the latest `main` at any later time:
-
-```bash
-gh workflow run testflight.yml -f testers=true
-```
-
-After that first build, an upload also sends the group the first build of each new version, even with `testers` off. To start a version, bump `MARKETING_VERSION` in `apple/project.yml` and regenerate the project.
-
-Each build for the group goes to beta review. Review takes about a day for a version's first build and is usually immediate after that. The build's What to Test lists the commits since the last build the group got, which a `testflight/<version>-<build>` tag on `main` marks.
+Setup proves development signing only. The export check tests cloud signing. The run summary lists the development certificate and both profile expiry dates. Processing and availability to testers show only in App Store Connect.
 
 ## Stop uploads
 
@@ -106,6 +81,6 @@ Unset `IOS_SIGNING_ENABLED`, stop pending runs, and disable access to the enviro
 1. Xcode archives Release offline with development signing and development APS.
 2. Xcode exports one App Store IPA with automatic cloud signing. Provisioning updates are allowed only at this step.
 3. The workflow checks the signature, profile, ID, and groups of both bundles, and that the app has production APS.
-4. [Xcode's `altool`](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/) uploads that same IPA with the team API key.
+4. Only with `upload=true`, [Xcode's `altool`](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/) uploads that same IPA with the team API key.
 
 The workflow publishes no signing files.
