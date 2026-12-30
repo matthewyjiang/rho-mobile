@@ -7,45 +7,43 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from signing import Failure, cleanup, distribute, mode, project, validate_claims, validate_settings
+from signing import Failure, approved_sha, cleanup, distribute, mode, validate_claims, validate_settings
 
 
 class Gate(unittest.TestCase):
     main = dict(GITHUB_REPOSITORY='matthewyjiang/rho-mobile', GITHUB_REF='refs/heads/main',
-                GITHUB_REF_PROTECTED='true', GITHUB_EVENT_NAME='push', ENABLED='true')
-    manual = dict(main, GITHUB_EVENT_NAME='workflow_dispatch', UPLOAD='false', TESTERS='false')
+                GITHUB_REF_PROTECTED='true', GITHUB_EVENT_NAME='workflow_dispatch', ENABLED='true', UPLOAD='true')
+    export = dict(main, UPLOAD='false')
 
-    def test_no_environment(self):
-        for event in ('pull_request', 'pull_request_target', 'workflow_run'):
-            self.assertEqual(mode(dict(self.main, GITHUB_EVENT_NAME=event)), 'skip')
-        self.assertEqual(mode(dict(self.manual, GITHUB_REPOSITORY='fork/rho-mobile')), 'skip')
-        self.assertEqual(mode(dict(self.main, ENABLED='')), 'skip')
-
-    def test_main(self):
+    def test_manual_protected_main_only(self):
         self.assertEqual(mode(self.main), 'upload')
-        self.assertEqual(mode(dict(self.manual, UPLOAD='true', TESTERS='true')), 'upload')
-        self.assertEqual(mode(self.manual), 'export')
-        for env in (self.manual, self.main):
-            for change in [dict(GITHUB_REF_PROTECTED='false'), dict(GITHUB_REF='refs/tags/main'),
-                           dict(GITHUB_REF='refs/heads/feat/push-app')]:
-                with self.subTest(change=change), self.assertRaises(Failure):
-                    mode(dict(env, **change))
-
-    def test_app(self):
-        self.assertEqual(project(self.manual), 'apple/Rho.xcodeproj')
-        nsh = dict(self.manual, IOS_APP='nsh')
-        self.assertEqual(project(nsh), 'nsh/ios/Rho.xcodeproj')
-        self.assertEqual(mode(nsh), 'export')
-        self.assertEqual(mode(dict(nsh, UPLOAD='true')), 'upload')
-        for change in [dict(UPLOAD='true', TESTERS='true'), dict(TESTERS='true'),
-                       dict(GITHUB_EVENT_NAME='push'), dict(IOS_APP='other')]:
+        self.assertEqual(mode(self.export), 'export')
+        for change in [dict(GITHUB_EVENT_NAME='push'), dict(GITHUB_EVENT_NAME='pull_request'),
+                       dict(GITHUB_REPOSITORY='fork/rho-mobile'), dict(GITHUB_REF_PROTECTED='false'),
+                       dict(GITHUB_REF='refs/tags/main'), dict(GITHUB_REF='refs/heads/feature'),
+                       dict(UPLOAD='yes'), dict(ENABLED='')]:
             with self.subTest(change=change), self.assertRaises(Failure):
-                mode(dict(nsh, **change))
+                mode(dict(self.main, **change))
 
-    def test_invalid_inputs(self):
-        for change in [dict(UPLOAD=''), dict(TESTERS='true'), dict(UPLOAD='yes'), dict(TESTERS=''), dict(ENABLED='')]:
-            with self.subTest(change=change), self.assertRaises(Failure):
-                mode(dict(self.manual, **change))
+    def test_protected_history(self):
+        tip, ancestor, unmerged = 'a' * 40, 'b' * 40, 'c' * 40
+        responses = {'branches/main': {'protected': True, 'commit': {'sha': tip}},
+                     f'compare/{ancestor}...{tip}': {'merge_base_commit': {'sha': ancestor}},
+                     f'compare/{unmerged}...{tip}': {'merge_base_commit': {'sha': ancestor}}}
+        with patch('signing.rho_ui', responses.__getitem__):
+            self.assertEqual(approved_sha(tip.upper()), tip)
+            self.assertEqual(approved_sha(ancestor), ancestor)
+            with self.assertRaises(Failure):
+                approved_sha(unmerged)
+            responses['branches/main']['protected'] = False
+            with self.assertRaises(Failure):
+                approved_sha(tip)
+
+    def test_only_full_shas(self):
+        with patch('signing.rho_ui', side_effect=AssertionError):
+            for value in ('abc1234', 'main', 'refs/tags/v1', '$(id)', 'a' * 40 + '\n', 'a' * 39 + ';'):
+                with self.subTest(value=value), self.assertRaises(Failure):
+                    approved_sha(value)
 
 
 class Distribution(unittest.TestCase):
@@ -55,10 +53,8 @@ class Distribution(unittest.TestCase):
         self.work = Path(temp.name)
         key = self.work / 'fixture.p8'
         key.write_bytes(b'fixture')
-        self.output = self.work / 'output'
         env = patch.dict(os.environ, Gate.main, clear=True, DEVELOPMENT_TEAM='fixture',
-                         ASC_KEY_ID='KEY', ASC_ISSUER_ID='issuer', ASC_KEY_PATH=str(key),
-                         GITHUB_OUTPUT=str(self.output))
+                         ASC_KEY_ID='KEY', ASC_ISSUER_ID='issuer', ASC_KEY_PATH=str(key))
         env.start()
         self.addCleanup(env.stop)
         self.ipa = self.work / 'export/rho.ipa'
@@ -69,6 +65,7 @@ class Distribution(unittest.TestCase):
         if command == 'xcodebuild':
             options = plistlib.loads(args[args.index('-exportOptionsPlist') + 1].read_bytes())
             self.assertEqual(options['destination'], 'export')
+            self.assertTrue(options['testFlightInternalTestingOnly'])
             self.ipa.parent.mkdir()
             self.ipa.write_bytes(b'one export')
         elif command == 'ditto':
@@ -91,34 +88,17 @@ class Distribution(unittest.TestCase):
         with patch('signing.run', self.tool), patch('signing.verify', self.check):
             distribute(self.work)
         self.assertEqual(self.events, ['xcodebuild', 'ditto', 'verified', 'xcrun'])
-        self.assertEqual(self.output.read_text(), 'uploaded=true\n')
 
     def test_manual_export_never_uploads(self):
-        with patch.dict(os.environ, Gate.manual), patch('signing.run', self.tool), patch('signing.verify', self.check):
+        with patch.dict(os.environ, Gate.export), patch('signing.run', self.tool), patch('signing.verify', self.check):
             distribute(self.work)
         self.assertEqual(self.events, ['xcodebuild', 'ditto', 'verified'])
-        self.assertFalse(self.output.exists())
-
-    def test_nsh_internal_only(self):
-        with patch.dict(os.environ, IOS_APP='nsh'):
-            self.test_manual_export_never_uploads()
-        options = plistlib.loads((self.work / 'ExportOptions.plist').read_bytes())
-        self.assertTrue(options['testFlightInternalTestingOnly'])
-
-    def test_nsh_upload_is_internal_only(self):
-        with patch.dict(os.environ, Gate.manual, IOS_APP='nsh', UPLOAD='true'), \
-                patch('signing.run', self.tool), patch('signing.verify', self.check):
-            distribute(self.work)
-        self.assertEqual(self.events, ['xcodebuild', 'ditto', 'verified', 'xcrun'])
-        options = plistlib.loads((self.work / 'ExportOptions.plist').read_bytes())
-        self.assertTrue(options['testFlightInternalTestingOnly'])
 
     def test_bad_signature_blocks_delivery(self):
         with patch('signing.run', self.tool), patch('signing.verify', side_effect=Failure('signature')):
             with self.assertRaisesRegex(Failure, 'signature'):
                 distribute(self.work)
         self.assertNotIn('xcrun', self.events)
-        self.assertFalse(self.output.exists())
 
     def test_changed_bytes(self):
         self.reject_change(lambda: self.ipa.write_bytes(b'not export'))
@@ -134,16 +114,8 @@ class Distribution(unittest.TestCase):
             with self.assertRaises(Failure):
                 distribute(self.work)
         self.assertNotIn('xcrun', self.events)
-        self.assertFalse(self.output.exists())
 
-    def test_missing_output_prevents_upload(self):
-        del os.environ['GITHUB_OUTPUT']
-        with patch('signing.run', self.tool), patch('signing.verify', self.check):
-            with self.assertRaisesRegex(Failure, 'GITHUB_OUTPUT'):
-                distribute(self.work)
-        self.assertNotIn('xcrun', self.events)
-
-    def test_failed_upload_does_not_authorize_testers(self):
+    def test_failed_upload_propagates(self):
         def fail_delivery(reason, command, *args, **kwargs):
             self.tool(reason, command, *args, **kwargs)
             if command == 'xcrun':
@@ -152,7 +124,6 @@ class Distribution(unittest.TestCase):
         with patch('signing.run', fail_delivery), patch('signing.verify', self.check):
             with self.assertRaisesRegex(Failure, 'upload failed'):
                 distribute(self.work)
-        self.assertEqual(self.output.read_text(), '')
 
 
 class Signing(unittest.TestCase):
