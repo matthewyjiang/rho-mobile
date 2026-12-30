@@ -34,6 +34,7 @@ jobs:
       - run: python3 scripts/test_signing.py
       - id: gate
         env:
+          GH_TOKEN: ${{ github.token }}
           RHO_UI_SHA: ${{ inputs.rho_ui_sha }}
         run: python3 -I scripts/signing.py gate
 
@@ -89,8 +90,6 @@ jobs:
           IOS_APP_PROFILE_BASE64: ${{ secrets.IOS_APP_PROFILE_BASE64 }}
           IOS_NSE_PROFILE_BASE64: ${{ secrets.IOS_NSE_PROFILE_BASE64 }}
         run: python3 -I scripts/signing.py archive
-      - name: Check the signed archive
-        run: rho-ui/phone/ios/check-archive.sh "$RUNNER_TEMP/rho-signing/Rho.xcarchive" "$BUILD_NUMBER"
       - name: Write the App Store Connect key
         env:
           ASC_KEY_P8: ${{ secrets.IOS_ASC_KEY_P8 }}

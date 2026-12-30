@@ -13,7 +13,7 @@ Set `upload=true` to upload for **internal testing only**. Use an internal TestF
 
 Both bundles take `MARKETING_VERSION` from `phone/ios/Rho.xcodeproj` (0.2.0 at the example commit). This workflow overrides `CURRENT_PROJECT_VERSION` with its run number and attempt, continuing the sequence after 0.1.0 (286.1). Export preserves both numbers.
 
-Review the source and its locked dependencies before dispatch. The Mac installs Rust from `phone/mise.toml`, runs `phone/ios/build.py` (including Cargo build scripts) and checks an unsigned archive before signing. The signing scripts come from a separate rho-mobile checkout. Only signing and distribution steps receive signing secrets, but steps share a runner: earlier code can affect later steps. Xcode reads the rho-ui project again during offline signing, and its archive checker runs while the development keychain is installed. Neither checkout retains Git credentials.
+Review the source and its locked dependencies before dispatch. The Mac installs Rust from `phone/mise.toml`, runs `phone/ios/build.py` (including Cargo build scripts) and checks an unsigned archive before signing. The signing scripts come from a separate rho-mobile checkout. Only signing and distribution steps receive signing secrets, but steps share a runner: earlier code can affect later steps. rho-ui’s checker runs only on the unsigned archive. Xcode reads the rho-ui project again during offline signing. rho-mobile’s `scripts/check-archive.sh` checks the signed archive. Neither checkout retains Git credentials.
 
 ## Set up signing from a Mac
 

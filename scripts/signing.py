@@ -51,8 +51,8 @@ def mode(env):
 
 
 def rho_ui(path):
-    return json.loads(run('cannot verify rho-ui history', 'curl', '-fsS',
-                          'https://api.github.com/repos/matthewyjiang/rho-ui/' + path))
+    return json.loads(run('cannot verify rho-ui history', 'gh', 'api',
+                          'repos/matthewyjiang/rho-ui/' + path))
 
 
 def approved_sha(sha):
@@ -199,6 +199,7 @@ def archive(work):
     run('offline development archive failed', 'xcodebuild', 'archive', *args, '-scheme', 'Rho',
         '-destination', 'generic/platform=iOS', '-archivePath', path, '-derivedDataPath', work / 'DerivedData')
     verify(path / 'Products/Applications/rho.app', team, development=True)
+    run('archive validation failed', 'scripts/check-archive.sh', path, build)
 
 
 def ipa_digest(export):
