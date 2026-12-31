@@ -392,7 +392,7 @@ checksum = "dc0b364ead1874514c8c2855ab558056ebfeb775653e7ae45ff72f28f8f3166c"
 [[package]]
 name = "bot-mascot-core"
 version = "0.1.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#b8c9e69c96aa1555b347b6a0952047a6daf2d7b0"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#a8e7a6248d11476b242f88b2fce5837767782dce"
 dependencies = [
  "serde",
  "serde_json",
@@ -401,7 +401,7 @@ dependencies = [
 [[package]]
 name = "bot-mascot-render"
 version = "0.1.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#b8c9e69c96aa1555b347b6a0952047a6daf2d7b0"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#a8e7a6248d11476b242f88b2fce5837767782dce"
 dependencies = [
  "bot-mascot-core",
  "tiny-skia",
@@ -1494,6 +1494,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "markdown"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5cab8f2cadc416a82d2e783a1946388b31654d391d1c7d92cc1f03e295b1deb"
+dependencies = [
+ "unicode-id",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2026,8 +2035,9 @@ dependencies = [
 
 [[package]]
 name = "rho-protocol"
-version = "1.39.0"
-source = "git+https://github.com/matthewyjiang/rho?rev=290f145ef1fec48c2ad32d9060153fe55177eb33#290f145ef1fec48c2ad32d9060153fe55177eb33"
+version = "1.40.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d26f1f18406ac9dfac72df69117bca769ca992013fcacaf21eadd581d95933b4"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -2047,7 +2057,7 @@ dependencies = [
 [[package]]
 name = "rho-ui-core"
 version = "0.23.0"
-source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#b8c9e69c96aa1555b347b6a0952047a6daf2d7b0"
+source = "git+https://github.com/matthewyjiang/rho-ui?branch=main#a8e7a6248d11476b242f88b2fce5837767782dce"
 dependencies = [
  "base64 0.22.1",
  "blocking",
@@ -2063,6 +2073,7 @@ dependencies = [
  "jiff",
  "js-sys",
  "libc",
+ "markdown",
  "portable-pty",
  "regex",
  "rho-a2ui",
@@ -2974,6 +2985,12 @@ name = "unicode-general-category"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b993bddc193ae5bd0d623b49ec06ac3e9312875fdae725a975c51db1cc1677f"
+
+[[package]]
+name = "unicode-id"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65dd75ab2d9d379dbe86d4059e91d8b5a6e7054865eaba1ddbfc7a817ff96392"
 
 [[package]]
 name = "unicode-ident"
