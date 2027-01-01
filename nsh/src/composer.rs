@@ -55,9 +55,15 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
             list.scroll_to_end(false);
         }
     };
+    let oldest_input = computed(move || open.inputs.with(|q| q.first().map(|p| p.id)));
+    effect(move || {
+        if oldest_input.get().is_some() {
+            editor.blur();
+        }
+    });
     let card = view()
         .element_ref(&composer_card)
-        .style_when(move || !expanded(), |s| s.flex_row().items_end())
+        .style_when(move || !expanded(), |s| s.flex_row().items_center())
         .p(px(4.0))
         .rounded(px(20.0))
         .border_1()
@@ -76,8 +82,12 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
                 .placeholder_color(|| color(quiet()))
                 .caret_color(|| color(ink()))
                 .test_id("composer")
-                .style_when(move || !expanded(), |s| s.flex_1())
-                .h(move || height.get().max(px(24.0)).min(px(120.0)) + px(24.0))
+                .style_when(move || !expanded(), |s| s.flex_1().min_w(px(0.0)))
+                .h(move || {
+                    let scale = font_scale().max(1.0);
+                    let max_h = (px(120.0) * scale).min(window().height * 0.3);
+                    height.get().max(px(24.0) * scale).min(max_h) + px(24.0)
+                })
                 .px(px(12.0))
                 .py(px(12.0))
                 .text_size(BODY)

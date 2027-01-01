@@ -1,15 +1,37 @@
 use crate::{
     composer::DOUBLE_TAP,
-    design::{BODY, GROUP, PART, REPLY_RISE, SIBLING, SMALL, SWAP_MS, ink, quiet},
+    design::{
+        BODY, GROUP, Icon, PART, REPLY_RISE, SIBLING, SMALL, SWAP_MS, icon, ink, link, quiet,
+    },
     session::Open,
 };
-use nsh_base::{button, input, theme};
+use nsh_base::{TextViewPart, TextViewParts, button, input, text_view, theme};
 use nsh_core::{prelude::*, time};
 use rho_mobile_core::{
     ClientError, InputForm, InputPrompt, InputReply, OptionKind, QuestionPrompt,
 };
 
+fn card_markdown_parts() -> TextViewParts {
+    TextViewParts::new()
+        .part(TextViewPart::Strong, |s| s.font_weight(FontWeight::BOLD))
+        .part(TextViewPart::Code, |s| {
+            s.bg(theme().accent).rounded(px(4.0))
+        })
+        .part(TextViewPart::Link, |s| s.text_color(link()))
+        .part(TextViewPart::CodeBlock, |s| {
+            s.bg(theme().muted).border(px(0.0)).rounded(px(6.0))
+        })
+        .part(TextViewPart::CodeBlockCode, |s| {
+            s.px(px(18.0))
+                .pt(px(26.0))
+                .pb(px(21.0))
+                .text_size(px(13.0))
+                .line_height(px(22.0))
+        })
+}
+
 pub(crate) fn cards(open: Open) -> impl IntoElement {
+    provide_context(card_markdown_parts());
     requests(open.inputs, open.replay, move |id, reply| {
         open.answer(id, reply)
     })
@@ -82,18 +104,30 @@ fn requests<F: Future<Output = Result<(), ClientError>> + 'static>(
                     }
                 });
             };
-            let mut body = view().gap(SIBLING).child(
+            let title = if prompt.title.contains('`') {
+                text_view()
+                    .markdown(prompt.title)
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(BODY)
+                    .text_color(ink)
+                    .into_element()
+            } else {
+                text(prompt.title)
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(BODY)
+                    .text_color(ink)
+                    .into_element()
+            };
+            let mut body = view().px(GROUP).gap(SIBLING).child(
                 view()
                     .flex_row()
                     .gap(SIBLING)
                     .items_center()
-                    .child(
-                        text(prompt.title)
-                            .flex_1()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_size(BODY)
-                            .text_color(ink),
-                    )
+                    .child(title)
                     .child(dynamic(move || {
                         inputs.with(|queue| {
                             (queue.len() > 1).then(|| note(format!("1 of {}", queue.len())))
@@ -166,11 +200,12 @@ fn requests<F: Future<Output = Result<(), ClientError>> + 'static>(
                             body = body.child(note(reason));
                         }
                         let mut fields = Vec::new();
-                        for question in questions {
+                        for (index, question) in questions.into_iter().enumerate() {
                             let picks = signal(question.suggested.clone());
                             let own = signal(String::new());
                             body = body.child(question_view(
                                 question.clone(),
+                                index > 0,
                                 picks,
                                 own,
                                 leaving,
@@ -218,7 +253,7 @@ fn requests<F: Future<Output = Result<(), ClientError>> + 'static>(
                     }
                 })
                 .mx(GROUP)
-                .p(GROUP)
+                .py(GROUP)
                 .rounded(px(20.0))
                 .border_1()
                 .border_color(|| theme().input)
@@ -228,11 +263,12 @@ fn requests<F: Future<Output = Result<(), ClientError>> + 'static>(
                 .child(dynamic(move || {
                     problem.get().map(|why| {
                         text(why)
+                            .px(GROUP)
                             .text_color(|| theme().destructive)
                             .text_size(SMALL)
                     })
                 }))
-                .child(actions.mt(SIBLING))
+                .child(actions.px(GROUP).mt(SIBLING))
         })
     })
 }
@@ -269,7 +305,7 @@ fn editor(
         .text_color(ink)
         .placeholder_color(|| color(quiet()))
         .px(GROUP)
-        .h(px(44.0))
+        .h(|| px(44.0).max(BODY * font_scale() + GROUP))
         .rounded(GROUP)
         .bg(|| theme().background)
 }
@@ -285,6 +321,8 @@ fn action(
         .disabled(disabled)
         .on_press(press)
         .min_h(px(44.0))
+        .px(GROUP)
+        .py(SIBLING)
         .justify_center()
         .items_center()
         .rounded(GROUP)
@@ -331,12 +369,18 @@ fn submit(
 
 fn question_view(
     q: QuestionPrompt,
+    separated: bool,
     picks: Signal<Vec<String>>,
     own: Signal<String>,
     leaving: Memo<bool>,
     too_soon: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
-    let mut body = view().gap(PART);
+    let mut body = view().gap(PART).when(separated, |v| {
+        v.mt(SIBLING)
+            .pt(GROUP)
+            .border_t_1()
+            .border_color(|| theme().border)
+    });
     if let Some(header) = q.header {
         body = body.child(note(header));
     }
@@ -352,6 +396,7 @@ fn question_view(
         let selected = computed(move || picks.with(|p| p.contains(&value)));
         let mut row = view()
             .flex_1()
+            .min_w(px(0.0))
             .child(text(item.label.clone()).text_size(BODY).text_color(ink));
         if let Some(description) = item.description {
             row = row.child(note(description));
@@ -359,29 +404,52 @@ fn question_view(
         if q.suggested.contains(&item.value) {
             row = row.child(note("Suggested"));
         }
+        let indicator_size = || px(18.0) * font_scale().clamp(1.0, 1.5);
+        let indicator = view()
+            .w(indicator_size)
+            .h(indicator_size)
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .when(q.multiple, |v| v.rounded(PART))
+            .when(!q.multiple, |v| v.rounded_full())
+            .border_1()
+            .border_color(move || {
+                if selected.get() {
+                    theme().primary
+                } else {
+                    quiet()
+                }
+            })
+            .bg(move || {
+                if selected.get() {
+                    theme().primary
+                } else {
+                    theme().background
+                }
+            })
+            .child(when(selected, move || {
+                if q.multiple {
+                    icon(Icon::Check, 13.0, || theme().primary_foreground).into_element()
+                } else {
+                    view()
+                        .size(px(8.0))
+                        .rounded_full()
+                        .bg(|| theme().primary_foreground)
+                        .into_element()
+                }
+            }));
         body = body.child(
             button()
                 .accessibility_label(item.label)
                 .selected(selected)
                 .active(|s| s.opacity(0.65))
                 .min_h(px(44.0))
+                .py(PART)
                 .flex_row()
                 .gap(SIBLING)
                 .items_center()
-                .child(
-                    view()
-                        .size(px(18.0))
-                        .rounded(if q.multiple { PART } else { px(9.0) })
-                        .border_1()
-                        .border_color(quiet)
-                        .bg(move || {
-                            if selected.get() {
-                                theme().primary
-                            } else {
-                                theme().background
-                            }
-                        }),
-                )
+                .child(indicator)
                 .child(row)
                 .on_press(move || {
                     if too_soon() {

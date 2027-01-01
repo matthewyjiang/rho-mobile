@@ -191,9 +191,8 @@ impl Pair {
                     view()
                         .flex_1()
                         .bg(design::chrome)
-                        .pt_safe_area()
                         .pb(move || safe_area().bottom)
-                        .child(crate::header("Pair a machine".into(), back, None))
+                        .child(crate::header("Pair a machine", back, None))
                         .child(dynamic(move || {
                             panel(self.step.get(), false, move || self.paste(live, done))
                         })),
@@ -254,10 +253,15 @@ fn panel(step: Step, empty: bool, press: impl Fn() + 'static) -> impl IntoElemen
             },
         ),
     };
-    let body = view()
-        .flex_1()
-        .p_4()
-        .child(center.child(text(line).text_size(BODY).text_color(ink)));
+    let body = view().flex_1().p_4().child(
+        center.child(
+            text(line)
+                .text_size(BODY)
+                .text_color(ink)
+                .text_center()
+                .px_4(),
+        ),
+    );
     if step == Step::Pairing {
         return body;
     }
@@ -270,6 +274,8 @@ fn panel(step: Step, empty: bool, press: impl Fn() + 'static) -> impl IntoElemen
         button()
             .accessibility_label(title)
             .min_h(px(54.))
+            .px_4()
+            .py(design::SIBLING)
             .rounded(px(18.))
             .bg(|| theme().primary)
             .flex_row()

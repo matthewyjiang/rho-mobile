@@ -3,7 +3,7 @@
 use nsh_base::{button, input, theme};
 use nsh_core::prelude::*;
 
-use crate::design::{BODY, GROUP, Icon, SIBLING, SMALL, chrome, icon, ink, quiet};
+use crate::design::{BODY, GROUP, Icon, PART, SIBLING, SMALL, chrome, icon, ink, quiet};
 use crate::live::Live;
 #[derive(Clone, PartialEq)]
 pub enum Filter {
@@ -19,6 +19,10 @@ impl Filter {
 }
 
 const HEIGHT: Points = px(54.0);
+
+fn pill_height() -> Points {
+    HEIGHT.max(BODY * font_scale() + GROUP)
+}
 
 pub fn controls(
     query: Signal<String>,
@@ -36,7 +40,7 @@ pub fn controls(
         .bottom(keyboard_height)
         .on_layout(move |frame: &Bounds<Points>| height.set(frame.size.height))
         .px_4()
-        .pt(px(31.0))
+        .pt(|| px(31.0) * font_scale().clamp(1.0, 1.5))
         .pb(|| {
             if keyboard_height() > px(0.0) {
                 GROUP
@@ -61,14 +65,17 @@ pub fn controls(
                     .child(
                         card()
                             .flex_1()
+                            .min_w(px(0.0))
                             .child(
                                 button()
                                     .accessibility_label("Search")
                                     .flex_1()
-                                    .min_h(HEIGHT)
+                                    .min_w(px(0.0))
+                                    .min_h(pill_height)
                                     .flex_row()
                                     .items_center()
                                     .pl_4()
+                                    .pr(SIBLING)
                                     .gap_2()
                                     .active(|s| s.opacity(0.7))
                                     .on_press(move || searching.set(true))
@@ -83,6 +90,9 @@ pub fn controls(
                                             )
                                         })
                                         .flex_1()
+                                        .min_w(px(0.0))
+                                        .number_of_lines(1)
+                                        .truncate()
                                         .text_size(BODY)
                                         .text_color(
                                             move || {
@@ -104,7 +114,8 @@ pub fn controls(
                         card().child(
                             button()
                                 .accessibility_label("New session")
-                                .size(HEIGHT)
+                                .w(pill_height)
+                                .h(pill_height)
                                 .items_center()
                                 .justify_center()
                                 .active(|s| s.opacity(0.7))
@@ -156,13 +167,13 @@ fn editor(
     showing: Signal<bool>,
 ) -> impl IntoElement {
     let field = element_ref();
-    view()
-        .flex_row()
-        .items_center()
-        .gap(px(10.0))
-        .child(
-            card()
-                .flex_1()
+    let stacked = computed(|| font_scale() >= 1.6);
+    dynamic(move || {
+        let stacked = stacked.get();
+        untracked(move || {
+            let search_card = card()
+                .when(!stacked, |v| v.flex_1().min_w(px(0.0)))
+                .when(stacked, |v| v.w_full())
                 .flex_col()
                 .child(when(
                     move || filter.get().is_some(),
@@ -179,6 +190,9 @@ fn editor(
                                     )
                                 })
                                 .flex_1()
+                                .min_w(px(0.0))
+                                .number_of_lines(1)
+                                .truncate()
                                 .text_size(SMALL)
                                 .text_color(ink),
                             )
@@ -191,6 +205,7 @@ fn editor(
                         .flex_row()
                         .items_center()
                         .pl(px(14.0))
+                        .pr(SIBLING)
                         .gap(SIBLING)
                         .child(icon(Icon::Search, 19.0, quiet))
                         .child(
@@ -207,7 +222,8 @@ fn editor(
                                 .placeholder_color(|| color(quiet()))
                                 .caret_color(|| color(theme().primary))
                                 .flex_1()
-                                .h(|| HEIGHT.max(BODY * font_scale() + GROUP))
+                                .min_w(px(0.0))
+                                .h(pill_height)
                                 .text_size(BODY)
                                 .text_color(ink),
                         )
@@ -221,13 +237,14 @@ fn editor(
                                 })
                             },
                         )),
-                ),
-        )
-        .child(
-            card().child(
+                );
+            let filter_card = card().when(stacked, |v| v.flex_1().min_w(px(0.0))).child(
                 button()
                     .accessibility_label("Filter")
-                    .size(HEIGHT)
+                    .min_h(pill_height)
+                    .when(stacked, |b| b.flex_1().px(GROUP).gap(SIBLING))
+                    .when(!stacked, |b| b.w(pill_height))
+                    .flex_row()
                     .items_center()
                     .justify_center()
                     .active(|s| s.opacity(0.7))
@@ -238,30 +255,62 @@ fn editor(
                     .child(
                         image(asset!("search/list-filter.svg"))
                             .size(px(22.0))
+                            .flex_shrink_0()
                             .tint_color(|| theme().primary),
+                    )
+                    .when(stacked, |b| {
+                        b.child(
+                            text("Filter")
+                                .text_size(BODY)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(|| theme().primary)
+                                .number_of_lines(1),
+                        )
+                    }),
+            );
+            let cancel_card = card().when(stacked, |v| v.flex_1().min_w(px(0.0))).child(
+                button()
+                    .accessibility_label("Cancel")
+                    .min_h(pill_height)
+                    .min_w(px(44.0))
+                    .when(stacked, |b| b.flex_1())
+                    .items_center()
+                    .justify_center()
+                    .px(GROUP)
+                    .active(|s| s.opacity(0.7))
+                    .on_press(move || {
+                        query.set(String::new());
+                        field.blur();
+                        searching.set(false);
+                    })
+                    .child(
+                        text("Cancel")
+                            .text_size(BODY)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(|| theme().primary)
+                            .number_of_lines(1),
                     ),
-            ),
-        )
-        .child(
-            button()
-                .accessibility_label("Cancel")
-                .min_h(HEIGHT)
-                .min_w(px(44.0))
-                .justify_center()
-                .px(SIBLING)
-                .active(|s| s.opacity(0.7))
-                .on_press(move || {
-                    query.set(String::new());
-                    field.blur();
-                    searching.set(false);
-                })
-                .child(
-                    text("Cancel")
-                        .text_size(BODY)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(|| theme().primary),
-                ),
-        )
+            );
+            if stacked {
+                view().flex_col().gap(SIBLING).child(search_card).child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(SIBLING)
+                        .child(filter_card)
+                        .child(cancel_card),
+                )
+            } else {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(search_card)
+                    .child(filter_card)
+                    .child(cancel_card)
+            }
+        })
+    })
 }
 
 fn choices(filter: Signal<Option<Filter>>, showing: Signal<bool>) -> impl IntoElement {
@@ -301,21 +350,81 @@ fn choices(filter: Signal<Option<Filter>>, showing: Signal<bool>) -> impl IntoEl
                     button()
                         .accessibility_label(name.clone())
                         .selected(selected.clone())
-                        .min_h(px(48.0))
+                        .min_h(|| px(48.0).max(BODY * font_scale() + GROUP))
+                        .py(PART)
                         .flex_row()
                         .items_center()
+                        .gap(SIBLING)
                         .active(|s| s.opacity(0.7))
                         .on_press(move || {
                             filter.set(Some(choice.clone()));
                             showing.set(false);
                         })
-                        .child(text(name).flex_1().text_size(BODY).text_color(ink))
+                        .child(
+                            text(name)
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_size(BODY)
+                                .text_color(ink),
+                        )
                         .child(when(selected, || {
-                            text("✓").text_size(BODY).text_color(|| theme().primary)
+                            icon(Icon::Check, 20.0, || theme().primary)
                         })),
                 );
             }
         }
-        scroll().max_h(|| window().height * 0.6).child(rows)
+        scroll()
+            .max_h(|| window().height * 0.6)
+            .child(rows.pb(GROUP))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::tests::phone;
+    use nsh_core::prelude::*;
+    use rho_mobile_core::FakeMachine;
+
+    #[test]
+    fn search_bar_fits_viewport_at_standard_and_accessibility_xxl() -> Result<(), String> {
+        let desk = FakeMachine::start();
+        desk.save_session("atlas", "Chart routes");
+        let mut app = phone(&desk, None);
+        app.set_viewport(Size {
+            width: px(393.),
+            height: px(852.),
+        })?;
+        app.wait_for("label:Search")?;
+        app.press("label:Search")?;
+        app.wait_for("id:search-input")?;
+        let input_std = app.screen().layout("id:search-input")?.unwrap().bounds;
+        let filter_std = app.screen().layout("label:Filter")?.unwrap().bounds;
+        let cancel_std = app.screen().layout("label:Cancel")?.unwrap().bounds;
+        assert!(cancel_std.right() <= px(393.));
+        assert!(filter_std.right() <= cancel_std.left());
+        assert!(input_std.right() <= filter_std.left());
+
+        app.set_environment("xxl", |e| e.font_scale = 2.5)?;
+        app.wait_for("id:search-input")?;
+        let input_xxl = app.screen().layout("id:search-input")?.unwrap().bounds;
+        let filter_xxl = app.screen().layout("label:Filter")?.unwrap().bounds;
+        let cancel_xxl = app.screen().layout("label:Cancel")?.unwrap().bounds;
+        assert!(
+            filter_xxl.top() >= input_xxl.bottom(),
+            "Filter ({filter_xxl:?}) should stack below Search ({input_xxl:?}) at XXL"
+        );
+        assert!(
+            cancel_xxl.top() >= input_xxl.bottom(),
+            "Cancel ({cancel_xxl:?}) should stack below Search ({input_xxl:?}) at XXL"
+        );
+        assert!(
+            cancel_xxl.right() <= px(393.),
+            "Cancel overflows viewport at XXL: {cancel_xxl:?}"
+        );
+        assert!(
+            input_xxl.size.width > px(250.),
+            "Search input should use full width at XXL: {input_xxl:?}"
+        );
+        Ok(())
+    }
 }
