@@ -35,7 +35,7 @@ pub(crate) fn picker(
         .flex_row()
         .items_center()
         .gap(PART)
-        .style_when(focused, |s| s.flex_1().pl(GROUP))
+        .style_when(focused, |s| s.flex_1().min_w(px(0.)).pl(GROUP))
         .disabled(move || !active())
         .expanded(move || Some(showing.get()))
         .has_popup(true)
@@ -73,41 +73,43 @@ pub(crate) fn picker(
                     .test_id("settings-label")
                     .flex_row()
                     .items_center()
+                    .gap(PART)
+                    .min_w(px(0.))
                     .flex_shrink_1();
                 if let Some((mode, model, level)) = choices.with(|s| {
                     s.as_ref()
                         .map(|s| (s.mode, s.model.label.clone(), s.reasoning))
                 }) {
                     if let Some(mode) = mode {
-                        row = row.child(
-                            text(format!("{} · ", mode.label()))
-                                .text_size(SMALL)
-                                .text_color(ink)
-                                .flex_shrink_0(),
-                        );
+                        row = row
+                            .child(
+                                text(mode.label())
+                                    .text_size(SMALL)
+                                    .text_color(ink)
+                                    .flex_shrink_0(),
+                            )
+                            .child(text("·").text_size(SMALL).text_color(quiet).flex_shrink_0());
                     }
+                    let tail = match level {
+                        Some(level) => format!("{model} · {}", level.label()),
+                        None => model,
+                    };
                     row = row.child(
-                        text(model)
+                        text(tail)
                             .text_size(SMALL)
                             .text_color(quiet)
+                            .min_w(px(0.))
                             .flex_shrink_1()
-                            .number_of_lines(1),
+                            .number_of_lines(1)
+                            .truncate(),
                     );
-                    if let Some(level) = level {
-                        row = row.child(
-                            text(format!(" · {}", level.label()))
-                                .text_size(SMALL)
-                                .text_color(quiet)
-                                .flex_shrink_0(),
-                        );
-                    }
                 }
                 row
             })
         }))
         .child(icon(Icon::Open, 14., quiet));
     view()
-        .style_when(focused, |s| s.flex_1())
+        .style_when(focused, |s| s.flex_1().min_w(px(0.)))
         .child(trigger)
         .child(
             sheet()
@@ -147,7 +149,8 @@ fn choice(
 ) -> impl IntoElement {
     let bypass = name == "Bypass";
     button()
-        .min_h(px(48.))
+        .min_h(|| px(48.).max(BODY * font_scale() + GROUP))
+        .py(PART)
         .flex_row()
         .items_center()
         .gap(SIBLING)
@@ -157,7 +160,13 @@ fn choice(
         .accessibility_label(name.clone())
         .on_press(action)
         .children(bypass.then(|| icon(Icon::ShieldOff, 18., ink)))
-        .child(text(name).text_size(BODY).text_color(ink).flex_1())
+        .child(
+            text(name)
+                .text_size(BODY)
+                .text_color(ink)
+                .flex_1()
+                .min_w(px(0.)),
+        )
         .children(checked.then(|| icon(Icon::Check, 20., || theme().primary)))
 }
 
@@ -234,17 +243,13 @@ fn panel(
         }
         if !s.levels.is_empty() {
             rows = rows.child(heading("Reasoning"));
-            for levels in s.levels.chunks(2) {
-                let mut pair = view().flex_row().gap(GROUP);
-                for &level in levels {
-                    pair = pair.child(view().flex_1().child(choice(
-                        level.label().into(),
-                        Some(level) == s.reasoning,
-                        true,
-                        move || change(Setting::Reasoning(level)),
-                    )));
-                }
-                rows = rows.child(pair);
+            for level in s.levels {
+                rows = rows.child(choice(
+                    level.label().into(),
+                    Some(level) == s.reasoning,
+                    true,
+                    move || change(Setting::Reasoning(level)),
+                ));
             }
         }
         rows
@@ -363,7 +368,7 @@ fn panel(
         )
         .child(
             scroll().min_h(px(0.)).flex_shrink_1().child(
-                view().child(confirm).child(upper).child(
+                view().pb(GROUP).child(confirm).child(upper).child(
                     view()
                         .style_when(move || ask.get().is_some(), |s| s.hidden())
                         .child(heading("Model"))
@@ -421,6 +426,39 @@ mod tests {
         assert_eq!(
             app.screen().input_text("id:composer")?,
             Some("Include the ridge!")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reasoning_choices_stack_single_column_at_accessibility_xxl() -> Result<(), String> {
+        let desk = FakeMachine::start();
+        desk.save_session("trails", "Plot a route");
+        let mut app = phone(&desk, None);
+        app.set_viewport(Size {
+            width: px(393.),
+            height: px(852.),
+        })?;
+        app.set_environment("xxl", |e| e.font_scale = 2.5)?;
+        app.wait_for("label:Plot a route")?;
+        app.press("label:Plot a route")?;
+        app.wait_for("id:settings-picker")?;
+        app.press("id:settings-picker")?;
+        app.wait_for("text:Reasoning")?;
+        let low = app.screen().layout("label:Low")?.unwrap().bounds;
+        let medium = app.screen().layout("label:Medium")?.unwrap().bounds;
+        let high = app.screen().layout("label:High")?.unwrap().bounds;
+        assert!(
+            medium.top() >= low.bottom(),
+            "Low ({low:?}) and Medium ({medium:?}) should stack vertically"
+        );
+        assert!(
+            high.top() >= medium.bottom(),
+            "Medium ({medium:?}) and High ({high:?}) should stack vertically"
+        );
+        assert!(
+            medium.right() <= px(393.),
+            "Medium overflows viewport: {medium:?}"
         );
         Ok(())
     }
