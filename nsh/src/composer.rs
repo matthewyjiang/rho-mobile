@@ -21,18 +21,18 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
         }
         focused.set(next);
     };
-    let eligible = move || {
-        open.timeline.with(|t| {
-            t.as_ref()
-                .is_some_and(|t| t.composing.writer == rho_mobile_core::SessionWriter::Person)
-        })
-    };
-    let expanded = move || focused.get() && eligible();
+    effect(move || {
+        if open.inputs.with(|inputs| !inputs.is_empty()) {
+            editor.blur();
+        }
+    });
+    let eligible = computed(move || open.writer() == rho_mobile_core::SessionWriter::Person);
+    let expanded = computed(move || focused.get() && eligible.get());
     let sent = signal(None::<time::Instant>);
-    let empty = move || draft.with(|text| text.trim().is_empty());
-    let stop = move || open.running() && empty();
+    let empty = computed(move || draft.with(|text| text.trim().is_empty()));
+    let stop = computed(move || open.running() && empty.get());
     let label = move || {
-        if stop() {
+        if stop.get() {
             "Stop"
         } else if open.running() {
             "Steer"
@@ -41,14 +41,14 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
         }
     };
     let submit = move || {
-        if stop() {
+        if stop.get() {
             if sent
                 .get()
                 .is_none_or(|last| time::now().duration_since(last) >= DOUBLE_TAP)
             {
                 sessions.run(|| open.submit());
             }
-        } else if !empty() {
+        } else if !empty.get() {
             sessions.run(|| open.submit());
             sent.set(Some(time::now()));
             editor.commit_composition();
@@ -57,7 +57,7 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
     };
     let card = view()
         .element_ref(&composer_card)
-        .style_when(move || !expanded(), |s| s.flex_row().items_end())
+        .style_when(move || !expanded.get(), |s| s.flex_row().items_end())
         .p(px(4.0))
         .rounded(px(20.0))
         .border_1()
@@ -69,15 +69,17 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
                 .multiline(true)
                 .on_focus(move || focus(true))
                 .on_blur(move || focus(false))
-                .on_content_size_change(move |size: &Size<Points>| height.set(size.height))
+                .on_content_size_change(move |size: &Size<Points>| {
+                    height.set(size.height.max(px(24.0)).min(px(120.0)));
+                })
                 .value(draft)
                 .on_change(move |text: &str| draft.set(text.to_owned()))
                 .placeholder("Message")
                 .placeholder_color(|| color(quiet()))
                 .caret_color(|| color(ink()))
                 .test_id("composer")
-                .style_when(move || !expanded(), |s| s.flex_1())
-                .h(move || height.get().max(px(24.0)).min(px(120.0)) + px(24.0))
+                .style_when(move || !expanded.get(), |s| s.flex_1())
+                .h(move || height.get() + px(24.0))
                 .px(px(12.0))
                 .py(px(12.0))
                 .text_size(BODY)
@@ -96,7 +98,7 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
                     button()
                         .test_id("send")
                         .accessibility_label(move || Some(SharedString::from(label())))
-                        .disabled(move || open.busy.get() || (empty() && !open.running()))
+                        .disabled(move || open.busy.get() || (empty.get() && !open.running()))
                         .active(|s| s.opacity(0.8))
                         .size(px(48.0))
                         .items_center()
@@ -109,9 +111,9 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
                                 .items_center()
                                 .justify_center()
                                 .bg(move || {
-                                    if stop() {
+                                    if stop.get() {
                                         theme().destructive
-                                    } else if empty() {
+                                    } else if empty.get() {
                                         theme().border
                                     } else {
                                         theme().primary
@@ -126,19 +128,19 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
                                         .size(px(14.0))
                                         .rounded(px(3.0))
                                         .bg(move || theme().background)
-                                        .opacity(move || if stop() { 1.0 } else { 0.0_f32 })
+                                        .opacity(move || if stop.get() { 1.0 } else { 0.0_f32 })
                                         .when(!reduce_motion(), |v| {
                                             v.transition_opacity().duration(crate::design::SWAP_MS)
                                         }),
                                 )
                                 .child(
                                     view()
-                                        .opacity(move || if stop() { 0.0_f32 } else { 1.0 })
+                                        .opacity(move || if stop.get() { 0.0_f32 } else { 1.0 })
                                         .when(!reduce_motion(), |v| {
                                             v.transition_opacity().duration(crate::design::SWAP_MS)
                                         })
                                         .child(icon(Icon::Send, 22.0, move || {
-                                            if empty() && !stop() {
+                                            if empty.get() && !stop.get() {
                                                 quiet()
                                             } else {
                                                 theme().primary_foreground
@@ -148,6 +150,21 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
                         ),
                 ),
         );
+    let status = computed(move || {
+        open.settings.with(|s| {
+            let s = s.as_ref()?;
+            s.error.clone().or_else(|| {
+                s.switching.as_ref().map(|target| {
+                    let when = if s.waiting {
+                        "After this turn"
+                    } else {
+                        "Switching"
+                    };
+                    format!("{when} · {}", target.label)
+                })
+            })
+        })
+    });
     view()
         .px_4()
         .pt(SIBLING)
@@ -160,20 +177,7 @@ pub(crate) fn composer(open: Open, list: ElementRef, sessions: Owner) -> impl In
                 }
         })
         .child(dynamic(move || {
-            let status = open.settings.with(|s| {
-                let s = s.as_ref()?;
-                s.error.clone().or_else(|| {
-                    s.switching.as_ref().map(|target| {
-                        let when = if s.waiting {
-                            "After this turn"
-                        } else {
-                            "Switching"
-                        };
-                        format!("{when} · {}", target.label)
-                    })
-                })
-            });
-            status.map(|message| {
+            status.get().map(|message| {
                 text(message)
                     .text_size(crate::design::SMALL)
                     .text_color(quiet)
