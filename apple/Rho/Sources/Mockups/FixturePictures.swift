@@ -114,6 +114,8 @@ extension Fixtures {
     static let pictured = SessionKey(machine: workstation, id: "s-plot")
     static let notes = SessionKey(machine: workstation, id: "s-notes")
     static let diagram = SessionKey(machine: workstation, id: "s-diagram")
+    static let markdownLong = SessionKey(machine: workstation, id: "s-markdown-long")
+    static let markdownPicture = SessionKey(machine: workstation, id: "s-markdown-picture")
 
     /// The prompt's screenshot, the icon `read_file` returned, and the
     /// reply's chart by path, with a file it names that isn't there.
@@ -194,7 +196,66 @@ extension Fixtures {
         row(pictured, ["rho-ui"], "Find why the redial got slow", .idle, ago: 1),
         row(notes, ["rho-ui"], "Sum up the stall fix", .idle, ago: 2),
         row(diagram, ["rho-ui"], "Draw the redial", .idle, ago: 3),
+        row(markdownLong, ["rho-ui"], "Show the long Markdown", .idle, ago: 4),
+        row(markdownPicture, ["rho-ui"], "Show the tall picture", .idle, ago: 5),
     ]
+
+    /// A reply long enough to render lazily, with a reference link, a
+    /// loose list continuation, indented code and an HTML block.
+    static let markdownLongDone = timeline(
+        [
+            user("Show the long Markdown."),
+            agent(markdownLongText),
+        ],
+        state: .idle,
+        took: [5]
+    )
+
+    static let markdownLongText = """
+        See [the docs][docs] for more.
+
+        Paragraph 2
+
+        - first item
+
+          continuation of first
+
+        - second item
+
+        Paragraph 5
+
+            let x = 1
+
+            let y = 2
+
+        <div>
+        hello
+
+        world
+        </div>
+
+        Paragraph 8
+
+        Paragraph 9
+
+        [docs]: https://example.com
+        """
+
+    /// A tall reply whose picture sits at the top, so a bottom visibility
+    /// probe can miss it while the picture is on screen.
+    static let markdownPictureDone = timeline(
+        [
+            user("Show the tall picture."),
+            agent(
+                """
+                ![Latency by build](plot.png)
+
+                """ + (1 ... 16).map { "Paragraph \($0). The redial waited on the stall before it retried." }.joined(separator: "\n\n")
+            ),
+        ],
+        state: .idle,
+        took: [4]
+    )
 
     /// A finished notes session holding one table fixture.
     static func tableDone(_ table: String) -> LoadedTimeline {

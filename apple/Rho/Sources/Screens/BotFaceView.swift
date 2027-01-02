@@ -101,6 +101,7 @@ struct AnimatedBotFace: View {
     let frozenClock: Date?
 
     @State private var animator = MascotAnimator()
+    @State private var live = LiveFace()
     @State private var started = Date()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
@@ -125,9 +126,42 @@ struct AnimatedBotFace: View {
         } else {
             TimelineView(.periodic(from: started, by: Self.tickInterval)) { context in
                 let elapsed = max(0, context.date.timeIntervalSince(started))
-                frameImage(elapsed: elapsed, pixelSide: pixelSide, reducedMotion: false, side: side)
+                liveImage(side: side)
+                    .onAppear {
+                        live.show(
+                            animator: animator, face: face, elapsed: elapsed, typing: typing,
+                            pixelSide: pixelSide, reducedMotion: false, sync: live.image == nil
+                        )
+                    }
+                    .onChange(of: elapsed) { _, elapsed in
+                        live.show(
+                            animator: animator, face: face, elapsed: elapsed, typing: typing,
+                            pixelSide: pixelSide, reducedMotion: false, sync: false
+                        )
+                    }
             }
         }
+    }
+
+    /// The last rasterized live frame. Rasterizing stays off the main
+    /// thread so a list or transcript can scroll while the face ticks.
+    @ViewBuilder private func liveImage(side: CGFloat) -> some View {
+        let width = CGFloat(max(live.width, 1))
+        let height = CGFloat(max(live.height, 1))
+        let margin = side * (width - height) / height / 2
+        Group {
+            if let image = live.image {
+                Image(decorative: image, scale: displayScale)
+                    .resizable()
+                    .interpolation(.high)
+            } else {
+                Color.clear
+            }
+        }
+        // layout: the working ribbon's painted margin, from the frame the core rasterizes
+        .frame(width: side + 2 * margin, height: side)
+        .padding(.horizontal, -margin)
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -177,5 +211,69 @@ struct AnimatedBotFace: View {
             )
         }
         return frame
+    }
+}
+
+/// Rasterizes live mascot frames off the main thread, one tick at a time.
+/// Every tick is stepped: the animator eases gaze from the previous `now`,
+/// and a typing face's pose changes if a tick is skipped.
+@MainActor @Observable
+private final class LiveFace {
+    private(set) var image: CGImage?
+    private(set) var width = 1
+    private(set) var height = 1
+    private var busy = false
+    private var queued: [Request] = []
+
+    private struct Request: Sendable {
+        var face: BotFace
+        var elapsed: Double
+        var typing: Bool
+        var pixelSide: UInt32
+        var reducedMotion: Bool
+    }
+
+    func show(
+        animator: MascotAnimator, face: BotFace, elapsed: Double, typing: Bool,
+        pixelSide: UInt32, reducedMotion: Bool, sync: Bool
+    ) {
+        let request = Request(
+            face: face, elapsed: elapsed, typing: typing, pixelSide: pixelSide, reducedMotion: reducedMotion
+        )
+        if sync {
+            apply(animator.frame(
+                face: face, elapsedSecs: elapsed, typing: typing, pixelSide: pixelSide,
+                reducedMotion: reducedMotion
+            ))
+            return
+        }
+        queued.append(request)
+        pump(animator)
+    }
+
+    private func pump(_ animator: MascotAnimator) {
+        guard !busy, !queued.isEmpty else { return }
+        let request = queued.removeFirst()
+        busy = true
+        Task.detached(priority: .userInitiated) {
+            let frame = animator.frame(
+                face: request.face, elapsedSecs: request.elapsed, typing: request.typing,
+                pixelSide: request.pixelSide, reducedMotion: request.reducedMotion
+            )
+            let image = MascotImage.cgImage(from: frame)
+            await MainActor.run {
+                self.image = image
+                self.width = Int(frame.width)
+                self.height = Int(frame.height)
+                self.busy = false
+                self.pump(animator)
+            }
+        }
+    }
+
+    private func apply(_ frame: MascotFrame) {
+        image = MascotImage.cgImage(from: frame)
+        width = Int(frame.width)
+        height = Int(frame.height)
     }
 }

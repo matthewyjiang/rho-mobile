@@ -25,13 +25,12 @@ packages:
   RhoMobileCore:
     path: RhoMobileCore
   # Markdown: tables, code, math and images (MIT; its dependencies' and
-  # fonts' licenses are listed in the PR that added it). The revision is
-  # gonzalezreal/textual#97 until a release carries it: 0.5.0 can keep a
-  # text's first, empty layout in the selection model, so a link tap opens
-  # nothing.
+  # fonts' licenses are listed in the PR that added it). Vendored from
+  # gonzalezreal/textual at 647070a, the revision that keeps a text's first
+  # layout in the selection model, plus selectionContainer so a long
+  # message split across StructuredText views still selects as one document.
   Textual:
-    url: https://github.com/gonzalezreal/textual
-    revision: 647070aec3cd5a857db1060418d08b37fca82c1a
+    path: textual
 targets:
   Rho:
     type: application

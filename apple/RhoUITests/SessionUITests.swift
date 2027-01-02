@@ -66,7 +66,9 @@ final class SessionUITests: XCTestCase {
             let app = launch(forgetting: false, textSize: size, mockup: "04-session-paste")
             let last = app.staticTexts["Compare all 120 phases."]
             XCTAssertTrue(last.wait(for: \.isHittable, toEqual: true, timeout: wait))
-            XCTAssertTrue(app.staticTexts["Phase 1 — latency 🔎"].exists)
+            // A long prompt renders lazily, so the first phase is off screen
+            // and unbuilt until the reader scrolls back to it.
+            XCTAssertFalse(app.staticTexts["Phase 1 — latency 🔎"].exists)
             let working = app.descendants(matching: .any).matching(
                 NSPredicate(format: "label BEGINSWITH 'Working for'")
             ).firstMatch

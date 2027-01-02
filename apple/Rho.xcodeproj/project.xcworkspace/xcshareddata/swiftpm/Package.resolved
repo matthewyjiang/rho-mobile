@@ -1,5 +1,5 @@
 {
-  "originHash" : "608ba72c2f7658a199d2e0cfa1edd9fa02b431c5dc8e042a0fc27314e766c02f",
+  "originHash" : "f0f21796c908386a5123b745d31e50994a481c34e4c90b37ce0e50336f50f164",
   "pins" : [
     {
       "identity" : "swift-concurrency-extras",
@@ -17,14 +17,6 @@
       "state" : {
         "revision" : "0b5c2cfaaec8d6193db206f675048eeb5ce95f71",
         "version" : "0.1.0"
-      }
-    },
-    {
-      "identity" : "textual",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/gonzalezreal/textual",
-      "state" : {
-        "revision" : "647070aec3cd5a857db1060418d08b37fca82c1a"
       }
     }
   ],
