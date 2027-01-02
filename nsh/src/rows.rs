@@ -5,18 +5,70 @@ use crate::{live::Live, search::Filter};
 use nsh_base::{button, theme};
 use nsh_core::{element::ImageSrc, prelude::*};
 use rho_mobile_core::{
-    BridgeRefusal, ConnectionFailure, ConnectionState, ListBotKind, ListFold, ListItem, ListRow,
-    ListToggle, Mark, MarkKind, SectionHeader, bot_face_still,
+    BotFace, BridgeRefusal, ConnectionFailure, ConnectionState, ListBotKind, ListFold, ListItem,
+    ListRow, ListToggle, Mark, MarkKind, SectionHeader, bot_face_still,
+};
+use std::{
+    collections::{HashMap, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
+    sync::OnceLock,
 };
 
 const TITLE: AdaptiveColor = AdaptiveColor::rgb(0x303341, 0xdbdde5);
 const WARNING: AdaptiveColor = AdaptiveColor::rgb(0xa35a00, 0xffbd68);
+
+fn bot_avatar(face: BotFace) -> ImageSrc {
+    static CACHE: [OnceLock<ImageSrc>; 6] = [
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+    ];
+    let slot = match face {
+        BotFace::Chat => 0,
+        BotFace::Cat => 1,
+        BotFace::Bunny => 2,
+        BotFace::Cloud => 3,
+        BotFace::Shield => 4,
+        BotFace::Sprout => 5,
+    };
+    CACHE[slot]
+        .get_or_init(|| {
+            let frame = bot_face_still(face, 144);
+            ImageSrc::rgba(frame.width, frame.height, frame.rgba)
+        })
+        .clone()
+}
+
+fn key_hash(id: &str) -> u64 {
+    let mut h = DefaultHasher::new();
+    id.hash(&mut h);
+    h.finish()
+}
+
+fn session_key_hash(machine: &str, id: &str) -> u64 {
+    let mut h = DefaultHasher::new();
+    machine.hash(&mut h);
+    b':'.hash(&mut h);
+    id.hash(&mut h);
+    h.finish()
+}
 
 #[derive(Clone, PartialEq)]
 enum Line {
     Heading(String, u32, bool, Option<ListToggle>),
     Session(u32, bool),
     More(u32, ListToggle),
+}
+
+#[derive(Clone, PartialEq)]
+enum CellData {
+    Heading(String, u32, bool, Option<ListToggle>),
+    More(u32, ListToggle),
+    Bot(ListRow, BotFace, bool),
+    Session(ListRow, String, bool),
 }
 
 pub fn rows(
@@ -36,6 +88,14 @@ pub fn rows(
             set_interval(std::time::Duration::from_secs(60), refresh);
         }
     });
+    let machine_labels = computed(move || {
+        live.machines().with(|machines| {
+            machines
+                .iter()
+                .map(|m| (m.saved.id.clone(), m.saved.label.clone()))
+                .collect::<HashMap<_, _>>()
+        })
+    });
     let lines = computed(move || {
         let filter = filter.get();
         let searching = !query.get().is_empty();
@@ -49,7 +109,7 @@ pub fn rows(
                     .filter(|(_, row)| row.projects.contains(name))
                     .map(|(i, row)| {
                         (
-                            format!("{}:{}", row.machine, row.id),
+                            session_key_hash(&row.machine, &row.id),
                             Line::Session(i as u32, false),
                         )
                     })
@@ -91,7 +151,7 @@ pub fn rows(
                         }
                     };
                     lines.push((
-                        section.id.clone(),
+                        key_hash(&section.id),
                         Line::Heading(name.into(), count, closed, toggle),
                     ));
                     if closed {
@@ -113,7 +173,7 @@ pub fn rows(
                         }
                         ListItem::More { count, toggle } => Line::More(*count, toggle.clone()),
                     };
-                    lines.push((line.id.clone(), kind));
+                    lines.push((key_hash(&line.id), kind));
                 }
             }
             lines
@@ -122,18 +182,37 @@ pub fn rows(
     list(
         move || lines.with(Vec::len),
         move |at| {
+            let data = computed(move || {
+                let line = lines.with(|l| l.get(at.index()).map(|(_, line)| line.clone()))?;
+                match line {
+                    Line::Heading(name, count, closed, toggle) => {
+                        Some(CellData::Heading(name, count, closed, toggle))
+                    }
+                    Line::More(count, toggle) => Some(CellData::More(count, toggle)),
+                    Line::Session(i, compact) => {
+                        let row = live.sessions.with(|s| s.rows.get(i as usize).cloned())?;
+                        if let Some(ListBotKind::Chat { face, unread, .. }) = row.bot {
+                            Some(CellData::Bot(row, face, unread))
+                        } else {
+                            let label = machine_labels
+                                .with(|labels| labels.get(&row.machine).cloned())
+                                .unwrap_or_else(|| row.machine.clone());
+                            Some(CellData::Session(row, label, compact))
+                        }
+                    }
+                }
+            });
             dynamic(move || {
-                let line = lines.with(|l| l.get(at.index()).map(|(_, line)| line.clone()));
                 let client = live.client.get();
                 let mut cell = view();
-                match line {
-                    Some(Line::Heading(name, count, closed, toggle)) => {
+                match data.get() {
+                    Some(CellData::Heading(name, count, closed, toggle)) => {
                         cell = cell.child(heading(name, count, closed, move || match &toggle {
                             Some(toggle) => client.toggle(toggle),
                             None => folded.update(|f| *f = !*f),
                         }))
                     }
-                    Some(Line::More(count, toggle)) => {
+                    Some(CellData::More(count, toggle)) => {
                         cell = cell.child(
                             button()
                                 .min_h(scale(px(44.)))
@@ -142,28 +221,16 @@ pub fn rows(
                                 .child(text(format!("More · {count}")).text_color(quiet)),
                         )
                     }
-                    Some(Line::Session(i, compact)) => {
-                        if let Some(row) = live.sessions.with(|s| s.rows.get(i as usize).cloned()) {
-                            let label = live
-                                .machines()
-                                .with(|m| {
-                                    m.iter()
-                                        .find(|m| m.saved.id == row.machine)
-                                        .map(|m| m.saved.label.clone())
-                                })
-                                .unwrap_or_else(|| row.machine.clone());
-                            if let Some(ListBotKind::Chat { face, unread, .. }) = row.bot {
-                                let frame = bot_face_still(face, 144);
-                                cell = cell.child(bot(
-                                    row.title.clone(),
-                                    unread,
-                                    ImageSrc::rgba(frame.width, frame.height, frame.rgba),
-                                    move || open(row.clone()),
-                                ));
-                            } else {
-                                cell = cell.child(session(row, label, compact, open, now));
-                            }
-                        }
+                    Some(CellData::Bot(row, face, unread)) => {
+                        cell = cell.child(bot(
+                            row.title.clone(),
+                            unread,
+                            bot_avatar(face),
+                            move || open(row.clone()),
+                        ));
+                    }
+                    Some(CellData::Session(row, label, compact)) => {
+                        cell = cell.child(session(row, label, compact, open, now));
                     }
                     None => (),
                 }
@@ -171,7 +238,7 @@ pub fn rows(
             })
         },
     )
-    .keys(move || lines.with(|lines| lines.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>()))
+    .key_at(move |i| lines.with(|l| l.get(i).map_or(0, |(k, _)| *k)))
     .estimated_item_size(scale(px(60.)))
     .content_padding_bottom(move || keyboard_height() + controls.get())
     .flex_1()
@@ -469,3 +536,17 @@ const PALETTE: [(u32, u32); 12] = [
     (0x714ba8, 0xcfb4ff),
     (0x8f3e8a, 0xedaae6),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bot_avatar_caches_image_src_per_face() {
+        let a = bot_avatar(BotFace::Sprout);
+        let b = bot_avatar(BotFace::Sprout);
+        assert_eq!(a, b);
+        let c = bot_avatar(BotFace::Cat);
+        assert_ne!(a, c);
+    }
+}

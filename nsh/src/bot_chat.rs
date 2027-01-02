@@ -10,10 +10,7 @@ use crate::{
 
 pub(crate) fn details(open: Open) -> impl IntoElement {
     when(
-        move || {
-            open.timeline
-                .with(|t| t.as_ref().is_some_and(|t| t.bot_chat.is_some()))
-        },
+        move || open.has_bot_chat(),
         move || {
             button()
                 .test_id("chat-details")
@@ -46,8 +43,9 @@ pub(crate) fn draw(
     open: Open,
     showing: Signal<bool>,
     steps: Signal<Vec<WorkStep>>,
+    open_child: impl Fn(String) + Copy + 'static,
 ) -> Option<AnyElement> {
-    let plain = |row| transcript::draw(row, None, showing, steps);
+    let plain = |row| transcript::draw(row, None, showing, steps, open_child);
     let body = view().gap(SIBLING);
     Some(match row {
         BotChatRow::Person {
@@ -131,7 +129,7 @@ mod tests {
             "desk".into(),
             "chat".into(),
         );
-        open.timeline.set(Some(SessionTimeline {
+        open.load_timeline(SessionTimeline {
             rows: vec![TimelineRow::Agent {
                 entry: 0,
                 text: "Check the forecast".into(),
@@ -166,7 +164,7 @@ mod tests {
                 reasoning: None,
                 context: None,
             },
-        }));
+        });
         view()
             .flex_1()
             .child(super::details(open))
@@ -218,7 +216,15 @@ mod tests {
         app.set_environment("background", |e| {
             e.lifecycle = nsh_core::platform::Lifecycle::Background
         })?;
-        app.wait_until("suspended", timeout, |_| desk.followers("garden") == 0)?;
+        // Suspending with no composer/animations mounted produces no UI mutations;
+        // pump briefly while waiting for the daemon to observe the closed socket.
+        let deadline = std::time::Instant::now() + timeout;
+        while desk.followers("garden") != 0 {
+            if std::time::Instant::now() >= deadline {
+                return Err("suspended never happened".into());
+            }
+            app.wait(std::time::Duration::from_millis(20))?;
+        }
         app.set_environment("foreground", |e| {
             e.lifecycle = nsh_core::platform::Lifecycle::Active
         })?;

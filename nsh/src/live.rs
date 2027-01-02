@@ -23,6 +23,7 @@ pub(crate) struct Live {
     pub unreadable_bots: Signal<Vec<String>>,
     retiring: Stored<HashMap<String, usize>>,
     pub open: Signal<Option<Open>>,
+    pub child: Signal<Option<Open>>,
 }
 
 impl Live {
@@ -35,6 +36,7 @@ impl Live {
             unreadable_bots: signal(Vec::new()),
             retiring: stored(HashMap::new()),
             open: signal(None),
+            child: signal(None),
         };
         for (machine, token) in saved {
             match token {
@@ -239,11 +241,25 @@ impl Live {
                 ref session,
                 ..
             } => {
-                if let Some(open) = self.open.get()
-                    && open.matches(machine, session)
-                    && !self.retiring.with(|counts| counts.contains_key(machine))
-                {
-                    open.apply(event);
+                if self.retiring.with(|counts| counts.contains_key(machine)) {
+                    return;
+                }
+                let parent = self
+                    .open
+                    .get()
+                    .filter(|open| open.matches(machine, session));
+                let child = self
+                    .child
+                    .get()
+                    .filter(|open| open.matches(machine, session));
+                match (parent, child) {
+                    (Some(p), Some(c)) => {
+                        p.apply(event.clone());
+                        c.apply(event);
+                    }
+                    (Some(p), None) => p.apply(event),
+                    (None, Some(c)) => c.apply(event),
+                    (None, None) => (),
                 }
             }
             _ => (),
